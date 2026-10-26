@@ -10,28 +10,59 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { name, sku, basePrice, price, category, unit, stock, warehouseId } = body;
+    const {
+      name,
+      sku,
+      barcode,
+      category,
+      basePrice,
+      price,
+      costPrice,
+      unit,
+      stock,
+      weightGrams,
+      image,
+      variants,
+      warehouseId,
+      minStockAlert,
+      allowNegativeStock,
+      description,
+      status,
+    } = body;
 
     if (!name || !name.trim()) {
       return NextResponse.json({ error: "Tên sản phẩm không được để trống" }, { status: 400 });
     }
 
     const current = getProducts();
+    const warehouses = getWarehouses();
+    const targetWh = warehouses.find((w) => w.id === warehouseId) || warehouses[0];
     const initialStock = Number(stock) || 0;
     const finalPrice = Number(basePrice ?? price) || 0;
+    const finalCostPrice = Number(costPrice) || 0;
 
     const newProduct: Product = {
       id: `prod_${Date.now()}`,
       name: name.trim(),
       sku: (sku || `SKU-${Date.now().toString().slice(-6)}`).toUpperCase().trim(),
-      category: category ? category.trim() : "Mặc định",
+      barcode: barcode ? barcode.trim() : "",
+      category: category ? category.trim() : "Gia vị sấy lạnh",
       basePrice: finalPrice,
-      unit: unit || "cái",
-      image: "",
-      weightGrams: 100,
-      variants: [],
+      costPrice: finalCostPrice,
+      unit: unit || "hộp",
+      image: image || "",
+      weightGrams: Number(weightGrams) || 100,
+      variants: Array.isArray(variants) ? variants : [],
       availableStock: initialStock,
       physicalStock: initialStock,
+      shippingStock: 0,
+      minStockAlert: Number(minStockAlert) || 5,
+      allowNegativeStock: Boolean(allowNegativeStock),
+      description: description || "",
+      status: status || "ACTIVE",
+      warehouseId: targetWh?.id || "wh_default",
+      warehouseName: targetWh?.name || "Kho Tổng",
+      createdAt: new Date().toISOString(),
     };
 
     current.unshift(newProduct);
@@ -46,7 +77,26 @@ export async function POST(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
-    const { id, name, sku, basePrice, price, category, unit, stock } = body;
+    const {
+      id,
+      name,
+      sku,
+      barcode,
+      category,
+      basePrice,
+      price,
+      costPrice,
+      unit,
+      stock,
+      weightGrams,
+      image,
+      variants,
+      warehouseId,
+      minStockAlert,
+      allowNegativeStock,
+      description,
+      status,
+    } = body;
 
     if (!id) {
       return NextResponse.json({ error: "Thiếu ID sản phẩm" }, { status: 400 });
@@ -66,11 +116,21 @@ export async function PUT(req: NextRequest) {
       ...prod,
       name: name ? name.trim() : prod.name,
       sku: sku ? sku.trim().toUpperCase() : prod.sku,
+      barcode: barcode !== undefined ? barcode.trim() : prod.barcode,
       category: category ? category.trim() : prod.category,
       unit: unit ? unit.trim() : prod.unit,
       basePrice: finalPrice,
+      costPrice: costPrice !== undefined ? Number(costPrice) : prod.costPrice,
       availableStock: finalStock,
       physicalStock: finalStock,
+      weightGrams: weightGrams !== undefined ? Number(weightGrams) : prod.weightGrams,
+      image: image !== undefined ? image : prod.image,
+      variants: Array.isArray(variants) ? variants : prod.variants,
+      warehouseId: warehouseId || prod.warehouseId,
+      minStockAlert: minStockAlert !== undefined ? Number(minStockAlert) : prod.minStockAlert,
+      allowNegativeStock: allowNegativeStock !== undefined ? Boolean(allowNegativeStock) : prod.allowNegativeStock,
+      description: description !== undefined ? description : prod.description,
+      status: status || prod.status,
     };
 
     saveProducts(current);

@@ -112,6 +112,7 @@ export interface ProductVariant {
   name: string;
   sku: string;
   price: number;
+  costPrice?: number;
   weightGrams: number;
   stock: number;
 }
@@ -120,14 +121,24 @@ export interface Product {
   id: string;
   name: string;
   sku: string;
+  barcode?: string;
   category: string;
   basePrice: number;
+  costPrice?: number;
   unit: string;
   image: string;
   weightGrams: number;
   variants: ProductVariant[];
   availableStock: number;
   physicalStock: number;
+  shippingStock?: number;
+  minStockAlert?: number;
+  allowNegativeStock?: boolean;
+  description?: string;
+  status?: "ACTIVE" | "INACTIVE";
+  warehouseId?: string;
+  warehouseName?: string;
+  createdAt?: string;
 }
 
 export type OrderStatus =
