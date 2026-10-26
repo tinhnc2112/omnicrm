@@ -1,0 +1,12 @@
+[
+  {
+    "id": "wh_kinh_mon",
+    "name": "Kho Gia Vị Kinh Môn",
+    "code": "KHO-KM",
+    "phone": "0987654321",
+    "address": "Kinh Môn, Hải Dương",
+    "isDefault": true,
+    "totalProducts": 8,
+    "totalStock": 1360
+  }
+]
