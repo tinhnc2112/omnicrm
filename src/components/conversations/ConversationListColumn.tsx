@@ -17,7 +17,9 @@ export function ConversationListColumn() {
     setFilterType,
     filterTagId,
     setFilterTagId,
+    channels,
     selectedChannelId,
+    setSelectedChannelId,
     tags,
     isSyncingFacebook,
     facebookConnectedPage,
@@ -117,8 +119,25 @@ export function ConversationListColumn() {
         </div>
       )}
 
-      {/* Search Input (Facebook Messenger style) */}
+      {/* Search & Channel Selector */}
       <div className="p-2.5 border-b border-[#e4e6eb] space-y-2 bg-white">
+        {channels.length > 1 && (
+          <div className="flex items-center space-x-1.5 pb-1">
+            <select
+              value={selectedChannelId}
+              onChange={(e) => setSelectedChannelId(e.target.value)}
+              className="w-full py-1 px-2 text-xs bg-[#f0f2f5] hover:bg-[#e4e6eb] rounded-lg text-[#050505] font-medium border-none outline-hidden cursor-pointer transition-colors"
+            >
+              <option value="ALL">🌐 Tất cả các trang ({channels.length} trang gộp)</option>
+              {channels.map((ch) => (
+                <option key={ch.id} value={ch.id}>
+                  📄 {ch.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <div className="relative">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#65676b]" />
           <input

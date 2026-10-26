@@ -23,7 +23,9 @@ import {
   HelpCircle,
   Globe,
   Lock,
+  Trash2,
 } from "lucide-react";
+import Link from "next/link";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { ConnectChannelModal } from "@/components/modals/ConnectChannelModal";
 import { CarrierConfigModal } from "@/components/modals/CarrierConfigModal";
@@ -40,9 +42,10 @@ export default function SettingsPage() {
   const [selectedCarrierToConfig, setSelectedCarrierToConfig] = useState<CarrierProvider>("GHN");
   const [copiedFbWebhook, setCopiedFbWebhook] = useState(false);
 
-  // Meta Direct Token State
+  // Meta Direct Token & Multi-Page State
   const [fbPageToken, setFbPageToken] = useState("");
   const [isTestingFb, setIsTestingFb] = useState(false);
+  const [connectedPages, setConnectedPages] = useState<any[]>([]);
   const [fbConnectSuccess, setFbConnectSuccess] = useState<{
     id: string;
     name: string;
@@ -58,15 +61,14 @@ export default function SettingsPage() {
   const [savedWebhookSuccess, setSavedWebhookSuccess] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
 
-  useEffect(() => {
-    setIsMounted(true);
-    // Tải cấu hình Webhook & Facebook hiện tại từ server
+  const fetchConfig = () => {
     fetch("/api/facebook/config")
       .then((res) => res.json())
       .then((data) => {
         if (data.verifyToken) setCustomVerifyToken(data.verifyToken);
         if (data.publicDomain) setPublicDomain(data.publicDomain);
         if (data.pageAccessToken) setFbPageToken(data.pageAccessToken);
+        if (data.connectedPages) setConnectedPages(data.connectedPages);
         if (data.pageId) {
           setFbConnectSuccess({
             id: data.pageId,
@@ -77,6 +79,11 @@ export default function SettingsPage() {
         }
       })
       .catch((err) => console.log("Lỗi tải cấu hình:", err));
+  };
+
+  useEffect(() => {
+    setIsMounted(true);
+    fetchConfig();
   }, []);
 
   const computedWebhookUrl = isMounted
@@ -157,6 +164,23 @@ export default function SettingsPage() {
     setTimeout(() => setCopiedFbWebhook(false), 2000);
   };
 
+  const handleRemovePage = async (pageId: string) => {
+    if (!confirm("Bạn có chắc chắn muốn ngắt kết nối Fanpage này?")) return;
+    try {
+      const res = await fetch("/api/facebook/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "REMOVE_PAGE", pageId }),
+      });
+      const data = await res.json();
+      if (data.success && data.connectedPages) {
+        setConnectedPages(data.connectedPages);
+      }
+    } catch (e) {
+      alert("Lỗi khi xóa trang");
+    }
+  };
+
   const handleTestMetaDirect = async () => {
     if (!fbPageToken.trim()) {
       setFbError("Vui lòng dán Page Access Token của bạn vào ô bên dưới!");
@@ -181,6 +205,7 @@ export default function SettingsPage() {
           webhookSubscribed: data.webhookSubscribed,
           subscribeNotice: data.subscribeNotice,
         });
+        fetchConfig();
       } else {
         setFbError(data.error || "Token không hợp lệ hoặc không có quyền truy cập Fanpage.");
       }
@@ -393,17 +418,92 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                {/* 2. Page Access Token Input */}
-                <div className="p-4.5 border border-gray-200 rounded-2xl bg-white space-y-3 shadow-2xs">
+                {/* 2. DANH SÁCH CÁC FANPAGE ĐÃ KẾT NỐI */}
+                <div className="p-4 border border-zinc-200 rounded-xl bg-white space-y-3">
                   <div className="flex items-center justify-between">
-                    <label className="font-extrabold text-xs text-gray-900 block">
-                      Page Access Token của Fanpage (Lấy từ Graph API Explorer)
-                    </label>
+                    <div>
+                      <h3 className="font-semibold text-xs text-zinc-900">
+                        Danh sách Fanpage đang kết nối ({connectedPages.length} trang)
+                      </h3>
+                      <p className="text-[11px] text-zinc-500">
+                        Tất cả các trang này sẽ được đồng bộ tin nhắn, gộp hộp thư và quản lý đơn hàng tập trung
+                      </p>
+                    </div>
+                    <Link
+                      href="/pages"
+                      className="text-xs text-blue-600 hover:underline font-medium"
+                    >
+                      Cấu hình Gộp trang & Kho →
+                    </Link>
+                  </div>
+
+                  {connectedPages.length === 0 ? (
+                    <div className="p-4 bg-zinc-50 rounded-lg text-center text-xs text-zinc-400">
+                      Chưa có Fanpage nào được kết nối. Vui lòng nhập Token bên dưới để kết nối trang đầu tiên.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {connectedPages.map((page) => (
+                        <div
+                          key={page.pageId}
+                          className="p-3 bg-zinc-50 border border-zinc-200 rounded-lg flex items-center justify-between"
+                        >
+                          <div className="flex items-center space-x-2.5 overflow-hidden">
+                            {page.pageAvatar ? (
+                              <img
+                                src={page.pageAvatar}
+                                alt={page.pageName}
+                                className="w-9 h-9 rounded-full object-cover shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                                {page.pageName.charAt(0)}
+                              </div>
+                            )}
+                            <div className="truncate">
+                              <h4 className="text-xs font-semibold text-zinc-900 truncate">
+                                {page.pageName}
+                              </h4>
+                              <p className="text-[11px] text-zinc-400 font-mono">
+                                ID: {page.pageId}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center space-x-2 shrink-0">
+                            <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              Đang kết nối
+                            </span>
+                            <button
+                              onClick={() => handleRemovePage(page.pageId)}
+                              title="Ngắt kết nối trang này"
+                              className="p-1 text-zinc-400 hover:text-rose-600 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. KẾT NỐI THÊM FANPAGE MỚI */}
+                <div className="p-4 border border-zinc-200 rounded-xl bg-white space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <label className="font-semibold text-xs text-zinc-900 block">
+                        + Kết nối thêm Fanpage mới (Page Access Token)
+                      </label>
+                      <span className="text-[11px] text-zinc-500">
+                        Nhập Page Access Token để thêm fanpage tiếp theo vào hệ thống
+                      </span>
+                    </div>
                     <a
                       href="https://developers.facebook.com/tools/explorer/"
                       target="_blank"
                       rel="noreferrer"
-                      className="text-[11px] text-blue-600 hover:underline flex items-center space-x-1 font-bold"
+                      className="text-[11px] text-blue-600 hover:underline flex items-center space-x-1 font-medium"
                     >
                       <span>Mở Graph API Explorer</span>
                       <ExternalLink className="w-3 h-3" />
@@ -411,11 +511,11 @@ export default function SettingsPage() {
                   </div>
 
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={fbPageToken}
                     onChange={(e) => setFbPageToken(e.target.value)}
-                    placeholder="Dán mã Page Access Token (bắt đầu bằng EAAK... hoặc EAAB...) vào đây..."
-                    className="w-full p-2.5 border border-gray-200 rounded-xl text-xs font-mono bg-gray-50 focus:bg-white focus:ring-1 focus:ring-blue-500 outline-hidden"
+                    placeholder="Dán mã Page Access Token (bắt đầu bằng EAAU... hoặc EAAK...) của Fanpage mới..."
+                    className="w-full p-2 border border-zinc-200 rounded text-xs font-mono bg-zinc-50 focus:bg-white outline-hidden focus:border-zinc-400"
                   />
 
                   {fbError && (
@@ -426,45 +526,11 @@ export default function SettingsPage() {
                   )}
 
                   {fbConnectSuccess && (
-                    <div className="space-y-2 animate-in fade-in">
-                      <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
-                        <div className="flex items-center space-x-2.5">
-                          {fbConnectSuccess.avatar ? (
-                            <img
-                              src={fbConnectSuccess.avatar}
-                              alt={fbConnectSuccess.name}
-                              className="w-10 h-10 rounded-full object-cover ring-2 ring-emerald-500"
-                            />
-                          ) : (
-                            <div className="w-10 h-10 rounded-full bg-emerald-500 text-white font-bold text-base flex items-center justify-center">
-                              f
-                            </div>
-                          )}
-                          <div>
-                            <h4 className="text-xs font-extrabold text-emerald-950">
-                              {fbConnectSuccess.name}
-                            </h4>
-                            <span className="text-[10px] text-emerald-700 font-medium">
-                              Page ID: {fbConnectSuccess.id} • Đã nhận diện Fanpage thành công!
-                            </span>
-                          </div>
-                        </div>
-                        <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-1 rounded-full">
-                          🟢 Đã xác thực
-                        </span>
-                      </div>
-
-                      {fbConnectSuccess.subscribeNotice && (
-                        <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 flex items-start space-x-2">
-                          <Sparkles className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                          <div className="space-y-0.5">
-                            <span className="font-bold">Mẹo nhận tin nhắn real-time:</span>
-                            <p className="text-[11px] text-blue-800">
-                              {fbConnectSuccess.subscribeNotice}
-                            </p>
-                          </div>
-                        </div>
-                      )}
+                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800 flex items-center space-x-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>
+                        Đã kết nối thành công: <strong>{fbConnectSuccess.name}</strong> (ID: {fbConnectSuccess.id})
+                      </span>
                     </div>
                   )}
 
@@ -472,10 +538,10 @@ export default function SettingsPage() {
                     <button
                       onClick={handleTestMetaDirect}
                       disabled={isTestingFb}
-                      className="px-5 py-2.5 bg-[#1877F2] hover:bg-blue-700 text-white font-extrabold text-xs rounded-xl shadow-md flex items-center space-x-1.5 transition-all cursor-pointer"
+                      className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs rounded-lg shadow-xs flex items-center space-x-1.5 transition-all cursor-pointer"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isTestingFb ? "animate-spin" : ""}`} />
-                      <span>{isTestingFb ? "Đang xác thực với Meta..." : "Kiểm tra Token & Kết Nối Fanpage"}</span>
+                      <span>{isTestingFb ? "Đang xác thực với Meta..." : "Kiểm tra Token & Kết Nối Thêm Page"}</span>
                     </button>
                   </div>
                 </div>

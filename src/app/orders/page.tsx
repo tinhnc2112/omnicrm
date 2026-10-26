@@ -1,9 +1,19 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Search, Plus, Trash2, X } from "lucide-react";
+import { Search, Plus, Trash2, X, Calendar, Download, FileSpreadsheet } from "lucide-react";
+import * as XLSX from "xlsx";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider, OrderStatus } from "@/types";
+
+type TimeRangeFilter =
+  | "ALL"
+  | "TODAY"
+  | "YESTERDAY"
+  | "LAST_7_DAYS"
+  | "LAST_30_DAYS"
+  | "THIS_MONTH"
+  | "CUSTOM";
 
 export function OrdersPage() {
   const {
@@ -20,6 +30,11 @@ export function OrdersPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
+
+  // Tra cứu theo thời gian
+  const [timeRange, setTimeRange] = useState<TimeRangeFilter>("ALL");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
 
   // Form State for Quick Order Creation
   const [orderForm, setOrderForm] = useState({
@@ -45,24 +60,197 @@ export function OrdersPage() {
     { key: "CANCELLED", label: "Đã hủy" },
   ];
 
+  const timeFilterPresets: { key: TimeRangeFilter; label: string }[] = [
+    { key: "ALL", label: "Toàn thời gian" },
+    { key: "TODAY", label: "Hôm nay" },
+    { key: "YESTERDAY", label: "Hôm qua" },
+    { key: "LAST_7_DAYS", label: "7 ngày qua" },
+    { key: "LAST_30_DAYS", label: "30 ngày qua" },
+    { key: "THIS_MONTH", label: "Tháng này" },
+    { key: "CUSTOM", label: "Tùy chọn ngày..." },
+  ];
+
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {
+      // 1. Lọc theo trạng thái đơn
       if (activeTab !== "ALL" && order.status !== activeTab) return false;
+
+      // 2. Lọc theo từ khóa tìm kiếm
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const code = (order.code || (order as any).orderCode || "").toLowerCase();
         const name = (order.customerName || "").toLowerCase();
         const phone = order.customerPhone || "";
-        return code.includes(q) || name.includes(q) || phone.includes(q);
+        const channel = (order.channelName || "").toLowerCase();
+        const address = (order.customerAddress || "").toLowerCase();
+        if (
+          !code.includes(q) &&
+          !name.includes(q) &&
+          !phone.includes(q) &&
+          !channel.includes(q) &&
+          !address.includes(q)
+        ) {
+          return false;
+        }
       }
+
+      // 3. Tra cứu theo thời gian tạo đơn
+      if (timeRange !== "ALL") {
+        const orderTime = new Date(order.createdAt).getTime();
+        const now = new Date();
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const todayEnd = todayStart + 24 * 60 * 60 * 1000 - 1;
+
+        if (timeRange === "TODAY") {
+          if (orderTime < todayStart || orderTime > todayEnd) return false;
+        } else if (timeRange === "YESTERDAY") {
+          const yesterdayStart = todayStart - 24 * 60 * 60 * 1000;
+          const yesterdayEnd = todayStart - 1;
+          if (orderTime < yesterdayStart || orderTime > yesterdayEnd) return false;
+        } else if (timeRange === "LAST_7_DAYS") {
+          const sevenDaysAgo = todayStart - 7 * 24 * 60 * 60 * 1000;
+          if (orderTime < sevenDaysAgo) return false;
+        } else if (timeRange === "LAST_30_DAYS") {
+          const thirtyDaysAgo = todayStart - 30 * 24 * 60 * 60 * 1000;
+          if (orderTime < thirtyDaysAgo) return false;
+        } else if (timeRange === "THIS_MONTH") {
+          const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+          if (orderTime < monthStart) return false;
+        } else if (timeRange === "CUSTOM") {
+          if (startDate) {
+            const startLimit = new Date(startDate).setHours(0, 0, 0, 0);
+            if (orderTime < startLimit) return false;
+          }
+          if (endDate) {
+            const endLimit = new Date(endDate).setHours(23, 59, 59, 999);
+            if (orderTime > endLimit) return false;
+          }
+        }
+      }
+
       return true;
     });
-  }, [orders, activeTab, searchQuery]);
+  }, [orders, activeTab, searchQuery, timeRange, startDate, endDate]);
+
+  // Thống kê nhanh theo bộ lọc
+  const summary = useMemo(() => {
+    const totalAmount = filteredOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const totalCod = filteredOrders.reduce((sum, o) => sum + (o.codAmount || 0), 0);
+    const totalShip = filteredOrders.reduce((sum, o) => sum + (o.shippingFee || 0), 0);
+    return { totalAmount, totalCod, totalShip, count: filteredOrders.length };
+  }, [filteredOrders]);
 
   const toggleSelectOrder = (id: string) => {
     setSelectedOrderIds((prev) =>
       prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
     );
+  };
+
+  const getStatusText = (status: OrderStatus) => {
+    switch (status) {
+      case "NEW":
+        return "Mới";
+      case "PENDING_STOCK":
+        return "Chờ hàng";
+      case "CONFIRMED":
+        return "Đã xác nhận";
+      case "PACKING":
+        return "Đóng hàng";
+      case "SHIPPED":
+        return "Đang giao";
+      case "DELIVERED":
+        return "Đã nhận";
+      case "RETURNED":
+        return "Đơn hoàn";
+      case "CANCELLED":
+        return "Đã hủy";
+      default:
+        return status;
+    }
+  };
+
+  // Xuất file Excel tất cả thông tin đơn hàng
+  const handleExportExcel = () => {
+    if (filteredOrders.length === 0) {
+      alert("Không có đơn hàng nào trong khoảng thời gian hoặc bộ lọc hiện tại để xuất Excel!");
+      return;
+    }
+
+    const exportRows = filteredOrders.map((o, index) => {
+      const itemsDetail = (o.items || [])
+        .map(
+          (it: any) =>
+            `${it.productName || it.name || "Sản phẩm"} (SKU: ${it.sku || "N/A"}) x${
+              it.quantity || 1
+            } [${(it.unitPrice || it.price || 0).toLocaleString("vi-VN")}₫]`
+        )
+        .join("; \n");
+
+      const totalItemsCount = (o.items || []).reduce(
+        (sum: number, it: any) => sum + (Number(it.quantity) || 1),
+        0
+      );
+
+      return {
+        "STT": index + 1,
+        "Mã đơn hàng": o.code || (o as any).orderCode || o.id,
+        "Kênh / Page": o.channelName || "Facebook Fanpage",
+        "Ngày tạo đơn": o.createdAt ? new Date(o.createdAt).toLocaleString("vi-VN") : "",
+        "Trạng thái": getStatusText(o.status),
+        "Tên khách hàng": o.customerName || "",
+        "Số điện thoại": o.customerPhone || "",
+        "Địa chỉ giao hàng": o.customerAddress || "",
+        "Chi tiết hàng hóa": itemsDetail,
+        "Tổng SL sản phẩm": totalItemsCount,
+        "Tiền hàng (₫)": o.totalAmount || 0,
+        "Phí giao hàng (₫)": o.shippingFee || 0,
+        "Giảm giá (₫)": o.discount || 0,
+        "Tổng thu hộ COD (₫)": o.codAmount || 0,
+        "Hình thức thanh toán": o.paymentMethod || "COD",
+        "Trạng thái thanh toán": o.isPaid ? "Đã thanh toán" : "Thu COD",
+        "Đơn vị vận chuyển": o.carrierProvider || "",
+        "Mã vận đơn": o.carrierTrackingCode || "",
+        "Kho xuất hàng": o.warehouseName || "Kho Tổng",
+        "Ghi chú giao/in": o.printNote || "",
+        "Ghi chú nội bộ": o.internalNote || "",
+        "Nhân viên phụ trách": o.assignedSale || "Sale Trực Tuyến",
+      };
+    });
+
+    const worksheet = XLSX.utils.json_to_sheet(exportRows);
+
+    // Canh chỉnh độ rộng từng cột
+    worksheet["!cols"] = [
+      { wch: 6 },  // STT
+      { wch: 14 }, // Mã đơn
+      { wch: 22 }, // Kênh / Page
+      { wch: 20 }, // Ngày tạo
+      { wch: 14 }, // Trạng thái
+      { wch: 22 }, // Tên khách
+      { wch: 14 }, // SĐT
+      { wch: 40 }, // Địa chỉ
+      { wch: 45 }, // Hàng hóa
+      { wch: 14 }, // Tổng SL
+      { wch: 15 }, // Tiền hàng
+      { wch: 15 }, // Phí ship
+      { wch: 14 }, // Giảm giá
+      { wch: 18 }, // Tổng COD
+      { wch: 16 }, // HTTT
+      { wch: 16 }, // TT Thanh toán
+      { wch: 16 }, // ĐVVC
+      { wch: 16 }, // Mã vận đơn
+      { wch: 18 }, // Kho
+      { wch: 25 }, // Ghi chú in
+      { wch: 25 }, // Ghi chú nội bộ
+      { wch: 18 }, // Nhân viên
+    ];
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "DanhSachDonHang");
+
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const fileName = `Danh_Sach_Don_Hang_${dateStr}.xlsx`;
+    XLSX.writeFile(workbook, fileName);
   };
 
   const handleCreateOrder = async (e: React.FormEvent) => {
@@ -120,29 +308,6 @@ export function OrdersPage() {
     }
   };
 
-  const getStatusText = (status: OrderStatus) => {
-    switch (status) {
-      case "NEW":
-        return "Mới";
-      case "PENDING_STOCK":
-        return "Chờ hàng";
-      case "CONFIRMED":
-        return "Đã xác nhận";
-      case "PACKING":
-        return "Đóng hàng";
-      case "SHIPPED":
-        return "Đang giao";
-      case "DELIVERED":
-        return "Đã nhận";
-      case "RETURNED":
-        return "Đơn hoàn";
-      case "CANCELLED":
-        return "Đã hủy";
-      default:
-        return status;
-    }
-  };
-
   return (
     <div className="min-h-[calc(100vh-48px)] bg-zinc-50 p-6 space-y-4">
       {/* Header */}
@@ -152,17 +317,28 @@ export function OrdersPage() {
             Quản lý Đơn hàng
           </h1>
           <p className="text-xs text-zinc-500">
-            Theo dõi trạng thái giao hàng, thông tin khách và giá trị COD
+            Theo dõi trạng thái giao hàng, thông tin khách, tra cứu theo thời gian và xuất file Excel
           </p>
         </div>
 
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded text-xs font-medium flex items-center space-x-1 cursor-pointer transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>+ Tạo đơn hàng</span>
-        </button>
+        <div className="flex items-center space-x-2">
+          <button
+            onClick={handleExportExcel}
+            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-medium flex items-center space-x-1.5 cursor-pointer shadow-xs transition-colors"
+            title="Xuất toàn bộ thông tin đơn hàng ra file Excel"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Xuất Excel ({filteredOrders.length})</span>
+          </button>
+
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded text-xs font-medium flex items-center space-x-1 cursor-pointer transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>+ Tạo đơn hàng</span>
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}
@@ -187,6 +363,71 @@ export function OrdersPage() {
             </button>
           );
         })}
+      </div>
+
+      {/* Time Range Filter Bar */}
+      <div className="bg-white p-3 rounded-lg border border-zinc-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex items-center flex-wrap gap-1.5">
+          <span className="text-zinc-500 font-medium mr-1 flex items-center space-x-1">
+            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
+            <span>Tra cứu theo thời gian:</span>
+          </span>
+          {timeFilterPresets.map((preset) => {
+            const isSelected = timeRange === preset.key;
+            return (
+              <button
+                key={preset.key}
+                onClick={() => setTimeRange(preset.key)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  isSelected
+                    ? "bg-zinc-900 text-white shadow-xs"
+                    : "bg-zinc-100 hover:bg-zinc-200 text-zinc-700"
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+
+          {timeRange === "CUSTOM" && (
+            <div className="flex items-center space-x-1.5 ml-2">
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="px-2 py-0.5 border border-zinc-200 rounded text-xs text-zinc-800 bg-zinc-50 focus:bg-white outline-hidden"
+              />
+              <span className="text-zinc-400">→</span>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="px-2 py-0.5 border border-zinc-200 rounded text-xs text-zinc-800 bg-zinc-50 focus:bg-white outline-hidden"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Quick Summary */}
+        <div className="flex items-center space-x-3 text-xs">
+          <span className="text-zinc-500">
+            Tổng đơn: <strong className="text-zinc-900">{summary.count}</strong>
+          </span>
+          <span className="text-zinc-300">|</span>
+          <span className="text-zinc-500">
+            Tiền hàng:{" "}
+            <strong className="text-zinc-900">
+              {summary.totalAmount.toLocaleString("vi-VN")}₫
+            </strong>
+          </span>
+          <span className="text-zinc-300">|</span>
+          <span className="text-zinc-500">
+            Tổng COD:{" "}
+            <strong className="text-emerald-600">
+              {summary.totalCod.toLocaleString("vi-VN")}₫
+            </strong>
+          </span>
+        </div>
       </div>
 
       {/* Search & Bulk Actions */}

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { metaClient } from "@/lib/metaFacebookClient";
-import { saveFbWebhookConfig } from "@/lib/webhookConfig";
+import { saveFbWebhookConfig, addOrUpdateConnectedPage } from "@/lib/webhookConfig";
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,13 +16,14 @@ export async function POST(req: NextRequest) {
     const trimmedToken = pageAccessToken.trim();
     const page = await metaClient.getPageProfile(trimmedToken);
 
-    // Lưu cấu hình Page vào facebook_webhook_config.json để toàn bộ hệ thống sử dụng
-    saveFbWebhookConfig({
-      pageAccessToken: trimmedToken,
+    // Lưu cấu hình Page vào danh sách nhiều trang và facebook_webhook_config.json
+    addOrUpdateConnectedPage({
       pageId: page.id,
       pageName: page.name,
+      pageAccessToken: trimmedToken,
       pageAvatar: page.picture?.data?.url || "",
       connectedAt: new Date().toISOString(),
+      isActive: true,
     });
 
     // Thử đăng ký nhận Webhook cho Page

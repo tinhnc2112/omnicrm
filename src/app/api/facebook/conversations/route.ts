@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getStoredFacebookData, syncConversationsFromMeta } from "@/lib/realConversationsStore";
-import { getFbWebhookConfig } from "@/lib/webhookConfig";
+import { getFbWebhookConfig, getAllConnectedPages } from "@/lib/webhookConfig";
 
 export async function GET(req: NextRequest) {
   try {
     const config = getFbWebhookConfig();
     const store = getStoredFacebookData();
+    const connectedPages = getAllConnectedPages();
 
     return NextResponse.json({
       success: true,
-      hasToken: Boolean(config.pageAccessToken && config.pageId),
+      hasToken: Boolean((config.pageAccessToken && config.pageId) || connectedPages.length > 0),
       pageInfo: config.pageId
         ? {
             id: config.pageId,
@@ -17,6 +18,7 @@ export async function GET(req: NextRequest) {
             avatar: config.pageAvatar,
           }
         : null,
+      connectedPages,
       data: store,
     });
   } catch (error: any) {

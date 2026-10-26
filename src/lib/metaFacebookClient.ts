@@ -103,21 +103,41 @@ export class MetaFacebookClient {
   }
 
   /**
-   * 5. Lấy danh sách hội thoại thực tế của Fanpage từ Graph API
+   * 5. Lấy danh sách hội thoại thực tế của Fanpage từ Graph API (hỗ trợ phân trang lấy toàn bộ hội thoại và tin nhắn)
    * GET https://graph.facebook.com/v21.0/{page_id}/conversations?fields=...
    */
-  async getConversations(pageId: string, pageAccessToken: string) {
+  async getConversations(
+    pageId: string,
+    pageAccessToken: string,
+    maxConversations = 250
+  ) {
+    const allConversations: any[] = [];
     const fields =
-      "id,snippet,updated_time,unread_count,participants,messages.limit(25){id,message,created_time,from,attachments}";
-    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&access_token=${pageAccessToken}`;
+      "id,snippet,updated_time,unread_count,participants,messages.limit(100){id,message,created_time,from,attachments}";
+    let nextUrl: string | null = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=50&access_token=${pageAccessToken}`;
 
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Lỗi lấy danh sách hội thoại từ Facebook");
+    while (nextUrl && allConversations.length < maxConversations) {
+      try {
+        const res = await fetch(nextUrl);
+        const data = await res.json();
+        if (!res.ok) {
+          console.error("Lỗi lấy trang hội thoại từ Facebook:", data.error?.message);
+          break;
+        }
+
+        const batch = data.data || [];
+        if (batch.length === 0) break;
+
+        allConversations.push(...batch);
+
+        nextUrl = data.paging?.next || null;
+      } catch (e) {
+        console.error("Lỗi gọi Facebook Graph API khi phân trang:", e);
+        break;
+      }
     }
 
-    return data.data || [];
+    return allConversations;
   }
 }
 

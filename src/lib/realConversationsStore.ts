@@ -3,7 +3,7 @@ import path from "path";
 import { Conversation, Customer, Message, TelecomCarrier } from "@/types";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "./vietnameseAddressParser";
 import { metaClient } from "./metaFacebookClient";
-import { getFbWebhookConfig } from "./webhookConfig";
+import { getFbWebhookConfig, getAllConnectedPages } from "./webhookConfig";
 
 export interface StoredFacebookData {
   conversations: Conversation[];
@@ -184,143 +184,174 @@ export async function handleIncomingWebhookMessage(event: {
 }
 
 /**
- * Đồng bộ toàn bộ hội thoại lịch sử từ Fanpage Facebook về hệ thống
+ * Đồng bộ toàn bộ hội thoại lịch sử từ tất cả Fanpage Facebook đã kết nối về hệ thống
  */
 export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
   const config = getFbWebhookConfig();
   const store = getStoredFacebookData();
 
-  if (!config.pageAccessToken || !config.pageId) {
+  const allPages = getAllConnectedPages().filter((p) => p.isActive && p.pageAccessToken && p.pageId);
+  const pagesToSync =
+    allPages.length > 0
+      ? allPages
+      : config.pageAccessToken && config.pageId
+      ? [
+          {
+            pageId: config.pageId,
+            pageName: config.pageName || "Fanpage Facebook",
+            pageAccessToken: config.pageAccessToken,
+            pageAvatar: config.pageAvatar || "",
+            isActive: true,
+          },
+        ]
+      : [];
+
+  if (pagesToSync.length === 0) {
     return store;
   }
 
   try {
-    const rawConversations = await metaClient.getConversations(config.pageId, config.pageAccessToken);
+    for (const page of pagesToSync) {
+      // Lấy tối đa 250 hội thoại thực tế, mỗi hội thoại lấy tới 100 tin nhắn
+      const rawConversations = await metaClient.getConversations(
+        page.pageId,
+        page.pageAccessToken,
+        250
+      );
 
-    for (const raw of rawConversations) {
-      const participants = raw.participants?.data || [];
-      const customerPart = participants.find((p) => p.id !== config.pageId) || participants[0];
+      for (const raw of rawConversations) {
+        const participants = raw.participants?.data || [];
+        const customerPart = participants.find((p) => p.id !== page.pageId) || participants[0];
 
-      const customerPsid = customerPart ? customerPart.id : raw.id;
-      const conversationId = `fb_conv_${customerPsid}`;
-      const customerId = `fb_cust_${customerPsid}`;
+        const customerPsid = customerPart ? customerPart.id : raw.id;
+        const legacyConvId = `fb_conv_${customerPsid}`;
+        const newConvId = `fb_conv_${page.pageId}_${customerPsid}`;
+        // Nếu đã có theo ID cũ thì tái sử dụng ID cũ, tránh duplicate
+        const conversationId = store.conversations.some((c) => c.id === legacyConvId)
+          ? legacyConvId
+          : newConvId;
 
-      // Khách hàng
-      if (!store.customers[customerId]) {
-        store.customers[customerId] = {
-          id: customerId,
-          name: customerPart?.name || "Khách Hàng Facebook",
-          phone: "",
-          carrier: "Khác",
-          avatar: `https://graph.facebook.com/${customerPsid}/picture?type=large`,
-          fbUserPsid: customerPsid,
-          province: "",
-          district: "",
-          ward: "",
-          detailAddress: "",
-          fullAddress: "",
-          totalOrders: 0,
-          totalSpent: 0,
-          returnRate: 0,
-          isBlacklisted: false,
-          notes: "Đồng bộ từ Fanpage Facebook",
-        };
-      }
+        const customerId = `fb_cust_${customerPsid}`;
 
-      // Xử lý các tin nhắn bên trong cuộc hội thoại
-      const rawMsgs = raw.messages?.data || [];
-      if (!store.messages[conversationId]) {
-        store.messages[conversationId] = [];
-      }
+        // Khởi tạo hoặc cập nhật Khách hàng
+        if (!store.customers[customerId]) {
+          store.customers[customerId] = {
+            id: customerId,
+            name: customerPart?.name || "Khách Hàng Facebook",
+            phone: "",
+            carrier: "Khác",
+            avatar: `https://graph.facebook.com/${customerPsid}/picture?type=large`,
+            fbUserPsid: customerPsid,
+            province: "",
+            district: "",
+            ward: "",
+            detailAddress: "",
+            fullAddress: "",
+            totalOrders: 0,
+            totalSpent: 0,
+            returnRate: 0,
+            isBlacklisted: false,
+            notes: `Đồng bộ từ ${page.pageName}`,
+          };
+        } else if (customerPart?.name && store.customers[customerId].name === "Khách Hàng Facebook") {
+          store.customers[customerId].name = customerPart.name;
+        }
 
-      const sortedMsgs = [...rawMsgs].reverse();
-      for (const m of sortedMsgs) {
-        const isFromPage = m.from?.id === config.pageId;
-        const msgId = m.id;
-        const msgText = m.message || "(Tập tin hoặc hình ảnh)";
+        // Xử lý các tin nhắn bên trong cuộc hội thoại
+        const rawMsgs = raw.messages?.data || [];
+        if (!store.messages[conversationId]) {
+          store.messages[conversationId] = [];
+        }
 
-        const formattedTime = new Intl.DateTimeFormat("vi-VN", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }).format(new Date(m.created_time || Date.now()));
+        const sortedMsgs = [...rawMsgs].reverse();
+        for (const m of sortedMsgs) {
+          const isFromPage = m.from?.id === page.pageId;
+          const msgId = m.id;
+          const msgText = m.message || (m.attachments ? "(Tệp hoặc hình ảnh đính kèm)" : "Tin nhắn Facebook");
 
-        if (!store.messages[conversationId].some((existing) => existing.id === msgId)) {
-          const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
-          const addr = !isFromPage ? parseVietnameseAddress(msgText) : null;
+          const formattedTime = new Intl.DateTimeFormat("vi-VN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }).format(new Date(m.created_time || Date.now()));
 
-          store.messages[conversationId].push({
-            id: msgId,
-            conversationId,
-            senderType: isFromPage ? "AGENT" : "CUSTOMER",
-            senderName: isFromPage ? (config.pageName || "Fanpage") : store.customers[customerId].name,
-            content: msgText,
-            timestamp: formattedTime,
-            detectedPhones: phones.length > 0 ? phones : undefined,
-            detectedAddress: addr
-              ? {
-                  original: addr.original,
-                  parsed: {
-                    detail: addr.detail,
-                    ward: addr.ward,
-                    district: addr.district,
-                    province: addr.province,
-                  },
-                  fullText: addr.fullText,
-                }
-              : undefined,
-          });
+          if (!store.messages[conversationId].some((existing) => existing.id === msgId)) {
+            const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
+            const addr = !isFromPage ? parseVietnameseAddress(msgText) : null;
 
-          // Tự động phân tích SĐT/Địa chỉ nếu từ khách
-          if (!isFromPage && msgText) {
-            if (phones.length > 0 && !store.customers[customerId].phone) {
-              store.customers[customerId].phone = phones[0];
-              store.customers[customerId].carrier = detectCarrier(phones[0]) as TelecomCarrier;
-            }
-            if (addr && !store.customers[customerId].province) {
-              store.customers[customerId].province = addr.province;
-              store.customers[customerId].district = addr.district;
-              store.customers[customerId].ward = addr.ward;
-              store.customers[customerId].detailAddress = addr.detail;
-              store.customers[customerId].fullAddress = addr.fullText;
+            store.messages[conversationId].push({
+              id: msgId,
+              conversationId,
+              senderType: isFromPage ? "AGENT" : "CUSTOMER",
+              senderName: isFromPage ? page.pageName : store.customers[customerId].name,
+              content: msgText,
+              timestamp: formattedTime,
+              detectedPhones: phones.length > 0 ? phones : undefined,
+              detectedAddress: addr
+                ? {
+                    original: addr.original,
+                    parsed: {
+                      detail: addr.detail,
+                      ward: addr.ward,
+                      district: addr.district,
+                      province: addr.province,
+                    },
+                    fullText: addr.fullText,
+                  }
+                : undefined,
+            });
+
+            // Tự động bóc tách SĐT/Địa chỉ nếu khách gửi
+            if (!isFromPage && msgText) {
+              if (phones.length > 0 && !store.customers[customerId].phone) {
+                store.customers[customerId].phone = phones[0];
+                store.customers[customerId].carrier = detectCarrier(phones[0]) as TelecomCarrier;
+              }
+              if (addr && !store.customers[customerId].province) {
+                store.customers[customerId].province = addr.province;
+                store.customers[customerId].district = addr.district;
+                store.customers[customerId].ward = addr.ward;
+                store.customers[customerId].detailAddress = addr.detail;
+                store.customers[customerId].fullAddress = addr.fullText;
+              }
             }
           }
         }
-      }
 
-      // Cập nhật cuộc hội thoại
-      const hasPhone = Boolean(store.customers[customerId].phone);
-      const existingConvIdx = store.conversations.findIndex((c) => c.id === conversationId);
+        // Cập nhật cuộc hội thoại
+        const hasPhone = Boolean(store.customers[customerId].phone);
+        const existingConvIdx = store.conversations.findIndex((c) => c.id === conversationId);
 
-      const latestTime = raw.updated_time
-        ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(
-            new Date(raw.updated_time)
-          )
-        : "Vừa xong";
+        const latestTime = raw.updated_time
+          ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(
+              new Date(raw.updated_time)
+            )
+          : "Vừa xong";
 
-      const convObj: Conversation = {
-        id: conversationId,
-        channelId: "fb-connected-page",
-        channelName: config.pageName || "Fanpage Facebook",
-        platform: "FACEBOOK",
-        customerId,
-        customerName: store.customers[customerId].name,
-        customerAvatar: store.customers[customerId].avatar,
-        customerPhone: store.customers[customerId].phone,
-        assignedTo: "Sale Trực Tuyến",
-        status: "OPEN",
-        snippet: raw.snippet || store.messages[conversationId].slice(-1)[0]?.content || "Hội thoại Facebook",
-        lastMessageTime: latestTime,
-        unreadCount: raw.unread_count || 0,
-        tagIds: hasPhone ? ["tag-1", "tag-2"] : ["tag-1"],
-        isAiActive: false,
-        hasPhone,
-        hasOrder: false,
-      };
+        const convObj: Conversation = {
+          id: conversationId,
+          channelId: `fb_${page.pageId}`,
+          channelName: page.pageName,
+          platform: "FACEBOOK",
+          customerId,
+          customerName: store.customers[customerId].name,
+          customerAvatar: store.customers[customerId].avatar,
+          customerPhone: store.customers[customerId].phone,
+          assignedTo: "Sale Trực Tuyến",
+          status: "OPEN",
+          snippet: raw.snippet || store.messages[conversationId].slice(-1)[0]?.content || "Hội thoại Facebook",
+          lastMessageTime: latestTime,
+          unreadCount: raw.unread_count || 0,
+          tagIds: hasPhone ? ["tag-1", "tag-2"] : ["tag-1"],
+          isAiActive: false,
+          hasPhone,
+          hasOrder: false,
+        };
 
-      if (existingConvIdx >= 0) {
-        store.conversations[existingConvIdx] = convObj;
-      } else {
-        store.conversations.push(convObj);
+        if (existingConvIdx >= 0) {
+          store.conversations[existingConvIdx] = convObj;
+        } else {
+          store.conversations.push(convObj);
+        }
       }
     }
 
