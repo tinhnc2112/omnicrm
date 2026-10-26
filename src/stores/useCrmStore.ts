@@ -96,7 +96,7 @@ interface CrmStore {
   setActiveRightTab: (tab: "INFO" | "ORDER") => void;
   draftOrder: DraftOrderState;
   setDraftField: <K extends keyof DraftOrderState>(field: K, value: DraftOrderState[K]) => void;
-  addOrderItem: (product: Product, quantity?: number) => void;
+  addOrderItem: (product: Product, quantity?: number, variant?: any) => void;
   updateOrderItemQty: (index: number, quantity: number) => void;
   removeOrderItem: (index: number) => void;
   resetDraftOrder: () => void;
@@ -538,11 +538,17 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }));
   },
 
-  addOrderItem: (product, quantity = 1) => {
+  addOrderItem: (product, quantity = 1, variant?: any) => {
     set((state) => {
-      const existingIdx = state.draftOrder.items.findIndex((it) => it.productId === product.id);
+      const targetId = variant ? `${product.id}_${variant.id}` : product.id;
+      const targetSku = variant ? variant.sku : product.sku;
+      const targetName = variant ? `${product.name} (${variant.name})` : product.name;
+      const unitPrice = variant ? Number(variant.price) || 0 : product.basePrice || 0;
+
+      const existingIdx = state.draftOrder.items.findIndex(
+        (it) => it.productId === targetId || (it.productId === product.id && it.sku === targetSku)
+      );
       let newItems = [...state.draftOrder.items];
-      const unitPrice = product.basePrice || 0;
 
       if (existingIdx >= 0) {
         const item = newItems[existingIdx];
@@ -555,9 +561,9 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       } else {
         newItems.push({
           id: `item-${Date.now()}`,
-          productId: product.id,
-          productName: product.name,
-          sku: product.sku,
+          productId: targetId,
+          productName: targetName,
+          sku: targetSku,
           quantity,
           unitPrice,
           totalPrice: quantity * unitPrice,

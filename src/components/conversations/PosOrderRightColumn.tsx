@@ -253,24 +253,50 @@ export function PosOrderRightColumn() {
                           Không tìm thấy sản phẩm
                         </p>
                       ) : (
-                        filteredProducts.map((p) => (
-                          <div
-                            key={p.id}
-                            onClick={() => {
-                              addOrderItem(p);
-                              setProductSearch("");
-                            }}
-                            className="p-2 hover:bg-zinc-50 cursor-pointer flex justify-between items-center"
-                          >
-                            <div>
-                              <p className="font-medium text-zinc-900 text-[11px]">{p.name}</p>
-                              <span className="text-[10px] text-zinc-400">SKU: {p.sku}</span>
+                        filteredProducts.map((p) => {
+                          if (p.variants && p.variants.length > 0) {
+                            return p.variants.map((v) => (
+                              <div
+                                key={`${p.id}_${v.id}`}
+                                onClick={() => {
+                                  addOrderItem(p, 1, v);
+                                  setProductSearch("");
+                                }}
+                                className="p-2 hover:bg-zinc-50 cursor-pointer flex justify-between items-center transition-colors"
+                              >
+                                <div>
+                                  <p className="font-medium text-zinc-900 text-[11px]">
+                                    {p.name}{" "}
+                                    <span className="text-blue-600 font-semibold">({v.name})</span>
+                                  </p>
+                                  <span className="text-[10px] text-zinc-400">SKU: {v.sku}</span>
+                                </div>
+                                <span className="font-medium text-zinc-800 text-[11px]">
+                                  {Number(v.price).toLocaleString("vi-VN")}₫
+                                </span>
+                              </div>
+                            ));
+                          }
+
+                          return (
+                            <div
+                              key={p.id}
+                              onClick={() => {
+                                addOrderItem(p);
+                                setProductSearch("");
+                              }}
+                              className="p-2 hover:bg-zinc-50 cursor-pointer flex justify-between items-center transition-colors"
+                            >
+                              <div>
+                                <p className="font-medium text-zinc-900 text-[11px]">{p.name}</p>
+                                <span className="text-[10px] text-zinc-400">SKU: {p.sku}</span>
+                              </div>
+                              <span className="font-medium text-zinc-800 text-[11px]">
+                                {p.basePrice.toLocaleString("vi-VN")}₫
+                              </span>
                             </div>
-                            <span className="font-medium text-zinc-800 text-[11px]">
-                              {p.basePrice.toLocaleString("vi-VN")}₫
-                            </span>
-                          </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   )}
