@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { extractPhonesFromText, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
+import { getFbWebhookConfig } from "@/lib/webhookConfig";
 
 /**
  * 1. GET: Xác thực Webhook với Meta for Developers
- * Meta sẽ gửi request: GET /api/webhooks/facebook?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...
+ * Meta gửi: GET /api/webhooks/facebook?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -12,15 +13,25 @@ export async function GET(req: NextRequest) {
   const token = searchParams.get("hub.verify_token");
   const challenge = searchParams.get("hub.challenge");
 
-  const VERIFY_TOKEN = process.env.FB_WEBHOOK_VERIFY_TOKEN || "omnicrm_fb_webhook_2026";
+  const config = getFbWebhookConfig();
+  const validTokens = [
+    config.verifyToken,
+    process.env.FB_WEBHOOK_VERIFY_TOKEN,
+    "omnicrm_fb_webhook_2026",
+  ].filter(Boolean);
 
-  if (mode === "subscribe" && token === VERIFY_TOKEN) {
-    console.log("=== [META WEBHOOK VERIFIED THÀNH CÔNG] ===");
-    // Trả về đúng mã challenge dạng plain text theo chuẩn Meta
+  console.log("=== [META WEBHOOK VERIFY REQUEST] ===");
+  console.log(`- hub.mode: ${mode}`);
+  console.log(`- Token từ Meta: "${token}"`);
+  console.log(`- Token hợp lệ của hệ thống:`, validTokens);
+
+  if (mode === "subscribe" && token && validTokens.includes(token)) {
+    console.log("-> XÁC THỰC WEBHOOK VỚI META THÀNH CÔNG! Trả về challenge:", challenge);
     return new Response(challenge || "", { status: 200 });
   }
 
-  return new Response("Forbidden", { status: 403 });
+  console.error("-> XÁC THỰC THẤT BẠI: Verify Token từ Meta không khớp với token đã cấu hình trên server!");
+  return new Response("Forbidden: Verify Token mismatch", { status: 403 });
 }
 
 /**
@@ -30,26 +41,23 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    // Kiểm tra xem payload có phải từ Facebook Page gửi sang không
     if (body.object === "page") {
       for (const entry of body.entry) {
         const pageId = entry.id;
 
-        // Lặp qua danh sách tin nhắn nhận được
         if (entry.messaging && Array.isArray(entry.messaging)) {
           for (const event of entry.messaging) {
-            const senderPsid = event.sender?.id; // ID người gửi (Page-Scoped ID)
-            const recipientId = event.recipient?.id;
+            const senderPsid = event.sender?.id;
             const messageText = event.message?.text;
 
-            // Bỏ qua tin nhắn do chính Fanpage gửi đi hoặc tin nhắn rỗng
             if (!messageText || senderPsid === pageId) continue;
 
-            console.log(`=== [TIN NHẮN MỚI TỪ FACEBOOK] ===`);
-            console.log(`Từ PSID: ${senderPsid}`);
+            console.log(`=== [TIN NHẮN REAL-TIME TỪ FACEBOOK] ===`);
+            console.log(`Page ID: ${pageId}`);
+            console.log(`Khách hàng (PSID): ${senderPsid}`);
             console.log(`Nội dung: ${messageText}`);
 
-            // Áp dụng Smart Regex trích xuất SĐT & bóc tách địa chỉ Việt Nam
+            // Smart Regex trích xuất SĐT & địa chỉ
             const detectedPhones = extractPhonesFromText(messageText);
             const parsedAddress = parseVietnameseAddress(messageText);
 
@@ -57,15 +65,12 @@ export async function POST(req: NextRequest) {
               console.log(`-> Phát hiện số điện thoại: ${detectedPhones.join(", ")}`);
             }
             if (parsedAddress) {
-              console.log(`-> Chuẩn hóa địa chỉ: ${parsedAddress.fullText}`);
+              console.log(`-> Bóc tách địa chỉ: ${parsedAddress.fullText}`);
             }
-
-            // Ghi chú: Dữ liệu này được lưu trữ vào DB hoặc truyền qua WebSocket lên giao diện Chat 3 cột
           }
         }
       }
 
-      // Meta yêu cầu phản hồi 200 OK trong vòng dưới 20 giây để xác nhận đã nhận được tin nhắn
       return new Response("EVENT_RECEIVED", { status: 200 });
     }
 

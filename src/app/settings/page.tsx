@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Settings,
   Layers,
@@ -19,9 +19,10 @@ import {
   Copy,
   RefreshCw,
   Sparkles,
-  Facebook,
   AlertCircle,
   HelpCircle,
+  Globe,
+  Lock,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { ConnectChannelModal } from "@/components/modals/ConnectChannelModal";
@@ -29,7 +30,7 @@ import { CarrierConfigModal } from "@/components/modals/CarrierConfigModal";
 import { CarrierProvider } from "@/types";
 
 export default function SettingsPage() {
-  const { channels, tags, setSelectedChannelId } = useCrmStore();
+  const { channels, tags } = useCrmStore();
   const [activeTab, setActiveTab] = useState<
     "META_DIRECT" | "PANCAKE_API" | "CHANNELS" | "ROUTING" | "TAGS" | "RBAC" | "CARRIERS"
   >("META_DIRECT");
@@ -48,6 +49,48 @@ export default function SettingsPage() {
     avatar: string;
   } | null>(null);
   const [fbError, setFbError] = useState<string | null>(null);
+
+  // Dynamic Webhook URL & Custom Verify Token State
+  const [customVerifyToken, setCustomVerifyToken] = useState("omnicrm_fb_webhook_2026");
+  const [publicDomain, setPublicDomain] = useState("");
+  const [savedWebhookSuccess, setSavedWebhookSuccess] = useState(false);
+
+  useEffect(() => {
+    // Tải cấu hình Webhook hiện tại từ server
+    fetch("/api/facebook/config")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.verifyToken) setCustomVerifyToken(data.verifyToken);
+        if (data.publicDomain) setPublicDomain(data.publicDomain);
+      })
+      .catch((err) => console.log("Lỗi tải cấu hình:", err));
+  }, []);
+
+  const computedWebhookUrl = publicDomain.trim()
+    ? `${publicDomain.trim().replace(/\/$/, "")}/api/webhooks/facebook`
+    : typeof window !== "undefined"
+    ? `${window.location.origin}/api/webhooks/facebook`
+    : "https://your-domain.com/api/webhooks/facebook";
+
+  const handleSaveWebhookConfig = async () => {
+    try {
+      const res = await fetch("/api/facebook/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          verifyToken: customVerifyToken,
+          publicDomain: publicDomain,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setSavedWebhookSuccess(true);
+        setTimeout(() => setSavedWebhookSuccess(false), 3000);
+      }
+    } catch (e) {
+      alert("Lỗi lưu cấu hình Webhook");
+    }
+  };
 
   // Pancake API Settings State
   const [pancakeConfig, setPancakeConfig] = useState({
@@ -91,8 +134,7 @@ export default function SettingsPage() {
   };
 
   const handleCopyFbWebhook = () => {
-    const url = `${window.location.origin}/api/webhooks/facebook`;
-    navigator.clipboard.writeText(url);
+    navigator.clipboard.writeText(computedWebhookUrl);
     setCopiedFbWebhook(true);
     setTimeout(() => setCopiedFbWebhook(false), 2000);
   };
@@ -138,7 +180,7 @@ export default function SettingsPage() {
               <span>Cài Đặt Hệ Thống & Tích Hợp Đa Kênh</span>
             </h1>
             <p className="text-xs text-gray-500">
-              Kết nối trực tiếp Meta Graph API (Miễn phí 100%), Pancake API, Phân quyền RBAC và ĐVVC
+              Tùy chỉnh Webhook URL, Verify Token, Meta Graph API v21.0, Phân quyền RBAC và ĐVVC
             </p>
           </div>
 
@@ -147,7 +189,7 @@ export default function SettingsPage() {
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 shadow-sm transition-all cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>Lưu cấu hình</span>
+            <span>Lưu tất cả cấu hình</span>
           </button>
         </div>
 
@@ -270,7 +312,7 @@ export default function SettingsPage() {
                       <span>KẾT NỐI FANPAGE THẬT CHÍNH CHỦ META GRAPH API v21.0</span>
                     </h2>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      Miễn phí vĩnh viễn 100%, bảo mật tuyệt đối, không cần đăng ký tài khoản Pancake!
+                      Miễn phí vĩnh viễn 100%, bảo mật tuyệt đối, tùy biến Webhook URL và Verify Token theo ý bạn!
                     </p>
                   </div>
                   <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
@@ -278,97 +320,102 @@ export default function SettingsPage() {
                   </span>
                 </div>
 
-                {/* 3-Minute Step Guide */}
-                <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 space-y-2.5 text-xs text-gray-700">
-                  <h3 className="font-extrabold text-blue-900 text-xs flex items-center space-x-1.5">
-                    <HelpCircle className="w-4 h-4 text-blue-600" />
-                    <span>Hướng dẫn 2 phút lấy Token kết nối Fanpage thật của bạn:</span>
-                  </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-                    <div className="bg-white p-3 rounded-lg border border-blue-100 space-y-1">
-                      <strong className="text-blue-700 block text-xs">Bước 1: Mở Explorer</strong>
-                      <p className="text-[11px] text-gray-500">
-                        Vào trang chính thức của Meta:{" "}
-                        <a
-                          href="https://developers.facebook.com/tools/explorer/"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-blue-600 font-bold hover:underline inline-flex items-center space-x-0.5"
-                        >
-                          <span>Graph API Explorer</span>
-                          <ExternalLink className="w-2.5 h-2.5" />
-                        </a>
-                      </p>
+                {/* 1. KHỐI TÙY CHỈNH WEBHOOK URL & VERIFY TOKEN (THEO YÊU CẦU CỦA BẠN) */}
+                <div className="p-4.5 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-3.5 shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-xs text-blue-900 flex items-center space-x-1.5">
+                      <Sparkles className="w-4 h-4 text-blue-600" />
+                      <span>Cấu hình Webhook & Verify Token Khớp Với Meta App Của Bạn</span>
+                    </span>
+                    <button
+                      onClick={handleSaveWebhookConfig}
+                      className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center space-x-1 shadow-xs transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Lưu Verify Token này</span>
+                    </button>
+                  </div>
+
+                  {savedWebhookSuccess && (
+                    <div className="p-2.5 bg-emerald-600 text-white rounded-lg text-xs font-bold flex items-center space-x-2 animate-in fade-in">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-200" />
+                      <span>Đã cập nhật Verify Token mới vào máy chủ! Meta có thể xác thực ngay.</span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    {/* Public Domain / ngrok URL */}
+                    <div>
+                      <label className="font-bold text-gray-800 flex items-center space-x-1 mb-1">
+                        <Globe className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Tên miền công khai hoặc URL ngrok (Nếu chạy Localhost)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={publicDomain}
+                        onChange={(e) => setPublicDomain(e.target.value)}
+                        placeholder="VD: https://xxxx.ngrok-free.app hoặc domain của bạn"
+                        className="w-full p-2 bg-white border border-blue-300 rounded-lg text-xs font-medium text-gray-800 outline-hidden focus:ring-1 focus:ring-blue-500"
+                      />
                     </div>
 
-                    <div className="bg-white p-3 rounded-lg border border-blue-100 space-y-1">
-                      <strong className="text-blue-700 block text-xs">Bước 2: Chọn Fanpage</strong>
-                      <p className="text-[11px] text-gray-500">
-                        Tại ô <strong>User or Page</strong>, chọn Fanpage bạn muốn kết nối. Thêm quyền <strong>pages_messaging</strong>.
-                      </p>
+                    {/* Verify Token Input (Tùy biến theo token bạn đã đăng ký trên developer) */}
+                    <div>
+                      <label className="font-bold text-gray-800 flex items-center space-x-1 mb-1">
+                        <Lock className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Verify Token (Chuỗi mã bạn đã tự đặt trên developers.facebook.com)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={customVerifyToken}
+                        onChange={(e) => setCustomVerifyToken(e.target.value)}
+                        placeholder="Nhập chuỗi Verify Token của bạn..."
+                        className="w-full p-2 bg-white border border-amber-300 rounded-lg text-xs font-mono font-bold text-gray-900 outline-hidden focus:ring-1 focus:ring-amber-500"
+                      />
                     </div>
+                  </div>
 
-                    <div className="bg-white p-3 rounded-lg border border-blue-100 space-y-1">
-                      <strong className="text-blue-700 block text-xs">Bước 3: Lấy Token</strong>
-                      <p className="text-[11px] text-gray-500">
-                        Bấm <strong>Generate Access Token</strong> $\rightarrow$ Sao chép chuỗi mã bắt đầu bằng <code>EAAK...</code> và dán vào bên dưới.
-                      </p>
+                  {/* Generated Webhook URL to Copy into Meta */}
+                  <div className="bg-white p-3 rounded-xl border border-blue-200 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-gray-500">
+                        Callback URL hoàn chỉnh để dán vào Meta Developer:
+                      </span>
+                      <button
+                        onClick={handleCopyFbWebhook}
+                        className="text-blue-600 hover:text-blue-800 font-bold flex items-center space-x-1"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{copiedFbWebhook ? "Đã chép URL!" : "Sao chép Callback URL"}</span>
+                      </button>
                     </div>
+                    <div className="font-mono text-xs text-blue-900 font-bold bg-blue-50/50 p-2 rounded-lg border border-blue-100 select-all">
+                      {computedWebhookUrl}
+                    </div>
+                    <p className="text-[10px] text-gray-500">
+                      Khi bấm <strong>"Xác minh và lưu"</strong> trên Meta, Facebook sẽ gửi Verify Token{" "}
+                      <code>"{customVerifyToken}"</code> về URL trên và server của bạn sẽ lập tức xác nhận 200 OK!
+                    </p>
                   </div>
                 </div>
 
-                {/* Error Banner */}
-                {fbError && (
-                  <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold flex items-center space-x-2">
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                    <span>{fbError}</span>
-                  </div>
-                )}
-
-                {/* Success Banner */}
-                {fbConnectSuccess && (
-                  <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between animate-in fade-in">
-                    <div className="flex items-center space-x-3">
-                      {fbConnectSuccess.avatar ? (
-                        <img
-                          src={fbConnectSuccess.avatar}
-                          alt={fbConnectSuccess.name}
-                          className="w-12 h-12 rounded-full object-cover ring-2 ring-emerald-500"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 rounded-full bg-emerald-500 text-white font-bold text-lg flex items-center justify-center">
-                          f
-                        </div>
-                      )}
-                      <div>
-                        <div className="flex items-center space-x-2">
-                          <h4 className="text-sm font-extrabold text-emerald-950">
-                            {fbConnectSuccess.name}
-                          </h4>
-                          <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
-                            Đã xác thực Meta
-                          </span>
-                        </div>
-                        <p className="text-xs text-emerald-700 mt-0.5">
-                          Page ID: <strong>{fbConnectSuccess.id}</strong> • Sẵn sàng nhận tin nhắn thật từ khách!
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => alert(`Fanpage ${fbConnectSuccess.name} đã được chọn làm kênh hoạt động chính!`)}
-                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold"
-                    >
-                      Bắt đầu chat ngay
-                    </button>
-                  </div>
-                )}
-
-                {/* Page Access Token Input */}
+                {/* 2. Page Access Token Input */}
                 <div className="p-4.5 border border-gray-200 rounded-2xl bg-white space-y-3 shadow-2xs">
-                  <label className="font-extrabold text-xs text-gray-900 block">
-                    Page Access Token của Fanpage (Chính chủ Facebook)
-                  </label>
+                  <div className="flex items-center justify-between">
+                    <label className="font-extrabold text-xs text-gray-900 block">
+                      Page Access Token của Fanpage (Lấy từ Graph API Explorer)
+                    </label>
+                    <a
+                      href="https://developers.facebook.com/tools/explorer/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[11px] text-blue-600 hover:underline flex items-center space-x-1 font-bold"
+                    >
+                      <span>Mở Graph API Explorer</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+
                   <textarea
                     rows={3}
                     value={fbPageToken}
@@ -377,10 +424,43 @@ export default function SettingsPage() {
                     className="w-full p-2.5 border border-gray-200 rounded-xl text-xs font-mono bg-gray-50 focus:bg-white focus:ring-1 focus:ring-blue-500 outline-hidden"
                   />
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] text-gray-400">
-                      Token được lưu trữ bảo mật cục bộ trên máy chủ của bạn
-                    </span>
+                  {fbError && (
+                    <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg text-xs font-semibold flex items-center space-x-1.5">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>{fbError}</span>
+                    </div>
+                  )}
+
+                  {fbConnectSuccess && (
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between animate-in fade-in">
+                      <div className="flex items-center space-x-2.5">
+                        {fbConnectSuccess.avatar ? (
+                          <img
+                            src={fbConnectSuccess.avatar}
+                            alt={fbConnectSuccess.name}
+                            className="w-10 h-10 rounded-full object-cover ring-2 ring-emerald-500"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-emerald-500 text-white font-bold text-base flex items-center justify-center">
+                            f
+                          </div>
+                        )}
+                        <div>
+                          <h4 className="text-xs font-extrabold text-emerald-950">
+                            {fbConnectSuccess.name}
+                          </h4>
+                          <span className="text-[10px] text-emerald-700 font-medium">
+                            Page ID: {fbConnectSuccess.id} • Đã sẵn sàng nhận tin nhắn thật!
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-1 rounded-full">
+                        🟢 Đã kết nối
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end pt-1">
                     <button
                       onClick={handleTestMetaDirect}
                       disabled={isTestingFb}
@@ -389,33 +469,6 @@ export default function SettingsPage() {
                       <RefreshCw className={`w-3.5 h-3.5 ${isTestingFb ? "animate-spin" : ""}`} />
                       <span>{isTestingFb ? "Đang xác thực với Meta..." : "Kiểm tra Token & Kết Nối Fanpage"}</span>
                     </button>
-                  </div>
-                </div>
-
-                {/* Webhook Configuration for Meta App */}
-                <div className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-xs text-gray-900 flex items-center space-x-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Cấu hình Webhook trên Meta for Developers (Nhận tin nhắn thời gian thực)</span>
-                    </span>
-                    <button
-                      onClick={handleCopyFbWebhook}
-                      className="px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-gray-300 rounded text-xs font-bold flex items-center space-x-1 transition-colors"
-                    >
-                      <Copy className="w-3 h-3" />
-                      <span>{copiedFbWebhook ? "Đã chép!" : "Sao chép Webhook"}</span>
-                    </button>
-                  </div>
-                  <div className="bg-white p-2.5 rounded-lg border border-gray-200 font-mono text-xs text-gray-800 select-all">
-                    https://your-domain.com/api/webhooks/facebook
-                  </div>
-                  <div className="flex items-center space-x-4 text-[11px] text-gray-600 pt-1">
-                    <span>
-                      Verify Token: <code className="bg-white px-1.5 py-0.5 rounded border border-gray-200 font-bold text-gray-900">omnicrm_fb_webhook_2026</code>
-                    </span>
-                    <span>•</span>
-                    <span>Các trường cần tích chọn: <strong>messages, messaging_postbacks</strong></span>
                   </div>
                 </div>
               </div>
@@ -460,23 +513,8 @@ export default function SettingsPage() {
                       Quản lý các Fanpage Facebook và Zalo OA đang hoạt động
                     </p>
                   </div>
-                  <div className="flex items-center space-x-2">
-                    <button
-                      onClick={() => setIsConnectModalOpen(true)}
-                      className="px-3.5 py-1.5 bg-[#1877F2] text-white rounded-lg text-xs font-bold hover:bg-blue-700 shadow-2xs flex items-center space-x-1"
-                    >
-                      <span>+ Thêm Fanpage FB</span>
-                    </button>
-                    <button
-                      onClick={() => setIsConnectModalOpen(true)}
-                      className="px-3.5 py-1.5 bg-[#0068FF] text-white rounded-lg text-xs font-bold hover:bg-sky-700 shadow-2xs flex items-center space-x-1"
-                    >
-                      <span>+ Thêm Zalo OA</span>
-                    </button>
-                  </div>
                 </div>
 
-                {/* Channel List */}
                 <div className="space-y-3">
                   {channels.map((ch) => (
                     <div
@@ -507,19 +545,6 @@ export default function SettingsPage() {
                           </p>
                         </div>
                       </div>
-
-                      <div className="flex items-center space-x-3">
-                        <span className="text-[11px] text-emerald-600 font-bold flex items-center space-x-1">
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          <span>Đã đồng bộ</span>
-                        </span>
-                        <button
-                          onClick={() => alert(`Làm mới Token cho ${ch.name}`)}
-                          className="text-xs text-blue-600 font-bold hover:underline"
-                        >
-                          Làm mới Token
-                        </button>
-                      </div>
                     </div>
                   ))}
                 </div>
@@ -533,9 +558,6 @@ export default function SettingsPage() {
                   <h2 className="text-sm font-extrabold text-gray-900">
                     Cài Đặt Chia Hội Thoại Tự Động Cho Sale
                   </h2>
-                  <p className="text-xs text-gray-500">
-                    Tự động điều phối tin nhắn mới đến nhân viên tư vấn
-                  </p>
                 </div>
 
                 <div className="space-y-3">
@@ -563,12 +585,7 @@ export default function SettingsPage() {
             {activeTab === "TAGS" && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                  <div>
-                    <h2 className="text-sm font-extrabold text-gray-900">Danh Sách Thẻ Hội Thoại</h2>
-                    <p className="text-xs text-gray-500">
-                      Cấu hình nhãn màu sắc hiển thị trên Pancake để phân loại trạng thái khách
-                    </p>
-                  </div>
+                  <h2 className="text-sm font-extrabold text-gray-900">Danh Sách Thẻ Hội Thoại</h2>
                 </div>
 
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
