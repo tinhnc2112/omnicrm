@@ -12,16 +12,6 @@ import {
   Tag,
   Warehouse,
 } from "@/types";
-import {
-  MOCK_CHANNELS,
-  MOCK_CONVERSATIONS,
-  MOCK_CUSTOMERS,
-  MOCK_MESSAGES,
-  MOCK_ORDERS,
-  MOCK_PRODUCTS,
-  MOCK_TAGS,
-  MOCK_WAREHOUSES,
-} from "@/lib/mockData";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 
 export interface DraftOrderState {
@@ -38,11 +28,25 @@ export interface DraftOrderState {
   carrierProvider: CarrierProvider;
 }
 
+export const DEFAULT_TAGS: Tag[] = [
+  { id: "tag-1", name: "Khách Mới", color: "#3b82f6", bgColor: "#eff6ff", textColor: "#1d4ed8" },
+  { id: "tag-2", name: "Có SĐT", color: "#f59e0b", bgColor: "#fffbeb", textColor: "#b45309" },
+  { id: "tag-3", name: "Đã tạo đơn", color: "#10b981", bgColor: "#ecfdf5", textColor: "#047857" },
+  { id: "tag-4", name: "Đã gửi hàng", color: "#6366f1", bgColor: "#eef2ff", textColor: "#4338ca" },
+];
+
 interface CrmStore {
   // Global & Navigation
   channels: Channel[];
-  selectedChannelId: string; // 'ALL' or channelId
+  selectedChannelId: string;
   setSelectedChannelId: (id: string) => void;
+  isLoadingInitialData: boolean;
+  loadAllInitialData: () => Promise<void>;
+
+  // Channels Management
+  fetchChannels: () => Promise<void>;
+  updateChannelConfig: (channelId: string, defaultWarehouseId: string) => Promise<void>;
+  toggleCombinedPages: (channelIds: string[]) => Promise<void>;
 
   // Conversations
   conversations: Conversation[];
@@ -57,6 +61,12 @@ interface CrmStore {
   toggleTagOnConversation: (conversationId: string, tagId: string) => void;
   toggleAiAgent: (conversationId: string) => void;
 
+  // Facebook Live Real Data
+  isSyncingFacebook: boolean;
+  facebookConnectedPage: { id: string; name: string; avatar: string } | null;
+  fetchRealFacebookConversations: () => Promise<void>;
+  syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string }>;
+
   // Messages
   messages: Record<string, Message[]>;
   sendMessage: (conversationId: string, content: string) => void;
@@ -70,10 +80,16 @@ interface CrmStore {
     parsed: { detail: string; ward: string; district: string; province: string; fullText: string }
   ) => void;
 
-  // Master Data
+  // Master Data (Warehouses & Products)
   tags: Tag[];
   warehouses: Warehouse[];
   products: Product[];
+  fetchWarehouses: () => Promise<void>;
+  createWarehouse: (data: Partial<Warehouse>) => Promise<Warehouse | null>;
+  deleteWarehouse: (id: string) => Promise<boolean>;
+  fetchProducts: () => Promise<void>;
+  createProduct: (data: Partial<Product>) => Promise<Product | null>;
+  deleteProduct: (id: string) => Promise<boolean>;
 
   // POS / Order Creation
   activeRightTab: "INFO" | "ORDER";
@@ -81,26 +97,28 @@ interface CrmStore {
   draftOrder: DraftOrderState;
   setDraftField: <K extends keyof DraftOrderState>(field: K, value: DraftOrderState[K]) => void;
   addOrderItem: (product: Product, quantity?: number) => void;
-  addComboItem: () => void;
   updateOrderItemQty: (index: number, quantity: number) => void;
   removeOrderItem: (index: number) => void;
   resetDraftOrder: () => void;
-  submitCreateOrder: () => Order | null;
+  submitCreateOrder: () => Promise<Order | null>;
 
   // Orders Management
   orders: Order[];
+  fetchOrders: () => Promise<void>;
+  deleteOrder: (id: string) => Promise<boolean>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
   bulkUpdateOrdersStatus: (orderIds: string[], status: OrderStatus) => void;
   bulkPushToCarrier: (orderIds: string[], carrier: CarrierProvider) => void;
 }
 
 export const useCrmStore = create<CrmStore>((set, get) => ({
-  channels: MOCK_CHANNELS,
+  channels: [],
   selectedChannelId: "ALL",
   setSelectedChannelId: (id) => set({ selectedChannelId: id }),
+  isLoadingInitialData: false,
 
-  conversations: MOCK_CONVERSATIONS,
-  selectedConversationId: "conv-1",
+  conversations: [],
+  selectedConversationId: "",
   searchQuery: "",
   filterTagId: null,
   filterType: "ALL",
@@ -109,16 +127,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   setFilterType: (filterType) => set({ filterType }),
 
   selectConversation: (id) => {
-    set((state) => {
-      // Mark as read
-      const updatedConversations = state.conversations.map((c) =>
+    set((state) => ({
+      selectedConversationId: id,
+      conversations: state.conversations.map((c) =>
         c.id === id ? { ...c, unreadCount: 0 } : c
-      );
-      return {
-        selectedConversationId: id,
-        conversations: updatedConversations,
-      };
-    });
+      ),
+    }));
   },
 
   toggleTagOnConversation: (conversationId, tagId) => {
@@ -142,7 +156,61 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }));
   },
 
-  messages: MOCK_MESSAGES,
+  isSyncingFacebook: false,
+  facebookConnectedPage: null,
+
+  fetchRealFacebookConversations: async () => {
+    try {
+      const res = await fetch("/api/facebook/conversations");
+      const result = await res.json();
+      if (result.success) {
+        if (result.pageInfo) {
+          set({ facebookConnectedPage: result.pageInfo });
+        }
+        const realData = result.data;
+        if (realData && realData.conversations) {
+          set((state) => ({
+            conversations: realData.conversations,
+            selectedConversationId:
+              state.selectedConversationId &&
+              realData.conversations.some((c: any) => c.id === state.selectedConversationId)
+                ? state.selectedConversationId
+                : realData.conversations[0]?.id || "",
+            customers: {
+              ...state.customers,
+              ...realData.customers,
+            },
+            messages: {
+              ...state.messages,
+              ...realData.messages,
+            },
+          }));
+        }
+      }
+    } catch (e) {
+      console.error("Lỗi tải hội thoại Facebook:", e);
+    }
+  },
+
+  syncRealFacebookNow: async () => {
+    set({ isSyncingFacebook: true });
+    try {
+      const res = await fetch("/api/facebook/conversations", { method: "POST" });
+      const data = await res.json();
+      if (data.success) {
+        await get().fetchRealFacebookConversations();
+        return { success: true, count: data.count };
+      } else {
+        return { success: false, error: data.error || "Không thể đồng bộ từ Facebook" };
+      }
+    } catch (e: any) {
+      return { success: false, error: e.message || "Lỗi kết nối máy chủ" };
+    } finally {
+      set({ isSyncingFacebook: false });
+    }
+  },
+
+  messages: {},
   sendMessage: (conversationId, content) => {
     if (!content.trim()) return;
 
@@ -153,7 +221,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       id: `msg-${Date.now()}`,
       conversationId,
       senderType: "AGENT",
-      senderName: "Nguyễn Hoàng (Sale 1)",
+      senderName: "Sale",
       content: content.trim(),
       timestamp: new Intl.DateTimeFormat("vi-VN", {
         hour: "2-digit",
@@ -195,9 +263,26 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         conversations: updatedConversations,
       };
     });
+
+    if (conversationId.startsWith("fb_conv_")) {
+      const currentConv = get().conversations.find((c) => c.id === conversationId);
+      const cust = currentConv ? get().customers[currentConv.customerId] : null;
+      const recipientPsid = cust?.fbUserPsid || conversationId.replace("fb_conv_", "");
+
+      if (recipientPsid) {
+        fetch("/api/facebook/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            recipientPsid,
+            text: content.trim(),
+          }),
+        }).catch((err) => console.error("Lỗi gửi tin nhắn trực tiếp đến Facebook:", err));
+      }
+    }
   },
 
-  customers: MOCK_CUSTOMERS,
+  customers: {},
   updateCustomer: (id, updates) => {
     set((state) => {
       const existing = state.customers[id];
@@ -216,20 +301,15 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     set((state) => {
       const customer = state.customers[customerId];
       if (!customer) return state;
-      const updatedCustomer: Customer = {
-        ...customer,
-        phone,
-        carrier,
-      };
-
-      // update conversation phone indicator
-      const updatedConversations = state.conversations.map((c) =>
-        c.customerId === customerId ? { ...c, customerPhone: phone, hasPhone: true } : c
-      );
-
       return {
-        customers: { ...state.customers, [customerId]: updatedCustomer },
-        conversations: updatedConversations,
+        customers: {
+          ...state.customers,
+          [customerId]: {
+            ...customer,
+            phone,
+            carrier,
+          },
+        },
       };
     });
   },
@@ -238,60 +318,200 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     set((state) => {
       const customer = state.customers[customerId];
       if (!customer) return state;
-      const updatedCustomer: Customer = {
-        ...customer,
-        province: parsed.province,
-        district: parsed.district,
-        ward: parsed.ward,
-        detailAddress: parsed.detail,
-        fullAddress: parsed.fullText,
-      };
       return {
-        customers: { ...state.customers, [customerId]: updatedCustomer },
+        customers: {
+          ...state.customers,
+          [customerId]: {
+            ...customer,
+            province: parsed.province,
+            district: parsed.district,
+            ward: parsed.ward,
+            detailAddress: parsed.detail,
+            fullAddress: parsed.fullText,
+          },
+        },
       };
     });
   },
 
-  tags: MOCK_TAGS,
-  warehouses: MOCK_WAREHOUSES,
-  products: MOCK_PRODUCTS,
+  tags: DEFAULT_TAGS,
+  warehouses: [],
+  products: [],
+  orders: [],
 
-  // POS State
-  activeRightTab: "ORDER",
+  fetchWarehouses: async () => {
+    try {
+      const res = await fetch("/api/warehouses");
+      const json = await res.json();
+      if (json.success) set({ warehouses: json.data });
+    } catch (e) {
+      console.error("Lỗi tải kho hàng:", e);
+    }
+  },
+
+  createWarehouse: async (data) => {
+    try {
+      const res = await fetch("/api/warehouses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      const json = await res.json();
+      if (json.success) {
+        await get().fetchWarehouses();
+        return json.data;
+      }
+    } catch (e) {
+      console.error("Lỗi tạo kho hàng:", e);
+    }
+    return null;
+  },
+
+  deleteWarehouse: async (id) => {
+    try {
+      const res = await fetch(`/api/warehouses?id=${id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (json.success) {
+        await get().fetchWarehouses();
+        return true;
+      }
+    } catch (e) {
+      console.error("Lỗi xóa kho hàng:", e);
+    }
+    return false;
+  },
+
+  fetchProducts: async () => {
+    try {
+      const res = await fetch("/api/products");
+      const json = await res.json();
+      if (json.success) set({ products: json.data });
+    } catch (e) {
+      console.error("Lỗi tải sản phẩm:", e);
+    }
+  },
+
+  createProduct: async (data) => {
+    try {
+      const res = await fetch("/api/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      const json = await res.json();
+      if (json.success) {
+        await get().fetchProducts();
+        return json.data;
+      }
+    } catch (e) {
+      console.error("Lỗi tạo sản phẩm:", e);
+    }
+    return null;
+  },
+
+  deleteProduct: async (id) => {
+    try {
+      const res = await fetch(`/api/products?id=${id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (json.success) {
+        await get().fetchProducts();
+        return true;
+      }
+    } catch (e) {
+      console.error("Lỗi xóa sản phẩm:", e);
+    }
+    return false;
+  },
+
+  fetchOrders: async () => {
+    try {
+      const res = await fetch("/api/orders");
+      const json = await res.json();
+      if (json.success) set({ orders: json.data });
+    } catch (e) {
+      console.error("Lỗi tải đơn hàng:", e);
+    }
+  },
+
+  deleteOrder: async (id) => {
+    try {
+      const res = await fetch(`/api/orders?id=${id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (json.success) {
+        await get().fetchOrders();
+        return true;
+      }
+    } catch (e) {
+      console.error("Lỗi xóa đơn hàng:", e);
+    }
+    return false;
+  },
+
+  fetchChannels: async () => {
+    try {
+      const res = await fetch("/api/channels");
+      const json = await res.json();
+      if (json.success) set({ channels: json.data });
+    } catch (e) {
+      console.error("Lỗi tải kênh:", e);
+    }
+  },
+
+  updateChannelConfig: async (channelId, defaultWarehouseId) => {
+    try {
+      await fetch("/api/channels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "UPDATE_CONFIG", channelId, defaultWarehouseId }),
+      });
+      await get().fetchChannels();
+    } catch (e) {
+      console.error("Lỗi cập nhật cấu hình kênh:", e);
+    }
+  },
+
+  toggleCombinedPages: async (channelIds) => {
+    try {
+      await fetch("/api/channels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "TOGGLE_COMBINED", channelIds }),
+      });
+      await get().fetchChannels();
+    } catch (e) {
+      console.error("Lỗi gộp trang:", e);
+    }
+  },
+
+  loadAllInitialData: async () => {
+    set({ isLoadingInitialData: true });
+    try {
+      await Promise.allSettled([
+        get().fetchChannels(),
+        get().fetchWarehouses(),
+        get().fetchProducts(),
+        get().fetchOrders(),
+        get().fetchRealFacebookConversations(),
+      ]);
+    } finally {
+      set({ isLoadingInitialData: false });
+    }
+  },
+
+  activeRightTab: "INFO",
   setActiveRightTab: (activeRightTab) => set({ activeRightTab }),
 
   draftOrder: {
-    warehouseId: "wh-1",
-    items: [
-      {
-        id: "draft-item-1",
-        productId: "prod-1",
-        variantId: "v-1",
-        productName: "Bột hành sấy lạnh nguyên chất 100g",
-        sku: "BH-100G",
-        quantity: 2,
-        unitPrice: 45000,
-        totalPrice: 90000,
-      },
-      {
-        id: "draft-item-2",
-        productId: "prod-3",
-        variantId: "v-3",
-        productName: "Bột tỏi ta cô đơn sấy giòn 100g",
-        sku: "BT-100G",
-        quantity: 1,
-        unitPrice: 55000,
-        totalPrice: 55000,
-      },
-    ],
-    isFreeShipping: true,
+    warehouseId: "",
+    items: [],
+    isFreeShipping: false,
     isPaid: false,
     paymentMethod: "COD",
     shippingFee: 0,
     discount: 0,
-    assignedSale: "Nguyễn Hoàng",
-    internalNote: "Khách dặn đóng hộp xốp kỹ",
-    printNote: "Cho khách kiểm hàng trước khi thanh toán",
+    assignedSale: "Sale Trực Tuyến",
+    internalNote: "",
+    printNote: "Cho khách kiểm hàng",
     carrierProvider: "GHN",
   },
 
@@ -306,11 +526,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
 
   addOrderItem: (product, quantity = 1) => {
     set((state) => {
-      const existingIdx = state.draftOrder.items.findIndex(
-        (it) => it.productId === product.id
-      );
-
+      const existingIdx = state.draftOrder.items.findIndex((it) => it.productId === product.id);
       let newItems = [...state.draftOrder.items];
+      const unitPrice = product.basePrice || 0;
+
       if (existingIdx >= 0) {
         const item = newItems[existingIdx];
         const newQty = item.quantity + quantity;
@@ -321,14 +540,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         };
       } else {
         newItems.push({
-          id: `item-${Date.now()}-${Math.random()}`,
+          id: `item-${Date.now()}`,
           productId: product.id,
-          variantId: product.variants[0]?.id,
           productName: product.name,
           sku: product.sku,
           quantity,
-          unitPrice: product.basePrice,
-          totalPrice: quantity * product.basePrice,
+          unitPrice,
+          totalPrice: quantity * unitPrice,
         });
       }
 
@@ -336,41 +554,6 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         draftOrder: {
           ...state.draftOrder,
           items: newItems,
-        },
-      };
-    });
-  },
-
-  addComboItem: () => {
-    // Combo: 2 Bột hành 100g + 1 Bột tỏi 100g = 135k (Tiết kiệm 10k)
-    set((state) => {
-      const comboItems: OrderItem[] = [
-        {
-          id: `combo-1-${Date.now()}`,
-          productId: "prod-1",
-          variantId: "v-1",
-          productName: "Bột hành sấy lạnh nguyên chất 100g (Trong Combo)",
-          sku: "BH-100G",
-          quantity: 2,
-          unitPrice: 40000, // Ưu đãi combo
-          totalPrice: 80000,
-        },
-        {
-          id: `combo-2-${Date.now()}`,
-          productId: "prod-3",
-          variantId: "v-3",
-          productName: "Bột tỏi ta cô đơn sấy giòn 100g (Trong Combo)",
-          sku: "BT-100G",
-          quantity: 1,
-          unitPrice: 55000,
-          totalPrice: 55000,
-        },
-      ];
-
-      return {
-        draftOrder: {
-          ...state.draftOrder,
-          items: [...state.draftOrder.items, ...comboItems],
         },
       };
     });
@@ -386,7 +569,6 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           },
         };
       }
-
       const items = [...state.draftOrder.items];
       const target = items[index];
       if (target) {
@@ -397,10 +579,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         };
       }
       return {
-        draftOrder: {
-          ...state.draftOrder,
-          items,
-        },
+        draftOrder: { ...state.draftOrder, items },
       };
     });
   },
@@ -415,143 +594,119 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   resetDraftOrder: () => {
-    set((state) => ({
+    set({
       draftOrder: {
-        warehouseId: "wh-1",
+        warehouseId: "",
         items: [],
         isFreeShipping: false,
         isPaid: false,
         paymentMethod: "COD",
-        shippingFee: 25000,
+        shippingFee: 0,
         discount: 0,
-        assignedSale: "Nguyễn Hoàng",
+        assignedSale: "Sale Trực Tuyến",
         internalNote: "",
         printNote: "Cho khách kiểm hàng",
         carrierProvider: "GHN",
       },
-    }));
+    });
   },
 
-  submitCreateOrder: () => {
+  submitCreateOrder: async () => {
     const state = get();
-    const activeConv = state.conversations.find(
-      (c) => c.id === state.selectedConversationId
-    );
-    if (!activeConv) return null;
-
-    const customer = state.customers[activeConv.customerId];
-    if (!customer) return null;
-
-    if (state.draftOrder.items.length === 0) {
-      alert("Vui lòng chọn ít nhất một sản phẩm!");
+    const activeConv = state.conversations.find((c) => c.id === state.selectedConversationId);
+    if (!activeConv) {
+      alert("Chưa chọn cuộc hội thoại nào");
       return null;
     }
 
-    const subtotal = state.draftOrder.items.reduce(
-      (acc, item) => acc + item.totalPrice,
-      0
-    );
-    const shipping = state.draftOrder.isFreeShipping
-      ? 0
-      : state.draftOrder.shippingFee;
-    const totalAmount = Math.max(0, subtotal + shipping - state.draftOrder.discount);
-    const codAmount = state.draftOrder.isPaid ? 0 : totalAmount;
+    const customer = state.customers[activeConv.customerId];
+    if (!customer) {
+      alert("Không tìm thấy thông tin khách hàng");
+      return null;
+    }
 
-    const warehouse =
-      state.warehouses.find((w) => w.id === state.draftOrder.warehouseId) ||
-      state.warehouses[0];
+    if (state.draftOrder.items.length === 0) {
+      alert("Vui lòng chọn ít nhất 1 sản phẩm vào đơn hàng!");
+      return null;
+    }
 
-    const randomNum = Math.floor(10000 + Math.random() * 90000);
-    const orderCode = `#DH${randomNum}`;
+    try {
+      const payload = {
+        customerId: customer.id,
+        customerName: customer.name,
+        customerPhone: customer.phone,
+        customerAddress: customer.fullAddress || customer.detailAddress,
+        items: state.draftOrder.items,
+        shippingFee: state.draftOrder.isFreeShipping ? 0 : state.draftOrder.shippingFee,
+        discount: state.draftOrder.discount,
+        carrierProvider: state.draftOrder.carrierProvider,
+        warehouseId: state.draftOrder.warehouseId,
+        internalNote: state.draftOrder.internalNote,
+        printNote: state.draftOrder.printNote,
+        paymentMethod: state.draftOrder.paymentMethod,
+      };
 
-    const newOrder: Order = {
-      id: `ord-${Date.now()}`,
-      code: orderCode,
-      customerId: customer.id,
-      customerName: customer.name,
-      customerPhone: customer.phone || "0984561238",
-      channelId: activeConv.channelId,
-      channelName: activeConv.channelName,
-      warehouseId: warehouse.id,
-      warehouseName: warehouse.name,
-      assignedSale: state.draftOrder.assignedSale,
-      status: "NEW",
-      paymentMethod: state.draftOrder.paymentMethod,
-      isFreeShipping: state.draftOrder.isFreeShipping,
-      isPaid: state.draftOrder.isPaid,
-      subtotal,
-      shippingFee: shipping,
-      discount: state.draftOrder.discount,
-      totalAmount,
-      codAmount,
-      fullAddress:
-        customer.fullAddress ||
-        `${customer.detailAddress}, ${customer.ward}, ${customer.district}, ${customer.province}`,
-      province: customer.province || "TP. Hồ Chí Minh",
-      district: customer.district || "Quận 8",
-      ward: customer.ward || "Phường 4",
-      detailAddress: customer.detailAddress || "15 đường 218 Cao Lỗ",
-      internalNote: state.draftOrder.internalNote,
-      printNote: state.draftOrder.printNote,
-      carrierProvider: state.draftOrder.carrierProvider,
-      carrierFee: 22000,
-      items: [...state.draftOrder.items],
-      createdAt: new Intl.DateTimeFormat("vi-VN", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-      }).format(new Date()),
-    };
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
 
-    // Update customer stats & conversation hasOrder
-    const updatedCustomer: Customer = {
-      ...customer,
-      totalOrders: customer.totalOrders + 1,
-      totalSpent: customer.totalSpent + totalAmount,
-    };
-
-    const updatedConversations = state.conversations.map((c) =>
-      c.id === activeConv.id ? { ...c, hasOrder: true } : c
-    );
-
-    set((s) => ({
-      orders: [newOrder, ...s.orders],
-      customers: { ...s.customers, [customer.id]: updatedCustomer },
-      conversations: updatedConversations,
-    }));
-
-    return newOrder;
+      const json = await res.json();
+      if (json.success && json.data) {
+        const newOrder = json.data;
+        set((prev) => ({
+          orders: [newOrder, ...prev.orders],
+          conversations: prev.conversations.map((c) =>
+            c.id === activeConv.id ? { ...c, hasOrder: true } : c
+          ),
+        }));
+        get().resetDraftOrder();
+        return newOrder;
+      } else {
+        alert(json.error || "Không thể tạo đơn hàng");
+      }
+    } catch (e: any) {
+      alert("Lỗi kết nối khi tạo đơn: " + e.message);
+    }
+    return null;
   },
 
-  orders: MOCK_ORDERS,
   updateOrderStatus: (orderId, status) => {
+    fetch("/api/orders", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderIds: [orderId], status }),
+    }).catch(console.error);
+
     set((state) => ({
       orders: state.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
     }));
   },
 
   bulkUpdateOrdersStatus: (orderIds, status) => {
+    fetch("/api/orders", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderIds, status }),
+    }).catch(console.error);
+
     set((state) => ({
-      orders: state.orders.map((o) =>
-        orderIds.includes(o.id) ? { ...o, status } : o
-      ),
+      orders: state.orders.map((o) => (orderIds.includes(o.id) ? { ...o, status } : o)),
     }));
   },
 
   bulkPushToCarrier: (orderIds, carrier) => {
+    fetch("/api/orders", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderIds, carrier, status: "SHIPPED" }),
+    }).catch(console.error);
+
     set((state) => ({
-      orders: state.orders.map((o) => {
-        if (!orderIds.includes(o.id)) return o;
-        const fakeTracking = `${carrier}_VN_${Math.floor(100000 + Math.random() * 900000)}`;
-        return {
-          ...o,
-          status: "SHIPPED",
-          carrierProvider: carrier,
-          carrierTrackingCode: fakeTracking,
-        };
-      }),
+      orders: state.orders.map((o) =>
+        orderIds.includes(o.id) ? { ...o, status: "SHIPPED", carrierProvider: carrier } : o
+      ),
     }));
   },
 }));

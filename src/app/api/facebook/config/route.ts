@@ -9,17 +9,28 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     verifyToken: config.verifyToken,
     publicDomain: config.publicDomain,
+    pageAccessToken: config.pageAccessToken,
+    pageId: config.pageId,
+    pageName: config.pageName,
+    pageAvatar: config.pageAvatar,
+    connectedAt: config.connectedAt,
     webhookUrl,
   });
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const { verifyToken, publicDomain } = await req.json();
+    const { verifyToken, publicDomain, pageAccessToken, pageId, pageName, pageAvatar } =
+      await req.json();
 
     const updated = saveFbWebhookConfig({
       verifyToken: verifyToken ? verifyToken.trim() : undefined,
       publicDomain: publicDomain ? publicDomain.trim() : undefined,
+      pageAccessToken: pageAccessToken ? pageAccessToken.trim() : undefined,
+      pageId: pageId ? pageId.trim() : undefined,
+      pageName: pageName ? pageName.trim() : undefined,
+      pageAvatar: pageAvatar ? pageAvatar.trim() : undefined,
+      connectedAt: pageId ? new Date().toISOString() : undefined,
     });
 
     const domain = updated.publicDomain || req.nextUrl.origin;

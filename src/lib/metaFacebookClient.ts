@@ -101,6 +101,24 @@ export class MetaFacebookClient {
 
     return data.success === true;
   }
+
+  /**
+   * 5. Lấy danh sách hội thoại thực tế của Fanpage từ Graph API
+   * GET https://graph.facebook.com/v21.0/{page_id}/conversations?fields=...
+   */
+  async getConversations(pageId: string, pageAccessToken: string) {
+    const fields =
+      "id,snippet,updated_time,unread_count,participants,messages.limit(25){id,message,created_time,from,attachments}";
+    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&access_token=${pageAccessToken}`;
+
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Lỗi lấy danh sách hội thoại từ Facebook");
+    }
+
+    return data.data || [];
+  }
 }
 
 export const metaClient = new MetaFacebookClient();

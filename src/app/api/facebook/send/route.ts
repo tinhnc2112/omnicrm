@@ -1,13 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { metaClient } from "@/lib/metaFacebookClient";
+import { getFbWebhookConfig } from "@/lib/webhookConfig";
 
 export async function POST(req: NextRequest) {
   try {
-    const { pageAccessToken, recipientPsid, text } = await req.json();
+    const body = await req.json();
+    const config = getFbWebhookConfig();
+
+    const pageAccessToken = body.pageAccessToken || config.pageAccessToken;
+    const recipientPsid = body.recipientPsid;
+    const text = body.text;
 
     if (!pageAccessToken || !recipientPsid || !text) {
       return NextResponse.json(
-        { error: "Vui lòng cung cấp đầy đủ Page Access Token, recipientPsid và nội dung tin nhắn" },
+        { error: "Vui lòng cấu hình Page Access Token trước và cung cấp recipientPsid, nội dung tin nhắn" },
         { status: 400 }
       );
     }

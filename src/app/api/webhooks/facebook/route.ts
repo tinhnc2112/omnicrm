@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { extractPhonesFromText, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 import { getFbWebhookConfig } from "@/lib/webhookConfig";
+import { handleIncomingWebhookMessage } from "@/lib/realConversationsStore";
 
 /**
  * 1. GET: Xác thực Webhook với Meta for Developers
@@ -49,6 +50,8 @@ export async function POST(req: NextRequest) {
           for (const event of entry.messaging) {
             const senderPsid = event.sender?.id;
             const messageText = event.message?.text;
+            const messageId = event.message?.mid;
+            const timestamp = event.timestamp || Date.now();
 
             if (!messageText || senderPsid === pageId) continue;
 
@@ -57,15 +60,18 @@ export async function POST(req: NextRequest) {
             console.log(`Khách hàng (PSID): ${senderPsid}`);
             console.log(`Nội dung: ${messageText}`);
 
-            // Smart Regex trích xuất SĐT & địa chỉ
-            const detectedPhones = extractPhonesFromText(messageText);
-            const parsedAddress = parseVietnameseAddress(messageText);
-
-            if (detectedPhones.length > 0) {
-              console.log(`-> Phát hiện số điện thoại: ${detectedPhones.join(", ")}`);
-            }
-            if (parsedAddress) {
-              console.log(`-> Bóc tách địa chỉ: ${parsedAddress.fullText}`);
+            // Lưu tin nhắn và khách hàng vào kho dữ liệu thật
+            try {
+              await handleIncomingWebhookMessage({
+                pageId,
+                senderPsid,
+                recipientId: pageId,
+                messageId,
+                text: messageText,
+                timestamp,
+              });
+            } catch (err) {
+              console.error("Lỗi lưu tin nhắn webhook:", err);
             }
           }
         }

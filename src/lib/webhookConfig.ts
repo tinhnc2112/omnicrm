@@ -4,6 +4,11 @@ import path from "path";
 export interface FbWebhookConfig {
   verifyToken: string;
   publicDomain: string;
+  pageAccessToken?: string;
+  pageId?: string;
+  pageName?: string;
+  pageAvatar?: string;
+  connectedAt?: string;
 }
 
 const CONFIG_PATH = path.join(process.cwd(), "facebook_webhook_config.json");
