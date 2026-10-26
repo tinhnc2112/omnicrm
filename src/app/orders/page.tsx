@@ -177,6 +177,9 @@ export function OrdersPage() {
     }
 
     const exportRows = filteredOrders.map((o, index) => {
+      const pageId = o.pageId || (o.channelId ? o.channelId.replace(/^fb_/, "") : "");
+      const pageName = o.channelName || o.pageName || "Fanpage Facebook";
+
       const itemsDetail = (o.items || [])
         .map(
           (it: any) =>
@@ -194,7 +197,8 @@ export function OrdersPage() {
       return {
         "STT": index + 1,
         "Mã đơn hàng": o.code || (o as any).orderCode || o.id,
-        "Kênh / Page": o.channelName || "Facebook Fanpage",
+        "Mã Page (Page ID)": pageId,
+        "Tên Fanpage": pageName,
         "Ngày tạo đơn": o.createdAt ? new Date(o.createdAt).toLocaleString("vi-VN") : "",
         "Trạng thái": getStatusText(o.status),
         "Tên khách hàng": o.customerName || "",
@@ -223,7 +227,8 @@ export function OrdersPage() {
     worksheet["!cols"] = [
       { wch: 6 },  // STT
       { wch: 14 }, // Mã đơn
-      { wch: 22 }, // Kênh / Page
+      { wch: 18 }, // Mã Page (Page ID)
+      { wch: 24 }, // Tên Fanpage
       { wch: 20 }, // Ngày tạo
       { wch: 14 }, // Trạng thái
       { wch: 22 }, // Tên khách
@@ -519,6 +524,7 @@ export function OrdersPage() {
                   />
                 </th>
                 <th className="py-2.5 px-4">Mã đơn</th>
+                <th className="py-2.5 px-4">Kênh / Mã Page</th>
                 <th className="py-2.5 px-4">Khách hàng</th>
                 <th className="py-2.5 px-4">Số điện thoại</th>
                 <th className="py-2.5 px-4">Sản phẩm</th>
@@ -534,6 +540,8 @@ export function OrdersPage() {
                 const isChecked = selectedOrderIds.includes(o.id);
                 const itemsCount = o.items?.length || 0;
                 const cod = o.codAmount ?? o.totalAmount ?? 0;
+                const pageId = o.pageId || (o.channelId ? o.channelId.replace(/^fb_/, "") : "");
+                const pageName = o.channelName || o.pageName || "Fanpage Facebook";
 
                 return (
                   <tr key={o.id} className="hover:bg-zinc-50/50">
@@ -546,6 +554,12 @@ export function OrdersPage() {
                       />
                     </td>
                     <td className="py-2.5 px-4 font-mono font-medium text-zinc-900">{code}</td>
+                    <td className="py-2.5 px-4">
+                      <p className="font-medium text-zinc-900 text-xs">{pageName}</p>
+                      <span className="text-[10px] text-zinc-400 font-mono">
+                        {pageId ? `Page ID: ${pageId}` : "Facebook"}
+                      </span>
+                    </td>
                     <td className="py-2.5 px-4 font-medium text-zinc-900">{o.customerName}</td>
                     <td className="py-2.5 px-4 text-zinc-600">{o.customerPhone || "-"}</td>
                     <td className="py-2.5 px-4 text-zinc-600">

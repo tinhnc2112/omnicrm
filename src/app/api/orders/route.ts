@@ -23,9 +23,15 @@ export async function POST(req: NextRequest) {
       internalNote,
       printNote,
       paymentMethod,
+      channelId,
+      channelName,
+      pageId,
+      pageName,
     } = body;
 
     const finalCustomerName = customerName && customerName.trim() ? customerName.trim() : "Khách Facebook";
+    const rawPageId = pageId || (channelId ? channelId.replace(/^fb_/, "") : "");
+    const finalPageName = pageName || channelName || "Fanpage Facebook";
 
     const currentOrders = getOrders();
     const orderItems = Array.isArray(items) ? items : [];
@@ -45,8 +51,10 @@ export async function POST(req: NextRequest) {
     const newOrder: Order = {
       id: `order_${Date.now()}`,
       orderCode,
-      channelId: "fb_connected_page",
-      channelName: "Fanpage Facebook",
+      channelId: channelId || (rawPageId ? `fb_${rawPageId}` : "fb_connected_page"),
+      channelName: finalPageName,
+      pageId: rawPageId,
+      pageName: finalPageName,
       customerId: customerId || `cust_${Date.now()}`,
       customerName: finalCustomerName,
       customerPhone: customerPhone ? customerPhone.trim() : "",

@@ -57,11 +57,82 @@ export function PosOrderRightColumn() {
     );
   }
 
-  const filteredProducts = products.filter(
-    (p) =>
-      p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-      p.sku.toLowerCase().includes(productSearch.toLowerCase())
-  );
+  const searchLower = productSearch.toLowerCase().trim();
+  const filteredProducts = products.filter((p) => {
+    if (!searchLower) return true;
+    const matchName = p.name.toLowerCase().includes(searchLower);
+    const matchSku = p.sku.toLowerCase().includes(searchLower);
+    const matchVariant = (p.variants || []).some(
+      (v) =>
+        v.name.toLowerCase().includes(searchLower) ||
+        v.sku.toLowerCase().includes(searchLower)
+    );
+    return matchName || matchSku || matchVariant;
+  });
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const query = productSearch.trim().toLowerCase();
+    if (!query) return;
+
+    // 1. Khớp chính xác mã SKU của biến thể (VD: BH-100G, BT-200G, BO-100G, v.v.)
+    for (const p of products) {
+      if (p.variants && p.variants.length > 0) {
+        const matchedVariant = p.variants.find(
+          (v) => v.sku.toLowerCase() === query || v.name.toLowerCase() === query
+        );
+        if (matchedVariant) {
+          addOrderItem(p, 1, matchedVariant);
+          setProductSearch("");
+          return;
+        }
+      }
+      if (p.sku.toLowerCase() === query) {
+        addOrderItem(p, 1, p.variants?.[0]);
+        setProductSearch("");
+        return;
+      }
+    }
+
+    // 2. Khớp theo từ khóa chứa mã hoặc tên (VD: gõ 'BH' -> Bột hành 100g)
+    for (const p of products) {
+      if (p.variants && p.variants.length > 0) {
+        const matchedVariant = p.variants.find(
+          (v) =>
+            v.sku.toLowerCase().includes(query) ||
+            `${p.name} ${v.name}`.toLowerCase().includes(query)
+        );
+        if (matchedVariant) {
+          addOrderItem(p, 1, matchedVariant);
+          setProductSearch("");
+          return;
+        }
+      }
+      if (p.sku.toLowerCase().includes(query) || p.name.toLowerCase().includes(query)) {
+        addOrderItem(p, 1, p.variants?.[0]);
+        setProductSearch("");
+        return;
+      }
+    }
+
+    // 3. Fallback: Chọn mục đầu tiên trong danh sách đang lọc
+    if (filteredProducts.length > 0) {
+      const topP = filteredProducts[0];
+      if (topP.variants && topP.variants.length > 0) {
+        const v =
+          topP.variants.find(
+            (varItem) =>
+              varItem.sku.toLowerCase().includes(query) ||
+              varItem.name.toLowerCase().includes(query)
+          ) || topP.variants[0];
+        addOrderItem(topP, 1, v);
+      } else {
+        addOrderItem(topP, 1);
+      }
+      setProductSearch("");
+    }
+  };
 
   const subtotal = draftOrder.items.reduce((acc, item) => acc + item.totalPrice, 0);
   const effectiveShipping = draftOrder.isFreeShipping ? 0 : draftOrder.shippingFee;
@@ -243,8 +314,9 @@ export function PosOrderRightColumn() {
                     type="text"
                     value={productSearch}
                     onChange={(e) => setProductSearch(e.target.value)}
-                    placeholder="Tìm tên hoặc mã SKU sản phẩm..."
-                    className="w-full p-1.5 border border-zinc-200 rounded text-xs bg-zinc-50 focus:bg-white outline-hidden"
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder="Nhập mã SKU (VD: BH-100G) rồi nhấn Enter..."
+                    className="w-full p-1.5 border border-zinc-200 rounded text-xs bg-zinc-50 focus:bg-white focus:border-zinc-400 outline-hidden"
                   />
                   {productSearch && (
                     <div className="max-h-36 overflow-y-auto border border-zinc-200 rounded bg-white divide-y divide-zinc-100">

@@ -653,7 +653,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
 
     try {
+      const pageId = activeConv?.channelId ? activeConv.channelId.replace(/^fb_/, "") : "";
+      const pageName = activeConv?.channelName || "Fanpage Facebook";
+
       const payload = {
+        channelId: activeConv?.channelId || (pageId ? `fb_${pageId}` : "fb_connected_page"),
+        channelName: pageName,
+        pageId,
+        pageName,
         customerId: customer.id || (activeConv ? activeConv.customerId : `cust_${Date.now()}`),
         customerName: customer.name || (activeConv ? activeConv.customerName : "Khách Hàng Facebook"),
         customerPhone: customer.phone || (activeConv ? activeConv.customerPhone : ""),

@@ -172,6 +172,8 @@ export interface Order {
   customerPhone: string;
   channelId: string;
   channelName: string;
+  pageId?: string;
+  pageName?: string;
   warehouseId: string;
   warehouseName: string;
   assignedSale: string;
