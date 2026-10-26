@@ -1,0 +1,188 @@
+export type ChannelPlatform = "FACEBOOK" | "ZALO";
+
+export interface Channel {
+  id: string;
+  name: string;
+  platform: ChannelPlatform;
+  avatar: string;
+  externalId: string;
+  unreadCount: number;
+  isConnected: boolean;
+  defaultWarehouseId?: string;
+}
+
+export type TelecomCarrier = "Viettel" | "Mobifone" | "Vinaphone" | "Vietnamobile" | "Khác";
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  carrier?: TelecomCarrier;
+  avatar: string;
+  fbUserPsid?: string;
+  zaloUserId?: string;
+  province: string;
+  district: string;
+  ward: string;
+  detailAddress: string;
+  fullAddress: string;
+  totalOrders: number;
+  totalSpent: number;
+  returnRate: number; // Tỷ lệ bom hàng (%)
+  isBlacklisted: boolean;
+  badReportReason?: string;
+  notes?: string;
+}
+
+export interface Tag {
+  id: string;
+  name: string;
+  color: string; // e.g. '#10b981'
+  bgColor: string;
+  textColor: string;
+}
+
+export interface MessageAttachment {
+  type: "image" | "file";
+  url: string;
+  name?: string;
+}
+
+export interface Message {
+  id: string;
+  conversationId: string;
+  senderType: "CUSTOMER" | "AGENT" | "BOT" | "SYSTEM";
+  senderName: string;
+  content: string;
+  timestamp: string;
+  attachments?: MessageAttachment[];
+  detectedPhones?: string[];
+  detectedAddress?: {
+    original: string;
+    parsed: {
+      detail: string;
+      ward: string;
+      district: string;
+      province: string;
+    };
+    fullText: string;
+  };
+}
+
+export interface Conversation {
+  id: string;
+  channelId: string;
+  channelName: string;
+  platform: ChannelPlatform;
+  customerId: string;
+  customerName: string;
+  customerAvatar: string;
+  customerPhone?: string;
+  assignedTo: string;
+  status: "OPEN" | "RESOLVED" | "SNOOZED";
+  snippet: string;
+  lastMessageTime: string;
+  unreadCount: number;
+  hasPhone: boolean;
+  hasOrder: boolean;
+  tagIds: string[];
+  adInfo?: {
+    id: string;
+    title: string;
+    thumbnail: string;
+    url: string;
+  };
+  isAiActive: boolean;
+}
+
+export interface Warehouse {
+  id: string;
+  name: string;
+  code: string;
+  phone: string;
+  address: string;
+  province: string;
+  district: string;
+  ward: string;
+  isDefault: boolean;
+}
+
+export interface ProductVariant {
+  id: string;
+  name: string;
+  sku: string;
+  price: number;
+  weightGrams: number;
+  stock: number;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  sku: string;
+  category: string;
+  basePrice: number;
+  unit: string;
+  image: string;
+  weightGrams: number;
+  variants: ProductVariant[];
+  availableStock: number;
+  physicalStock: number;
+}
+
+export type OrderStatus =
+  | "NEW"
+  | "PENDING_STOCK"
+  | "CONFIRMED"
+  | "PACKING"
+  | "SHIPPED"
+  | "DELIVERED"
+  | "RETURNED"
+  | "CANCELLED";
+
+export type CarrierProvider = "GHN" | "GHTK" | "VIETTEL_POST" | "SPX" | "JT_EXPRESS";
+
+export interface OrderItem {
+  id: string;
+  productId: string;
+  variantId?: string;
+  productName: string;
+  sku: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+}
+
+export interface Order {
+  id: string;
+  code: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  channelId: string;
+  channelName: string;
+  warehouseId: string;
+  warehouseName: string;
+  assignedSale: string;
+  status: OrderStatus;
+  paymentMethod: "COD" | "BANK_TRANSFER";
+  isFreeShipping: boolean;
+  isPaid: boolean;
+  subtotal: number;
+  shippingFee: number;
+  discount: number;
+  totalAmount: number;
+  codAmount: number;
+  fullAddress: string;
+  province: string;
+  district: string;
+  ward: string;
+  detailAddress: string;
+  internalNote?: string;
+  printNote?: string;
+  carrierProvider?: CarrierProvider;
+  carrierTrackingCode?: string;
+  carrierFee?: number;
+  items: OrderItem[];
+  createdAt: string;
+}
