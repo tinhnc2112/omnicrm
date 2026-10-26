@@ -75,33 +75,36 @@ export function ConversationListColumn() {
   }, [tags]);
 
   return (
-    <div className="w-[28%] min-w-[280px] max-w-[340px] h-full bg-white border-r border-zinc-200 flex flex-col select-none">
-      {/* Top Sync & Status Bar */}
-      <div className="px-3 py-2 border-b border-zinc-200 flex items-center justify-between text-xs bg-zinc-50/50">
-        <div className="flex items-center space-x-1.5 truncate">
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              facebookConnectedPage ? "bg-emerald-500" : "bg-zinc-400"
-            }`}
-          />
-          <span className="font-medium text-zinc-800 truncate">
-            {facebookConnectedPage ? facebookConnectedPage.name : "Chưa kết nối Fanpage"}
-          </span>
+    <div className="w-[28%] min-w-[280px] max-w-[340px] h-full bg-white border-r border-[#e4e6eb] flex flex-col select-none">
+      {/* Top Header & Page Sync */}
+      <div className="px-3.5 py-2.5 border-b border-[#e4e6eb] flex items-center justify-between text-xs bg-white">
+        <div>
+          <h2 className="text-sm font-bold text-[#050505]">Hộp thư</h2>
+          <div className="flex items-center space-x-1.5 mt-0.5">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                facebookConnectedPage ? "bg-emerald-500" : "bg-zinc-400"
+              }`}
+            />
+            <span className="text-[11px] text-[#65676b] truncate max-w-[170px]">
+              {facebookConnectedPage ? facebookConnectedPage.name : "Chưa kết nối Fanpage"}
+            </span>
+          </div>
         </div>
 
         {facebookConnectedPage ? (
           <button
             onClick={handleSyncMeta}
             disabled={isSyncingFacebook}
-            className="flex items-center space-x-1 px-2 py-0.5 rounded border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium text-[11px] transition-colors cursor-pointer"
+            className="flex items-center space-x-1 px-2.5 py-1 rounded-md border border-[#ced0d4] bg-white hover:bg-[#f0f2f5] text-[#050505] font-semibold text-[11px] transition-colors cursor-pointer"
           >
-            <RefreshCw className={`w-3 h-3 ${isSyncingFacebook ? "animate-spin text-zinc-700" : ""}`} />
-            <span>{isSyncingFacebook ? "Đang đồng bộ..." : "Đồng bộ"}</span>
+            <RefreshCw className={`w-3 h-3 ${isSyncingFacebook ? "animate-spin text-[#0084ff]" : ""}`} />
+            <span>{isSyncingFacebook ? "Đang tải..." : "Đồng bộ"}</span>
           </button>
         ) : (
           <Link
             href="/settings"
-            className="text-zinc-600 hover:text-zinc-900 font-medium text-[11px] underline"
+            className="text-[#0084ff] hover:underline font-semibold text-xs"
           >
             Kết nối
           </Link>
@@ -109,97 +112,97 @@ export function ConversationListColumn() {
       </div>
 
       {syncAlert && (
-        <div className="px-3 py-1.5 bg-zinc-900 text-white text-[11px] font-medium transition-all">
+        <div className="px-3 py-1.5 bg-[#0084ff] text-white text-[11px] font-medium text-center">
           {syncAlert}
         </div>
       )}
 
-      {/* Search Input */}
-      <div className="p-2.5 border-b border-zinc-200 space-y-2">
+      {/* Search Input (Facebook Messenger style) */}
+      <div className="p-2.5 border-b border-[#e4e6eb] space-y-2 bg-white">
         <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#65676b]" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm theo tên, SĐT, tin nhắn..."
-            className="w-full pl-8 pr-3 py-1 text-xs bg-zinc-50 border border-zinc-200 rounded focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-800 placeholder-zinc-400"
+            placeholder="Tìm kiếm trên Messenger..."
+            className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#f0f2f5] rounded-full focus:bg-white focus:outline-hidden focus:ring-1 focus:ring-[#0084ff] text-[#050505] placeholder-[#65676b]"
           />
           {searchQuery && (
             <button
               onClick={() => setSearchQuery("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-400 hover:text-zinc-600"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#65676b] hover:text-[#050505]"
             >
               ×
             </button>
           )}
         </div>
 
-        {/* Filter Tabs */}
-        <div className="flex items-center space-x-1 text-[11px]">
+        {/* Filter Quick Pills */}
+        <div className="flex items-center space-x-1 text-[11px] overflow-x-auto pb-0.5">
           <button
             onClick={() => setFilterType("ALL")}
-            className={`px-2 py-0.5 rounded transition-colors ${
+            className={`px-2.5 py-0.5 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
               filterType === "ALL"
-                ? "bg-zinc-900 text-white font-medium"
-                : "text-zinc-600 hover:bg-zinc-100"
+                ? "bg-[#e7f3ff] text-[#0084ff] font-semibold"
+                : "text-[#65676b] hover:bg-[#f0f2f5]"
             }`}
           >
             Tất cả ({conversations.length})
           </button>
           <button
             onClick={() => setFilterType("UNREAD")}
-            className={`px-2 py-0.5 rounded transition-colors ${
+            className={`px-2.5 py-0.5 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
               filterType === "UNREAD"
-                ? "bg-zinc-900 text-white font-medium"
-                : "text-zinc-600 hover:bg-zinc-100"
+                ? "bg-[#e7f3ff] text-[#0084ff] font-semibold"
+                : "text-[#65676b] hover:bg-[#f0f2f5]"
             }`}
           >
             Chưa đọc
           </button>
           <button
             onClick={() => setFilterType("HAS_PHONE")}
-            className={`px-2 py-0.5 rounded transition-colors ${
+            className={`px-2.5 py-0.5 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
               filterType === "HAS_PHONE"
-                ? "bg-zinc-900 text-white font-medium"
-                : "text-zinc-600 hover:bg-zinc-100"
+                ? "bg-[#e7f3ff] text-[#0084ff] font-semibold"
+                : "text-[#65676b] hover:bg-[#f0f2f5]"
             }`}
           >
             Có SĐT
           </button>
           <button
             onClick={() => setFilterType("HAS_ORDER")}
-            className={`px-2 py-0.5 rounded transition-colors ${
+            className={`px-2.5 py-0.5 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
               filterType === "HAS_ORDER"
-                ? "bg-zinc-900 text-white font-medium"
-                : "text-zinc-600 hover:bg-zinc-100"
+                ? "bg-[#e7f3ff] text-[#0084ff] font-semibold"
+                : "text-[#65676b] hover:bg-[#f0f2f5]"
             }`}
           >
-            Đã có đơn
+            Đã tạo đơn
           </button>
         </div>
       </div>
 
-      {/* Conversations List */}
-      <div className="flex-1 overflow-y-auto divide-y divide-zinc-100">
+      {/* Conversations List Scroll */}
+      <div className="flex-1 overflow-y-auto divide-y divide-[#f0f2f5]">
         {filteredConversations.length === 0 ? (
-          <div className="p-8 text-center text-xs text-zinc-500 space-y-2">
-            <p className="font-medium text-zinc-700">Chưa có hội thoại nào</p>
-            <p className="text-[11px] text-zinc-400">
+          <div className="p-8 text-center text-xs text-[#65676b] space-y-2">
+            <p className="font-semibold text-[#050505]">Chưa có cuộc trò chuyện nào</p>
+            <p className="text-[11px] text-[#65676b]">
               Kết nối Fanpage trong phần Cài đặt và bấm &quot;Đồng bộ&quot; để tải tin nhắn thật.
             </p>
             <div className="pt-2 flex items-center justify-center space-x-2">
               {facebookConnectedPage ? (
                 <button
                   onClick={handleSyncMeta}
-                  className="px-3 py-1 bg-zinc-900 hover:bg-zinc-800 text-white rounded text-xs font-medium cursor-pointer"
+                  className="px-3 py-1.5 bg-[#0084ff] hover:bg-[#0073e6] text-white rounded-lg text-xs font-semibold cursor-pointer"
                 >
                   Đồng bộ ngay
                 </button>
               ) : (
                 <Link
                   href="/settings"
-                  className="px-3 py-1 bg-zinc-900 hover:bg-zinc-800 text-white rounded text-xs font-medium"
+                  className="px-3 py-1.5 bg-[#0084ff] hover:bg-[#0073e6] text-white rounded-lg text-xs font-semibold"
                 >
                   Vào Cài đặt
                 </Link>
@@ -213,49 +216,65 @@ export function ConversationListColumn() {
               <div
                 key={conv.id}
                 onClick={() => selectConversation(conv.id)}
-                className={`p-3 transition-colors cursor-pointer border-l-2 ${
+                className={`p-3 transition-colors cursor-pointer ${
                   isSelected
-                    ? "bg-zinc-100/80 border-zinc-900"
-                    : "border-transparent hover:bg-zinc-50/70"
+                    ? "bg-[#e7f3ff]"
+                    : "hover:bg-[#f2f2f2]"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center space-x-2 min-w-0">
-                    {conv.customerAvatar ? (
-                      <img
-                        src={conv.customerAvatar}
-                        alt={conv.customerName}
-                        className="w-8 h-8 rounded-full object-cover shrink-0 bg-zinc-200"
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded-full bg-zinc-200 text-zinc-700 text-xs font-medium flex items-center justify-center shrink-0">
-                        {conv.customerName ? conv.customerName.charAt(0).toUpperCase() : "K"}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <h4 className="text-xs font-medium text-zinc-900 truncate">
-                        {conv.customerName || "Khách hàng"}
+                  <div className="flex items-center space-x-2.5 min-w-0">
+                    <div className="relative shrink-0">
+                      {conv.customerAvatar ? (
+                        <img
+                          src={conv.customerAvatar}
+                          alt={conv.customerName}
+                          className="w-10 h-10 rounded-full object-cover bg-[#e4e6eb]"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-[#e4e6eb] text-[#050505] text-xs font-bold flex items-center justify-center">
+                          {conv.customerName ? conv.customerName.charAt(0).toUpperCase() : "K"}
+                        </div>
+                      )}
+                      {/* Facebook Messenger small badge */}
+                      <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#0084ff] text-white flex items-center justify-center text-[9px] font-black border border-white">
+                        ~
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 leading-tight">
+                      <h4
+                        className={`text-[13px] truncate ${
+                          conv.unreadCount > 0 ? "font-bold text-[#050505]" : "font-semibold text-[#050505]"
+                        }`}
+                      >
+                        {conv.customerName || "Khách Facebook"}
                       </h4>
-                      <p className="text-[11px] text-zinc-500 truncate mt-0.5">
+                      <p
+                        className={`text-[12px] truncate mt-0.5 ${
+                          conv.unreadCount > 0 ? "font-semibold text-[#050505]" : "text-[#65676b]"
+                        }`}
+                      >
                         {conv.snippet || "(Chưa có tin nhắn)"}
                       </p>
                     </div>
                   </div>
-                  <span className="text-[10px] text-zinc-400 shrink-0">
+
+                  <span className="text-[11px] text-[#65676b] shrink-0 pt-0.5">
                     {conv.lastMessageTime || ""}
                   </span>
                 </div>
 
-                {/* Tags & Badges */}
-                <div className="flex items-center space-x-1 mt-1.5 pl-10">
+                {/* Badges / Tags */}
+                <div className="flex items-center space-x-1.5 mt-1.5 pl-12">
                   {conv.customerPhone && (
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-100 text-zinc-600 font-normal">
+                    <span className="text-[10px] px-2 py-0.2 rounded-full bg-[#f0f2f5] text-[#050505] font-medium border border-[#ced0d4]/60">
                       {conv.customerPhone}
                     </span>
                   )}
                   {conv.hasOrder && (
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-100 text-zinc-800 font-medium">
-                      Đã có đơn
+                    <span className="text-[10px] px-2 py-0.2 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
+                      Đã tạo đơn
                     </span>
                   )}
                   {conv.tagIds?.map((tId) => {
@@ -264,7 +283,7 @@ export function ConversationListColumn() {
                     return (
                       <span
                         key={tag.id}
-                        className="text-[10px] px-1.5 py-0.2 rounded bg-zinc-100 text-zinc-600"
+                        className="text-[10px] px-2 py-0.2 rounded-full bg-[#f0f2f5] text-[#65676b]"
                       >
                         {tag.name}
                       </span>

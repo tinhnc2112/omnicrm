@@ -90,25 +90,25 @@ export function PosOrderRightColumn() {
   ];
 
   return (
-    <div className="w-[30%] min-w-[320px] max-w-[380px] h-full bg-white flex flex-col select-none">
+    <div className="w-[30%] min-w-[320px] max-w-[380px] h-full bg-white flex flex-col select-none border-l border-[#e4e6eb]">
       {/* Tabs */}
-      <div className="h-12 border-b border-zinc-200 flex items-center px-3 bg-zinc-50/50 space-x-1 shrink-0">
+      <div className="h-14 border-b border-[#e4e6eb] flex items-center px-3 bg-white space-x-1 shrink-0">
         <button
           onClick={() => setActiveRightTab("INFO")}
-          className={`flex-1 py-1 text-xs rounded transition-colors ${
+          className={`flex-1 py-1.5 text-xs rounded-lg transition-colors cursor-pointer font-semibold ${
             activeRightTab === "INFO"
-              ? "bg-white text-zinc-900 font-medium shadow-2xs border border-zinc-200"
-              : "text-zinc-500 hover:text-zinc-900"
+              ? "bg-[#e7f3ff] text-[#0084ff]"
+              : "text-[#65676b] hover:bg-[#f0f2f5]"
           }`}
         >
           Thông tin khách
         </button>
         <button
           onClick={() => setActiveRightTab("ORDER")}
-          className={`flex-1 py-1 text-xs rounded transition-colors ${
+          className={`flex-1 py-1.5 text-xs rounded-lg transition-colors cursor-pointer font-semibold ${
             activeRightTab === "ORDER"
-              ? "bg-white text-zinc-900 font-medium shadow-2xs border border-zinc-200"
-              : "text-zinc-500 hover:text-zinc-900"
+              ? "bg-[#e7f3ff] text-[#0084ff]"
+              : "text-[#65676b] hover:bg-[#f0f2f5]"
           }`}
         >
           Tạo đơn POS {draftOrder.items.length > 0 && `(${draftOrder.items.length})`}
@@ -116,8 +116,8 @@ export function PosOrderRightColumn() {
       </div>
 
       {createdOrderCode && (
-        <div className="p-2.5 bg-zinc-900 text-white text-xs font-medium text-center">
-          Tạo đơn thành công: #{createdOrderCode}
+        <div className="p-2.5 bg-emerald-600 text-white text-xs font-semibold text-center">
+          Đã tạo thành công đơn hàng: #{createdOrderCode}
         </div>
       )}
 
@@ -380,13 +380,13 @@ export function PosOrderRightColumn() {
             <button
               onClick={handleCreateOrder}
               disabled={isSubmitting || draftOrder.items.length === 0}
-              className={`w-full py-2 rounded text-xs font-medium transition-colors cursor-pointer ${
+              className={`w-full py-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-xs ${
                 draftOrder.items.length > 0 && !isSubmitting
-                  ? "bg-zinc-900 hover:bg-zinc-800 text-white"
-                  : "bg-zinc-100 text-zinc-400 cursor-not-allowed"
+                  ? "bg-[#0084ff] hover:bg-[#0073e6] text-white"
+                  : "bg-[#f0f2f5] text-[#bcc0c4] cursor-not-allowed"
               }`}
             >
-              {isSubmitting ? "Đang lưu đơn..." : "Tạo đơn hàng"}
+              {isSubmitting ? "Đang lưu đơn hàng..." : "Lưu / Tạo đơn hàng"}
             </button>
           </div>
         )}
