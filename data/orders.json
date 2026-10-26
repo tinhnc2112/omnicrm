@@ -1,0 +1,38 @@
+[
+  {
+    "id": "order_1793021422025",
+    "orderCode": "DH-1001",
+    "channelId": "fb_connected_page",
+    "channelName": "Fanpage Facebook",
+    "customerId": "fb_cust_28665240163157285",
+    "customerName": "Ngô Thị Nguyệt",
+    "customerPhone": "0907554855",
+    "customerAddress": "2 hộp hành tỏi . SDT 0907554855.DC 128/15 đường 6, Phường hường bình trưng TP HồChi Minh, Quận 2, TP. Hồ Chí Minh",
+    "warehouseId": "wh_default",
+    "warehouseName": "Kho Tổng",
+    "items": [
+      {
+        "id": "item-1793021401861",
+        "productId": "prod_bot_hanh_km",
+        "productName": "Bột hành sấy lạnh nguyên chất Kinh Môn",
+        "sku": "BH-KM-100G",
+        "quantity": 1,
+        "unitPrice": 50000,
+        "totalPrice": 50000
+      }
+    ],
+    "totalAmount": 0,
+    "shippingFee": 20000,
+    "discount": 0,
+    "codAmount": 20000,
+    "isPaid": false,
+    "paymentMethod": "COD",
+    "status": "NEW",
+    "carrierProvider": "GHN",
+    "assignedSale": "Sale Trực Tuyến",
+    "internalNote": "",
+    "printNote": "Cho khách kiểm hàng",
+    "createdAt": "2026-10-26T13:30:22.025Z",
+    "updatedAt": "2026-10-26T13:30:22.025Z"
+  }
+]

@@ -71,7 +71,7 @@ export function PosOrderRightColumn() {
   const handleCreateOrder = async () => {
     setIsSubmitting(true);
     try {
-      const order = await submitCreateOrder();
+      const order = await submitCreateOrder(customer);
       if (order) {
         setCreatedOrderCode(order.code || (order as any).orderCode);
         setTimeout(() => setCreatedOrderCode(null), 5000);

@@ -100,7 +100,7 @@ interface CrmStore {
   updateOrderItemQty: (index: number, quantity: number) => void;
   removeOrderItem: (index: number) => void;
   resetDraftOrder: () => void;
-  submitCreateOrder: () => Promise<Order | null>;
+  submitCreateOrder: (customerOverride?: Partial<Customer>) => Promise<Order | null>;
 
   // Orders Management
   orders: Order[];
@@ -285,8 +285,22 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   customers: {},
   updateCustomer: (id, updates) => {
     set((state) => {
-      const existing = state.customers[id];
-      if (!existing) return state;
+      const existing = state.customers[id] || {
+        id,
+        name: "Khách hàng Facebook",
+        phone: "",
+        carrier: "Khác",
+        avatar: "",
+        province: "",
+        district: "",
+        ward: "",
+        detailAddress: "",
+        fullAddress: "",
+        totalOrders: 0,
+        totalSpent: 0,
+        returnRate: 0,
+        isBlacklisted: false,
+      };
       return {
         customers: {
           ...state.customers,
@@ -611,19 +625,21 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     });
   },
 
-  submitCreateOrder: async () => {
+  submitCreateOrder: async (customerOverride?: Partial<Customer>) => {
     const state = get();
-    const activeConv = state.conversations.find((c) => c.id === state.selectedConversationId);
-    if (!activeConv) {
-      alert("Chưa chọn cuộc hội thoại nào");
-      return null;
-    }
+    const activeConv =
+      state.conversations.find((c) => c.id === state.selectedConversationId) ||
+      state.conversations[0];
 
-    const customer = state.customers[activeConv.customerId];
-    if (!customer) {
-      alert("Không tìm thấy thông tin khách hàng");
-      return null;
-    }
+    const customer =
+      customerOverride ||
+      (activeConv ? state.customers[activeConv.customerId] : null) || {
+        id: activeConv?.customerId || `cust_${Date.now()}`,
+        name: activeConv?.customerName || "Khách Hàng Facebook",
+        phone: activeConv?.customerPhone || "",
+        detailAddress: "",
+        fullAddress: "",
+      };
 
     if (state.draftOrder.items.length === 0) {
       alert("Vui lòng chọn ít nhất 1 sản phẩm vào đơn hàng!");
@@ -632,10 +648,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
 
     try {
       const payload = {
-        customerId: customer.id,
-        customerName: customer.name,
-        customerPhone: customer.phone,
-        customerAddress: customer.fullAddress || customer.detailAddress,
+        customerId: customer.id || (activeConv ? activeConv.customerId : `cust_${Date.now()}`),
+        customerName: customer.name || (activeConv ? activeConv.customerName : "Khách Hàng Facebook"),
+        customerPhone: customer.phone || (activeConv ? activeConv.customerPhone : ""),
+        customerAddress: customer.fullAddress || customer.detailAddress || "",
         items: state.draftOrder.items,
         shippingFee: state.draftOrder.isFreeShipping ? 0 : state.draftOrder.shippingFee,
         discount: state.draftOrder.discount,
@@ -658,7 +674,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         set((prev) => ({
           orders: [newOrder, ...prev.orders],
           conversations: prev.conversations.map((c) =>
-            c.id === activeConv.id ? { ...c, hasOrder: true } : c
+            activeConv && c.id === activeConv.id ? { ...c, hasOrder: true } : c
           ),
         }));
         get().resetDraftOrder();

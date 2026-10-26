@@ -25,16 +25,14 @@ export async function POST(req: NextRequest) {
       paymentMethod,
     } = body;
 
-    if (!customerName || !customerName.trim()) {
-      return NextResponse.json({ error: "Tên khách hàng không được để trống" }, { status: 400 });
-    }
+    const finalCustomerName = customerName && customerName.trim() ? customerName.trim() : "Khách Facebook";
 
     const currentOrders = getOrders();
     const orderItems = Array.isArray(items) ? items : [];
 
     // Tính tổng tiền hàng
     const totalAmount = orderItems.reduce(
-      (sum: number, it: any) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 1),
+      (sum: number, it: any) => sum + (Number(it.price || it.unitPrice || it.totalPrice) || 0) * (Number(it.quantity) || 1),
       0
     );
     const ship = Number(shippingFee) || 0;
@@ -50,7 +48,7 @@ export async function POST(req: NextRequest) {
       channelId: "fb_connected_page",
       channelName: "Fanpage Facebook",
       customerId: customerId || `cust_${Date.now()}`,
-      customerName: customerName.trim(),
+      customerName: finalCustomerName,
       customerPhone: customerPhone ? customerPhone.trim() : "",
       customerAddress: customerAddress ? customerAddress.trim() : "",
       warehouseId: warehouseId || "wh_default",
@@ -74,18 +72,25 @@ export async function POST(req: NextRequest) {
     currentOrders.unshift(newOrder);
     saveOrders(currentOrders);
 
-    // Trừ tồn kho sản phẩm tương ứng
+    // Trừ tồn kho sản phẩm tương ứng an toàn
     const products = getProducts();
     let productsUpdated = false;
     for (const item of orderItems) {
-      const prod = products.find((p) => p.id === item.productId);
-      if (prod && prod.inventory[0]) {
-        prod.inventory[0].availableStock = Math.max(
-          0,
-          prod.inventory[0].availableStock - item.quantity
-        );
-        prod.inventory[0].shippingStock += item.quantity;
-        productsUpdated = true;
+      const prod = products.find((p) => p.id === item.productId || p.sku === item.sku);
+      if (prod) {
+        if (typeof prod.availableStock === "number") {
+          prod.availableStock = Math.max(0, prod.availableStock - (Number(item.quantity) || 1));
+          productsUpdated = true;
+        }
+        if (typeof prod.shippingStock === "number") {
+          prod.shippingStock = (prod.shippingStock || 0) + (Number(item.quantity) || 1);
+          productsUpdated = true;
+        }
+        if (Array.isArray(prod.inventory) && prod.inventory[0]) {
+          prod.inventory[0].availableStock = Math.max(0, (prod.inventory[0].availableStock || 0) - (Number(item.quantity) || 1));
+          prod.inventory[0].shippingStock = (prod.inventory[0].shippingStock || 0) + (Number(item.quantity) || 1);
+          productsUpdated = true;
+        }
       }
     }
     if (productsUpdated) {

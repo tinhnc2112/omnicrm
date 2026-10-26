@@ -1,89 +1,5 @@
 [
   {
-    "id": "prod_bot_hanh_km",
-    "name": "Bột hành sấy lạnh nguyên chất Kinh Môn",
-    "sku": "BH-KM-100G",
-    "barcode": "893601230101",
-    "category": "Gia vị sấy lạnh",
-    "basePrice": 50000,
-    "costPrice": 32000,
-    "unit": "hộp",
-    "image": "https://images.unsplash.com/photo-1615485290382-441e4d049cb5?w=200&auto=format&fit=crop&q=80",
-    "weightGrams": 100,
-    "variants": [
-      {
-        "id": "var_bh_100",
-        "name": "Hộp 100g",
-        "sku": "BH-KM-100G",
-        "price": 50000,
-        "costPrice": 32000,
-        "weightGrams": 100,
-        "stock": 150
-      },
-      {
-        "id": "var_bh_200",
-        "name": "Hộp 200g",
-        "sku": "BH-KM-200G",
-        "price": 95000,
-        "costPrice": 60000,
-        "weightGrams": 200,
-        "stock": 100
-      }
-    ],
-    "availableStock": 250,
-    "physicalStock": 250,
-    "shippingStock": 12,
-    "minStockAlert": 10,
-    "allowNegativeStock": false,
-    "description": "Bột hành ta Kinh Môn sấy lạnh nguyên chất 100%, giữ nguyên mùi thơm đặc trưng, hạn sử dụng 12 tháng.",
-    "status": "ACTIVE",
-    "warehouseId": "wh_kinh_mon",
-    "warehouseName": "Kho Gia Vị Kinh Môn",
-    "createdAt": "2026-10-26T14:00:00.000Z"
-  },
-  {
-    "id": "prod_bot_toi_km",
-    "name": "Bột tỏi ta cô đơn sấy lạnh Kinh Môn",
-    "sku": "BT-KM-100G",
-    "barcode": "893601230102",
-    "category": "Gia vị sấy lạnh",
-    "basePrice": 46000,
-    "costPrice": 28000,
-    "unit": "hộp",
-    "image": "https://images.unsplash.com/photo-1615485290176-350b91d29c42?w=200&auto=format&fit=crop&q=80",
-    "weightGrams": 100,
-    "variants": [
-      {
-        "id": "var_bt_100",
-        "name": "Hộp 100g",
-        "sku": "BT-KM-100G",
-        "price": 46000,
-        "costPrice": 28000,
-        "weightGrams": 100,
-        "stock": 180
-      },
-      {
-        "id": "var_bt_200",
-        "name": "Hộp 200g",
-        "sku": "BT-KM-200G",
-        "price": 88000,
-        "costPrice": 52000,
-        "weightGrams": 200,
-        "stock": 120
-      }
-    ],
-    "availableStock": 300,
-    "physicalStock": 300,
-    "shippingStock": 18,
-    "minStockAlert": 10,
-    "allowNegativeStock": false,
-    "description": "Bột tỏi cô đơn đặc sản Kinh Môn sấy lạnh mịn thơm nồng, không chất bảo quản.",
-    "status": "ACTIVE",
-    "warehouseId": "wh_kinh_mon",
-    "warehouseName": "Kho Gia Vị Kinh Môn",
-    "createdAt": "2026-10-26T14:00:00.000Z"
-  },
-  {
     "id": "prod_bot_nen_km",
     "name": "Bột củ nén sấy lạnh (Hành tăm)",
     "sku": "BN-KM-100G",
@@ -114,9 +30,9 @@
         "stock": 60
       }
     ],
-    "availableStock": 150,
+    "availableStock": 148,
     "physicalStock": 150,
-    "shippingStock": 6,
+    "shippingStock": 8,
     "minStockAlert": 5,
     "allowNegativeStock": false,
     "description": "Bột nén sấy lạnh từ củ nén thơm nồng, giải cảm và nấu các món cháo, súp cực ngon.",
