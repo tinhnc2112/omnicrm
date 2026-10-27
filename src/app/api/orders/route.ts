@@ -115,23 +115,50 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
-    const { orderIds, status, carrier } = body;
+    const {
+      orderIds,
+      orderId,
+      status,
+      carrier,
+      customerName,
+      customerPhone,
+      customerAddress,
+      printNote,
+      internalNote,
+      items,
+      shippingFee,
+      discount,
+      totalAmount,
+      codAmount,
+    } = body;
 
-    if (!Array.isArray(orderIds) || orderIds.length === 0) {
+    const targetIds = Array.isArray(orderIds) && orderIds.length > 0 ? orderIds : orderId ? [orderId] : [];
+
+    if (targetIds.length === 0) {
       return NextResponse.json({ error: "Chưa chọn đơn hàng" }, { status: 400 });
     }
 
     const currentOrders = getOrders();
     for (const o of currentOrders) {
-      if (orderIds.includes(o.id)) {
+      if (targetIds.includes(o.id)) {
         if (status) o.status = status as OrderStatus;
         if (carrier) o.carrierProvider = carrier;
+        if (customerName !== undefined) o.customerName = customerName.trim();
+        if (customerPhone !== undefined) o.customerPhone = customerPhone.trim();
+        if (customerAddress !== undefined) o.customerAddress = customerAddress.trim();
+        if (printNote !== undefined) o.printNote = printNote;
+        if (internalNote !== undefined) o.internalNote = internalNote;
+        if (Array.isArray(items)) o.items = items;
+        if (shippingFee !== undefined) o.shippingFee = Number(shippingFee);
+        if (discount !== undefined) o.discount = Number(discount);
+        if (totalAmount !== undefined) o.totalAmount = Number(totalAmount);
+        if (codAmount !== undefined) o.codAmount = Number(codAmount);
         o.updatedAt = new Date().toISOString();
       }
     }
 
     saveOrders(currentOrders);
-    return NextResponse.json({ success: true, count: orderIds.length });
+    return NextResponse.json({ success: true, count: targetIds.length });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }

@@ -40,6 +40,7 @@ export function CreateOrderDedicatedModal({
     setDraftField,
     addOrderItem,
     updateOrderItemQty,
+    updateOrderItemPrice,
     removeOrderItem,
     customers,
   } = useCrmStore();
@@ -338,9 +339,23 @@ export function CreateOrderDedicatedModal({
                     >
                       <div className="flex-1 pr-3">
                         <h4 className="font-bold text-gray-900">{item.productName}</h4>
-                        <span className="text-[10px] text-gray-400">
-                          SKU: {item.sku} • Đơn giá: {item.unitPrice.toLocaleString("vi-VN")}₫
-                        </span>
+                        <div className="flex items-center space-x-2 mt-0.5">
+                          <span className="text-[10px] text-gray-400">SKU: {item.sku}</span>
+                          <span className="text-[10px] text-gray-300">•</span>
+                          <div className="flex items-center space-x-1">
+                            <span className="text-[10px] text-gray-500 font-medium">Giá:</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="1000"
+                              value={item.unitPrice}
+                              onChange={(e) => updateOrderItemPrice(idx, Number(e.target.value) || 0)}
+                              className="w-20 px-1 py-0.5 border border-gray-300 rounded text-xs font-bold text-gray-900 bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500"
+                              title="Chỉnh sửa đơn giá"
+                            />
+                            <span className="text-[10px] text-gray-500 font-semibold">₫</span>
+                          </div>
+                        </div>
                       </div>
 
                       <div className="flex items-center space-x-3 shrink-0">
@@ -351,7 +366,13 @@ export function CreateOrderDedicatedModal({
                           >
                             <Minus className="w-3 h-3" />
                           </button>
-                          <span className="px-3 font-bold text-xs">{item.quantity}</span>
+                          <input
+                            type="number"
+                            min="1"
+                            value={item.quantity}
+                            onChange={(e) => updateOrderItemQty(idx, Math.max(1, Number(e.target.value) || 1))}
+                            className="w-10 text-center font-bold text-xs outline-hidden tabular-nums"
+                          />
                           <button
                             onClick={() => updateOrderItemQty(idx, item.quantity + 1)}
                             className="p-1 hover:bg-gray-100 text-gray-600"
@@ -360,7 +381,7 @@ export function CreateOrderDedicatedModal({
                           </button>
                         </div>
 
-                        <span className="font-extrabold text-gray-900 w-20 text-right">
+                        <span className="font-extrabold text-blue-700 w-24 text-right tabular-nums">
                           {item.totalPrice.toLocaleString("vi-VN")}₫
                         </span>
 

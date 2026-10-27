@@ -52,6 +52,20 @@ export function ChatMiddleColumn() {
   const [isSlashMenuOpen, setIsSlashMenuOpen] = useState(false);
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
 
+  // Trạng thái giữ thanh thả cảm xúc khi click
+  const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleDocumentClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest("[data-reaction-container]")) {
+        setActiveReactionMsgId(null);
+      }
+    };
+    document.addEventListener("mousedown", handleDocumentClick);
+    return () => document.removeEventListener("mousedown", handleDocumentClick);
+  }, []);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -381,33 +395,50 @@ export function ChatMiddleColumn() {
                   />
                 )}
 
-                {/* Nút Thả Cảm xúc nhanh khi rê chuột (chuẩn Messenger) */}
+                {/* Nút Thả Cảm xúc nhanh (chuẩn Messenger) */}
                 <div
+                  data-reaction-container="true"
                   className={`opacity-0 group-hover/msg:opacity-100 transition-opacity flex items-center shrink-0 self-center ${
-                    isAgent ? "order-first mr-1" : "order-last ml-1"
-                  }`}
+                    activeReactionMsgId === msg.id ? "!opacity-100" : ""
+                  } ${isAgent ? "order-first mr-1" : "order-last ml-1"}`}
                 >
                   <div className="relative group/react">
                     <button
                       type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveReactionMsgId(activeReactionMsgId === msg.id ? null : msg.id);
+                      }}
                       className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer transition-colors"
-                      title="Thả cảm xúc"
+                      title="Thả cảm xúc (Bấm để chọn)"
                     >
                       <Smile className="w-4 h-4" />
                     </button>
 
-                    {/* Thanh Emoji Reactions nổi lên khi hover */}
-                    <div className="absolute bottom-full mb-1 left-1/2 -translate-x-1/2 hidden group-hover/react:flex items-center space-x-1 p-1 bg-white rounded-full shadow-lg border border-zinc-200 z-30 animate-in fade-in zoom-in-90 duration-150">
-                      {["👍", "❤️", "😂", "😮", "😢", "😡"].map((emoji) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          onClick={() => toggleMessageReaction(activeConv.id, msg.id, emoji)}
-                          className="w-7 h-7 flex items-center justify-center text-sm rounded-full hover:bg-zinc-100 hover:scale-125 active:scale-95 transition-all cursor-pointer"
-                        >
-                          {emoji}
-                        </button>
-                      ))}
+                    {/* Thanh Emoji Reactions nổi lên khi hover HOẶC khi click nút Smile */}
+                    <div
+                      className={`absolute bottom-full pb-2 left-1/2 -translate-x-1/2 z-30 ${
+                        activeReactionMsgId === msg.id
+                          ? "flex"
+                          : "hidden group-hover/react:flex"
+                      }`}
+                    >
+                      <div className="flex items-center space-x-1 p-1 bg-white rounded-full shadow-xl border border-zinc-200 animate-in fade-in zoom-in-95 duration-150">
+                        {["👍", "❤️", "😂", "😮", "😢", "😡"].map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleMessageReaction(activeConv.id, msg.id, emoji);
+                              setActiveReactionMsgId(null);
+                            }}
+                            className="w-7 h-7 flex items-center justify-center text-sm rounded-full hover:bg-zinc-100 hover:scale-125 active:scale-95 transition-all cursor-pointer"
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -568,25 +599,6 @@ export function ChatMiddleColumn() {
             </button>
           );
         })}
-      </div>
-
-      {/* 5. Quick Replies Snippets */}
-      <div className="px-4 py-1.5 bg-zinc-50 border-t border-zinc-200 flex items-center space-x-1.5 overflow-x-auto text-xs">
-        <span className="text-zinc-500 shrink-0 font-medium text-[11px] flex items-center space-x-1">
-          <Zap className="w-3 h-3 text-blue-600" />
-          <span>Mẫu:</span>
-        </span>
-        {quickReplies.slice(0, 10).map((qr) => (
-          <button
-            key={qr.id}
-            onClick={() => handleSelectQuickReply(qr)}
-            className="text-[11px] px-2 py-0.5 bg-white hover:bg-zinc-100 hover:border-blue-300 border border-zinc-200 rounded-md text-zinc-800 transition-all shrink-0 cursor-pointer flex items-center space-x-1 shadow-2xs"
-            title={qr.content}
-          >
-            <span className="font-mono font-bold text-blue-600">/{qr.shortcut}</span>
-            {qr.topic && <span className="text-zinc-400 text-[10px]">({qr.topic})</span>}
-          </button>
-        ))}
       </div>
 
       {/* Staged attachments preview bar */}

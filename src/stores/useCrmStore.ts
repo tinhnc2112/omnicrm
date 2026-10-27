@@ -122,6 +122,8 @@ interface CrmStore {
   setDraftField: <K extends keyof DraftOrderState>(field: K, value: DraftOrderState[K]) => void;
   addOrderItem: (product: Product, quantity?: number, variant?: any) => void;
   updateOrderItemQty: (index: number, quantity: number) => void;
+  updateOrderItemPrice: (index: number, price: number) => void;
+  updateOrderItem: (index: number, updates: Partial<OrderItem>) => void;
   removeOrderItem: (index: number) => void;
   resetDraftOrder: () => void;
   submitCreateOrder: (customerOverride?: Partial<Customer>) => Promise<Order | null>;
@@ -131,6 +133,7 @@ interface CrmStore {
   fetchOrders: () => Promise<void>;
   deleteOrder: (id: string) => Promise<boolean>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  updateOrderInfo: (orderId: string, updates: Partial<Order>) => Promise<void>;
   bulkUpdateOrdersStatus: (orderIds: string[], status: OrderStatus) => void;
   bulkPushToCarrier: (orderIds: string[], carrier: CarrierProvider) => void;
 }
@@ -1012,6 +1015,41 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     });
   },
 
+  updateOrderItemPrice: (index, price) => {
+    set((state) => {
+      const items = [...state.draftOrder.items];
+      const target = items[index];
+      if (target) {
+        const safePrice = Math.max(0, price);
+        items[index] = {
+          ...target,
+          unitPrice: safePrice,
+          totalPrice: safePrice * target.quantity,
+        };
+      }
+      return {
+        draftOrder: { ...state.draftOrder, items },
+      };
+    });
+  },
+
+  updateOrderItem: (index, updates) => {
+    set((state) => {
+      const items = [...state.draftOrder.items];
+      const target = items[index];
+      if (target) {
+        const updated = { ...target, ...updates };
+        if (updates.quantity !== undefined || updates.unitPrice !== undefined) {
+          updated.totalPrice = updated.quantity * updated.unitPrice;
+        }
+        items[index] = updated;
+      }
+      return {
+        draftOrder: { ...state.draftOrder, items },
+      };
+    });
+  },
+
   removeOrderItem: (index) => {
     set((state) => ({
       draftOrder: {
@@ -1045,8 +1083,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       state.conversations.find((c) => c.id === state.selectedConversationId) ||
       state.conversations[0];
 
-    const customer =
-      customerOverride ||
+    const baseCustomer =
       (activeConv ? state.customers[activeConv.customerId] : null) || {
         id: activeConv?.customerId || `cust_${Date.now()}`,
         name: activeConv?.customerName || "Khách Hàng Facebook",
@@ -1054,6 +1091,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         detailAddress: "",
         fullAddress: "",
       };
+
+    const customer = customerOverride
+      ? { ...baseCustomer, ...customerOverride }
+      : baseCustomer;
 
     if (state.draftOrder.items.length === 0) {
       alert("Vui lòng chọn ít nhất 1 sản phẩm vào đơn hàng!");
@@ -1119,6 +1160,23 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     set((state) => ({
       orders: state.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
     }));
+  },
+
+  updateOrderInfo: async (orderId, updates) => {
+    try {
+      await fetch("/api/orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId, ...updates }),
+      });
+      set((state) => ({
+        orders: state.orders.map((o) =>
+          o.id === orderId ? { ...o, ...updates, updatedAt: new Date().toISOString() } : o
+        ),
+      }));
+    } catch (e) {
+      console.error("Lỗi cập nhật đơn hàng:", e);
+    }
   },
 
   bulkUpdateOrdersStatus: (orderIds, status) => {

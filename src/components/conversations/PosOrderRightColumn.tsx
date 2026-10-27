@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
-import { Plus, Minus, Trash2, ExternalLink } from "lucide-react";
+import { Plus, Minus, Trash2, ExternalLink, Edit, X, User, Phone, MapPin } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider, Product, ProductVariant } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
@@ -22,6 +22,7 @@ export function PosOrderRightColumn() {
     setDraftField,
     addOrderItem,
     updateOrderItemQty,
+    updateOrderItemPrice,
     removeOrderItem,
     submitCreateOrder,
     resolveCustomerFacebookProfile,
@@ -31,6 +32,35 @@ export function PosOrderRightColumn() {
   const [createdOrderCode, setCreatedOrderCode] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResolvingProfile, setIsResolvingProfile] = useState(false);
+
+  // Modal chỉnh sửa thông tin khách hàng
+  const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
+  const [modalCustomerName, setModalCustomerName] = useState("");
+  const [modalCustomerPhone, setModalCustomerPhone] = useState("");
+  const [modalCustomerAddress, setModalCustomerAddress] = useState("");
+  const [modalCustomerNotes, setModalCustomerNotes] = useState("");
+
+  const openCustomerModal = () => {
+    if (!customer) return;
+    setModalCustomerName(customer.name || "");
+    setModalCustomerPhone(customer.phone || "");
+    setModalCustomerAddress(customer.fullAddress || customer.detailAddress || "");
+    setModalCustomerNotes(customer.notes || "");
+    setIsCustomerModalOpen(true);
+  };
+
+  const handleSaveCustomerModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customer) return;
+    updateCustomer(customer.id, {
+      name: modalCustomerName.trim(),
+      phone: modalCustomerPhone.trim(),
+      fullAddress: modalCustomerAddress.trim(),
+      detailAddress: modalCustomerAddress.trim(),
+      notes: modalCustomerNotes.trim(),
+    });
+    setIsCustomerModalOpen(false);
+  };
 
   const matchingItems = useMemo(() => {
     const query = productSearch.trim().toLowerCase();
@@ -359,41 +389,84 @@ export function PosOrderRightColumn() {
         ) : (
           /* TAB 2: TẠO ĐƠN HÀNG */
           <div className="space-y-4 text-xs">
-            {/* Customer Brief */}
-            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-lg space-y-1.5 text-xs">
-              <div className="flex items-center space-x-2.5">
-                <CustomerAvatar
-                  name={customer.name}
-                  avatar={customer.avatar}
-                  customerId={customer.id}
-                  fbProfileUrl={profileSearchUrl}
-                  channelId={activeConv?.channelId}
-                  sizeClassName="w-8 h-8"
-                  iconSizeClassName="w-2.5 h-2.5"
-                  showBadge={true}
-                  clickable={true}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex justify-between items-center">
-                    <span className="font-semibold text-zinc-900 truncate">{customer.name}</span>
-                    <span className="text-zinc-600 font-medium tabular-nums">{customer.phone || "(Chưa có SĐT)"}</span>
-                  </div>
-                  <div className="mt-0.5">
-                    <button
-                      onClick={handleOpenProfile}
-                      disabled={isResolvingProfile}
-                      title="Mở trang cá nhân Facebook"
-                      className="inline-flex items-center space-x-1 text-[11px] text-blue-600 hover:underline cursor-pointer"
-                    >
-                      <ExternalLink className={`w-2.5 h-2.5 ${isResolvingProfile ? "animate-spin" : ""}`} />
-                      <span>{isResolvingProfile ? "Đang mở..." : "Trang cá nhân Facebook"}</span>
-                    </button>
+            {/* Customer Box in POS: Direct editing + Click to open detailed modal */}
+            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <div
+                  onClick={openCustomerModal}
+                  className="flex items-center space-x-2 cursor-pointer group"
+                  title="Nhấn vào để mở bảng sửa chi tiết thông tin khách hàng"
+                >
+                  <CustomerAvatar
+                    name={customer.name}
+                    avatar={customer.avatar}
+                    customerId={customer.id}
+                    fbProfileUrl={profileSearchUrl}
+                    channelId={activeConv?.channelId}
+                    sizeClassName="w-8 h-8"
+                    iconSizeClassName="w-2.5 h-2.5"
+                    showBadge={true}
+                    clickable={false}
+                  />
+                  <div className="min-w-0">
+                    <span className="font-bold text-zinc-900 group-hover:text-blue-600 transition-colors flex items-center space-x-1">
+                      <span className="truncate max-w-[140px]">{customer.name}</span>
+                      <Edit className="w-3 h-3 text-zinc-400 group-hover:text-blue-600 shrink-0" />
+                    </span>
+                    <span className="text-[10px] text-blue-600 font-medium">Bấm để sửa chi tiết</span>
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={openCustomerModal}
+                  className="px-2 py-1 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-md text-[11px] font-semibold text-zinc-700 flex items-center space-x-1 cursor-pointer transition-colors shadow-2xs"
+                >
+                  <Edit className="w-3 h-3 text-blue-600" />
+                  <span>Sửa</span>
+                </button>
               </div>
-              <p className="text-xs text-zinc-500 truncate pt-1 border-t border-zinc-200/60">
-                {customer.fullAddress || customer.detailAddress || "(Chưa có địa chỉ)"}
-              </p>
+
+              {/* Direct editable inputs for Name, Phone, and Address in POS */}
+              <div className="space-y-1.5 pt-1.5 border-t border-zinc-200/80">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="text-[10px] text-zinc-500 font-semibold block mb-0.5">Tên khách</label>
+                    <input
+                      type="text"
+                      value={customer.name}
+                      onChange={(e) => updateCustomer(customer.id, { name: e.target.value })}
+                      placeholder="Tên khách hàng..."
+                      className="w-full px-2 py-1 bg-white border border-zinc-200 rounded-md text-xs font-semibold text-zinc-900 focus:outline-hidden focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-zinc-500 font-semibold block mb-0.5">Số điện thoại</label>
+                    <input
+                      type="text"
+                      value={customer.phone}
+                      onChange={(e) => updateCustomer(customer.id, { phone: e.target.value })}
+                      placeholder="Số điện thoại..."
+                      className="w-full px-2 py-1 bg-white border border-zinc-200 rounded-md text-xs font-semibold text-zinc-900 tabular-nums focus:outline-hidden focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[10px] text-zinc-500 font-semibold block mb-0.5">Địa chỉ giao hàng</label>
+                  <textarea
+                    rows={2}
+                    value={customer.fullAddress || customer.detailAddress}
+                    onChange={(e) =>
+                      updateCustomer(customer.id, {
+                        fullAddress: e.target.value,
+                        detailAddress: e.target.value,
+                      })
+                    }
+                    placeholder="Số nhà, đường, phường xã, quận huyện, tỉnh..."
+                    className="w-full px-2 py-1 bg-white border border-zinc-200 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 resize-none leading-relaxed"
+                  />
+                </div>
+              </div>
             </div>
 
             {/* Warehouse select */}
@@ -498,44 +571,90 @@ export function PosOrderRightColumn() {
               )}
             </div>
 
-            {/* Selected Items Table */}
+            {/* Selected Items Table with Editable Unit Price & Qty */}
             {draftOrder.items.length > 0 && (
               <div className="space-y-1.5">
-                <label className="text-zinc-500 text-xs block">Sản phẩm đã chọn</label>
-                <div className="border border-zinc-200 rounded-lg divide-y divide-zinc-100 overflow-hidden">
+                <div className="flex items-center justify-between">
+                  <label className="text-zinc-600 text-xs font-semibold">
+                    Sản phẩm trong đơn ({draftOrder.items.length})
+                  </label>
+                  <span className="text-[10px] text-blue-600 font-medium">Bấm vào ô giá để sửa</span>
+                </div>
+                <div className="border border-zinc-200 rounded-xl divide-y divide-zinc-100 overflow-hidden bg-white shadow-2xs">
                   {draftOrder.items.map((it, idx) => (
-                    <div key={it.id} className="p-2.5 flex items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <p className="font-medium text-zinc-900 truncate text-xs">
-                          {it.productName}
-                        </p>
-                        <span className="text-xs text-zinc-500 tabular-nums">
-                          {it.unitPrice.toLocaleString("vi-VN")}₫
-                        </span>
-                      </div>
+                    <div key={it.id} className="p-2.5 space-y-2 hover:bg-zinc-50/50 transition-colors">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-zinc-900 truncate text-xs">
+                            {it.productName}
+                          </p>
+                          {it.sku && (
+                            <span className="text-[10px] font-mono text-zinc-400 bg-zinc-100 px-1 py-0.2 rounded mt-0.5 inline-block">
+                              Mã: {it.sku}
+                            </span>
+                          )}
+                        </div>
 
-                      <div className="flex items-center space-x-1.5 shrink-0">
                         <button
-                          onClick={() => updateOrderItemQty(idx, it.quantity - 1)}
-                          className="w-6 h-6 rounded-md border border-zinc-200 flex items-center justify-center hover:bg-zinc-100 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="text-xs font-semibold w-5 text-center tabular-nums">
-                          {it.quantity}
-                        </span>
-                        <button
-                          onClick={() => updateOrderItemQty(idx, it.quantity + 1)}
-                          className="w-6 h-6 rounded-md border border-zinc-200 flex items-center justify-center hover:bg-zinc-100 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                        <button
+                          type="button"
                           onClick={() => removeOrderItem(idx)}
-                          className="text-zinc-400 hover:text-rose-600 ml-1 p-1 cursor-pointer active:scale-[0.98] transition-colors"
+                          className="text-zinc-400 hover:text-rose-600 p-1 cursor-pointer transition-colors"
+                          title="Xóa khỏi đơn"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
+                      </div>
+
+                      {/* Row: Editable Unit Price, Quantity, Line Total */}
+                      <div className="flex items-center justify-between gap-1 pt-1 border-t border-zinc-100">
+                        {/* Editable Unit Price */}
+                        <div className="flex items-center space-x-1">
+                          <span className="text-[11px] text-zinc-400 font-medium">Giá:</span>
+                          <div className="relative">
+                            <input
+                              type="number"
+                              min="0"
+                              step="1000"
+                              value={it.unitPrice}
+                              onChange={(e) => updateOrderItemPrice(idx, Number(e.target.value) || 0)}
+                              className="w-20 px-1.5 py-1 border border-zinc-300 rounded text-xs font-bold text-zinc-900 bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                              title="Bấm vào để chỉnh sửa giá tiền sản phẩm này"
+                            />
+                          </div>
+                          <span className="text-xs text-zinc-500 font-bold">₫</span>
+                        </div>
+
+                        {/* Quantity Controls */}
+                        <div className="flex items-center space-x-1">
+                          <button
+                            type="button"
+                            onClick={() => updateOrderItemQty(idx, it.quantity - 1)}
+                            className="w-6 h-6 rounded border border-zinc-200 flex items-center justify-center hover:bg-zinc-100 active:scale-95 transition-all cursor-pointer"
+                          >
+                            <Minus className="w-3 h-3 text-zinc-600" />
+                          </button>
+                          <input
+                            type="number"
+                            min="1"
+                            value={it.quantity}
+                            onChange={(e) => updateOrderItemQty(idx, Math.max(1, Number(e.target.value) || 1))}
+                            className="w-9 h-6 border border-zinc-200 rounded text-center text-xs font-bold text-zinc-900 tabular-nums focus:outline-hidden focus:border-blue-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateOrderItemQty(idx, it.quantity + 1)}
+                            className="w-6 h-6 rounded border border-zinc-200 flex items-center justify-center hover:bg-zinc-100 active:scale-95 transition-all cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3 text-zinc-600" />
+                          </button>
+                        </div>
+
+                        {/* Line Total */}
+                        <div className="text-right pl-1">
+                          <span className="text-xs font-bold text-blue-700 tabular-nums">
+                            {(it.unitPrice * it.quantity).toLocaleString("vi-VN")}₫
+                          </span>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -595,6 +714,110 @@ export function PosOrderRightColumn() {
           </div>
         )}
       </div>
+
+      {/* Modal Chỉnh Sửa Chi Tiết Thông Tin Khách Hàng */}
+      {isCustomerModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl shadow-2xl border border-zinc-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-zinc-100 flex items-center justify-between bg-zinc-50/70">
+              <div className="flex items-center space-x-2">
+                <User className="w-4 h-4 text-blue-600" />
+                <h3 className="font-bold text-sm text-zinc-900">
+                  Chỉnh sửa thông tin khách hàng
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCustomerModalOpen(false)}
+                className="text-zinc-400 hover:text-zinc-600 p-1 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Form */}
+            <form onSubmit={handleSaveCustomerModal} className="p-5 space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Tên khách hàng <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <User className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={modalCustomerName}
+                    onChange={(e) => setModalCustomerName(e.target.value)}
+                    placeholder="Nhập họ và tên..."
+                    className="w-full pl-8 pr-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Số điện thoại <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Phone className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={modalCustomerPhone}
+                    onChange={(e) => setModalCustomerPhone(e.target.value)}
+                    placeholder="Ví dụ: 0987654321..."
+                    className="w-full pl-8 pr-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold text-zinc-900 tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Địa chỉ nhận hàng đầy đủ
+                </label>
+                <textarea
+                  rows={3}
+                  value={modalCustomerAddress}
+                  onChange={(e) => setModalCustomerAddress(e.target.value)}
+                  placeholder="Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố..."
+                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none leading-relaxed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Ghi chú khách hàng
+                </label>
+                <textarea
+                  rows={2}
+                  value={modalCustomerNotes}
+                  onChange={(e) => setModalCustomerNotes(e.target.value)}
+                  placeholder="Ghi chú về khách (giờ nhận hàng, dặn dò ship...)"
+                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
+                />
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-zinc-100">
+                <button
+                  type="button"
+                  onClick={() => setIsCustomerModalOpen(false)}
+                  className="px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-semibold rounded-lg shadow-xs cursor-pointer transition-all"
+                >
+                  Lưu thay đổi
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

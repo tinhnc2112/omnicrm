@@ -22,10 +22,13 @@ import {
   Zap,
   ChevronDown,
   Check,
+  Edit,
+  User,
+  Phone,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { useCrmStore } from "@/stores/useCrmStore";
-import { CarrierProvider, OrderStatus } from "@/types";
+import { CarrierProvider, Order, OrderStatus } from "@/types";
 import { detectCarrier } from "@/lib/vietnameseAddressParser";
 import { CustomerAvatar } from "@/components/conversations/CustomerAvatar";
 
@@ -44,6 +47,8 @@ export default function OrdersPage() {
     products,
     warehouses,
     updateOrderStatus,
+    updateOrderInfo,
+    updateCustomer,
     bulkUpdateOrdersStatus,
     bulkPushToCarrier,
     deleteOrder,
@@ -59,6 +64,44 @@ export default function OrdersPage() {
   const [selectedCarrier, setSelectedCarrier] = useState<CarrierProvider>("SPX");
   const [carrierNote, setCarrierNote] = useState("Đơn vị vận chuyển lấy hàng trong chiều nay");
   const [statusDropdownOpen, setStatusDropdownOpen] = useState<string | null>(null);
+
+  // Modal chỉnh sửa thông tin khách hàng từ danh sách đơn hàng
+  const [editingOrderCustomer, setEditingOrderCustomer] = useState<Order | null>(null);
+  const [editCustName, setEditCustName] = useState("");
+  const [editCustPhone, setEditCustPhone] = useState("");
+  const [editCustAddress, setEditCustAddress] = useState("");
+  const [editCustNote, setEditCustNote] = useState("");
+
+  const openEditCustomerOrderModal = (o: Order) => {
+    setEditingOrderCustomer(o);
+    setEditCustName(o.customerName || "");
+    setEditCustPhone(o.customerPhone || "");
+    setEditCustAddress(o.customerAddress || (o as any).fullAddress || "");
+    setEditCustNote(o.printNote || o.internalNote || "");
+  };
+
+  const handleSaveOrderCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrderCustomer) return;
+
+    await updateOrderInfo(editingOrderCustomer.id, {
+      customerName: editCustName.trim(),
+      customerPhone: editCustPhone.trim(),
+      customerAddress: editCustAddress.trim(),
+      printNote: editCustNote.trim(),
+    });
+
+    if (editingOrderCustomer.customerId) {
+      updateCustomer(editingOrderCustomer.customerId, {
+        name: editCustName.trim(),
+        phone: editCustPhone.trim(),
+        fullAddress: editCustAddress.trim(),
+        detailAddress: editCustAddress.trim(),
+      });
+    }
+
+    setEditingOrderCustomer(null);
+  };
 
   // Tra cứu theo thời gian
   const [timeRange, setTimeRange] = useState<TimeRangeFilter>("TODAY");
@@ -638,19 +681,24 @@ export default function OrdersPage() {
                       {o.internalNote || ""}
                     </td>
 
-                    {/* Khách hàng */}
+                    {/* Khách hàng - Bấm vào để sửa thông tin */}
                     <td className="py-2.5 px-3">
-                      <div className="flex items-center space-x-2">
+                      <div
+                        onClick={() => openEditCustomerOrderModal(o)}
+                        className="flex items-center space-x-2 cursor-pointer group/cust hover:opacity-95"
+                        title="Bấm vào tên khách để sửa thông tin khách & địa chỉ đơn hàng"
+                      >
                         <CustomerAvatar
                           name={o.customerName}
                           avatar={o.customerAvatar}
                           customerId={o.customerId}
                           sizeClassName="w-6 h-6"
                           showBadge={false}
-                          clickable={true}
+                          clickable={false}
                         />
-                        <span className="font-medium text-zinc-800 truncate max-w-[130px]" title={o.customerName}>
-                          {o.customerName}
+                        <span className="font-semibold text-zinc-800 group-hover/cust:text-blue-600 group-hover/cust:underline truncate max-w-[130px] flex items-center space-x-1">
+                          <span>{o.customerName}</span>
+                          <Edit className="w-3 h-3 text-zinc-400 group-hover/cust:text-blue-600 opacity-60 group-hover/cust:opacity-100 transition-opacity shrink-0" />
                         </span>
                       </div>
                     </td>
@@ -865,6 +913,121 @@ export default function OrdersPage() {
                 <span>Xác nhận gửi sang ĐVVC</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Chỉnh Sửa Thông Tin Khách Hàng & Đơn Hàng */}
+      {editingOrderCustomer && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl shadow-2xl border border-zinc-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-zinc-100 flex items-center justify-between bg-zinc-50/70">
+              <div className="flex items-center space-x-2">
+                <User className="w-4 h-4 text-blue-600" />
+                <div>
+                  <h3 className="font-bold text-sm text-zinc-900">
+                    Sửa thông tin khách hàng
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    Đơn hàng #{editingOrderCustomer.code || (editingOrderCustomer as any).orderCode}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingOrderCustomer(null)}
+                className="text-zinc-400 hover:text-zinc-600 p-1 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Form */}
+            <form onSubmit={handleSaveOrderCustomer} className="p-5 space-y-3.5 text-xs">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Tên khách hàng <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <User className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={editCustName}
+                    onChange={(e) => setEditCustName(e.target.value)}
+                    placeholder="Nhập họ và tên..."
+                    className="w-full pl-8 pr-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Số điện thoại <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Phone className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={editCustPhone}
+                    onChange={(e) => setEditCustPhone(e.target.value)}
+                    placeholder="Ví dụ: 0987654321..."
+                    className="w-full pl-8 pr-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold text-zinc-900 tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                {editCustPhone && (
+                  <div className="mt-1 flex items-center space-x-1.5">
+                    <span className="text-[10px] text-zinc-500">Nhà mạng:</span>
+                    {renderSimCarrierBadge(editCustPhone)}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Địa chỉ giao hàng đầy đủ
+                </label>
+                <textarea
+                  rows={3}
+                  value={editCustAddress}
+                  onChange={(e) => setEditCustAddress(e.target.value)}
+                  placeholder="Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố..."
+                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none leading-relaxed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Ghi chú đơn hàng / In ấn
+                </label>
+                <textarea
+                  rows={2}
+                  value={editCustNote}
+                  onChange={(e) => setEditCustNote(e.target.value)}
+                  placeholder="Ghi chú in trên gói hàng hoặc dặn shipper..."
+                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
+                />
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-zinc-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingOrderCustomer(null)}
+                  className="px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-semibold rounded-lg shadow-xs cursor-pointer transition-all"
+                >
+                  Lưu thông tin
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
