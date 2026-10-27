@@ -94,9 +94,10 @@ export async function POST(req: NextRequest) {
           prod.shippingStock = (prod.shippingStock || 0) + (Number(item.quantity) || 1);
           productsUpdated = true;
         }
-        if (Array.isArray(prod.inventory) && prod.inventory[0]) {
-          prod.inventory[0].availableStock = Math.max(0, (prod.inventory[0].availableStock || 0) - (Number(item.quantity) || 1));
-          prod.inventory[0].shippingStock = (prod.inventory[0].shippingStock || 0) + (Number(item.quantity) || 1);
+        const prodAny = prod as any;
+        if (Array.isArray(prodAny.inventory) && prodAny.inventory[0]) {
+          prodAny.inventory[0].availableStock = Math.max(0, (prodAny.inventory[0].availableStock || 0) - (Number(item.quantity) || 1));
+          prodAny.inventory[0].shippingStock = (prodAny.inventory[0].shippingStock || 0) + (Number(item.quantity) || 1);
           productsUpdated = true;
         }
       }

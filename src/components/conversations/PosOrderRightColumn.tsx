@@ -4,7 +4,7 @@ import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import { Plus, Minus, Trash2, ExternalLink } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
-import { CarrierProvider } from "@/types";
+import { CarrierProvider, Product, ProductVariant } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { getFacebookProfileOrSearchUrl, isPureNumericPsid } from "@/lib/facebookUrlHelper";
 
@@ -216,14 +216,6 @@ export function PosOrderRightColumn() {
       setIsSubmitting(false);
     }
   };
-
-  const carriers: { id: CarrierProvider; label: string }[] = [
-    { id: "GHN", label: "Giao Hàng Nhanh (GHN)" },
-    { id: "GHTK", label: "Giao Hàng Tiết Kiệm (GHTK)" },
-    { id: "VIETTEL_POST", label: "Viettel Post" },
-    { id: "SPX", label: "Shopee Xpress (SPX)" },
-    { id: "JT_EXPRESS", label: "J&T Express" },
-  ];
 
   return (
     <div className="w-[30%] min-w-[320px] max-w-[380px] h-full bg-white flex flex-col select-none border-l border-zinc-200">
@@ -550,22 +542,6 @@ export function PosOrderRightColumn() {
                 </div>
               </div>
             )}
-
-            {/* Shipping Carrier */}
-            <div>
-              <label className="text-zinc-500 text-xs block mb-1">Đơn vị vận chuyển</label>
-              <select
-                value={draftOrder.carrierProvider}
-                onChange={(e) => setDraftField("carrierProvider", e.target.value as CarrierProvider)}
-                className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-white text-zinc-800 outline-hidden"
-              >
-                {carriers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
 
             {/* Payment & Calculation */}
             <div className="space-y-2 pt-2 border-t border-zinc-200 text-xs">

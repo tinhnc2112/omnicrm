@@ -39,7 +39,6 @@ export function CreateOrderDedicatedModal({
     draftOrder,
     setDraftField,
     addOrderItem,
-    addComboItem,
     updateOrderItemQty,
     removeOrderItem,
     customers,
@@ -69,8 +68,8 @@ export function CreateOrderDedicatedModal({
     { id: "JT_EXPRESS", label: "J&T Express", fee: "23.000₫", eta: "1-2 ngày" },
   ];
 
-  const handleCreate = () => {
-    const res = submitCreateOrder();
+  const handleCreate = async () => {
+    const res = await submitCreateOrder();
     if (res) {
       setCreatedOrder(res);
       if (onOrderCreated) onOrderCreated(res);
@@ -300,11 +299,14 @@ export function CreateOrderDedicatedModal({
                 </span>
 
                 <button
-                  onClick={addComboItem}
+                  onClick={() => {
+                    const combo = products.find((p) => p.name.toLowerCase().includes("combo")) || products[0];
+                    if (combo) addOrderItem(combo, 1);
+                  }}
                   className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-300 font-bold text-xs hover:bg-emerald-100 flex items-center space-x-1 transition-all"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>+ Combo Tiết Kiệm (135k)</span>
+                  <span>+ Combo Tiết Kiệm</span>
                 </button>
               </div>
 

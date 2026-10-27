@@ -119,8 +119,8 @@ export class MetaFacebookClient {
 
     while (nextUrl && allConversations.length < maxConversations) {
       try {
-        const res = await fetch(nextUrl);
-        const data = await res.json();
+        const res: Response = await fetch(nextUrl);
+        const data: any = await res.json();
         if (!res.ok) {
           console.error("Lỗi lấy trang hội thoại từ Facebook:", data.error?.message);
           break;

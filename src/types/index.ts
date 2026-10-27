@@ -9,6 +9,8 @@ export interface Channel {
   unreadCount: number;
   isConnected: boolean;
   defaultWarehouseId?: string;
+  isCombined?: boolean;
+  pageCount?: number;
 }
 
 export type TelecomCarrier = "Viettel" | "Mobifone" | "Vinaphone" | "Vietnamobile" | "Khác";
@@ -107,10 +109,12 @@ export interface Warehouse {
   code: string;
   phone: string;
   address: string;
-  province: string;
-  district: string;
-  ward: string;
+  province?: string;
+  district?: string;
+  ward?: string;
   isDefault: boolean;
+  totalProducts?: number;
+  totalStock?: number;
 }
 
 export interface ProductVariant {
@@ -192,10 +196,12 @@ export interface OrderItem {
 
 export interface Order {
   id: string;
-  code: string;
+  code?: string;
+  orderCode?: string;
   customerId: string;
   customerName: string;
   customerPhone: string;
+  customerAvatar?: string;
   channelId: string;
   channelName: string;
   pageId?: string;
@@ -205,23 +211,27 @@ export interface Order {
   assignedSale: string;
   status: OrderStatus;
   paymentMethod: "COD" | "BANK_TRANSFER";
-  isFreeShipping: boolean;
-  isPaid: boolean;
-  subtotal: number;
+  isFreeShipping?: boolean;
+  isPaid?: boolean;
+  subtotal?: number;
   shippingFee: number;
   discount: number;
   totalAmount: number;
   codAmount: number;
-  fullAddress: string;
-  province: string;
-  district: string;
-  ward: string;
-  detailAddress: string;
+  customerAddress?: string;
+  fullAddress?: string;
+  province?: string;
+  district?: string;
+  ward?: string;
+  detailAddress?: string;
   internalNote?: string;
   printNote?: string;
   carrierProvider?: CarrierProvider;
   carrierTrackingCode?: string;
   carrierFee?: number;
+  carrierNote?: string;
+  tags?: string[];
   items: OrderItem[];
   createdAt: string;
+  updatedAt?: string;
 }

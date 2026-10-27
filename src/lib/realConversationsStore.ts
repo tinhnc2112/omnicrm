@@ -81,7 +81,7 @@ export async function handleIncomingWebhookMessage(event: {
       carrier: "Khác",
       avatar: customerAvatar,
       fbUserPsid: event.senderPsid,
-      fbProfileUrl: `https://www.facebook.com/search/people/?q=${encodeURIComponent(customer.name || "Khách Hàng Facebook")}`,
+      fbProfileUrl: `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName || "Khách Hàng Facebook")}`,
       fbThreadUrl: undefined,
       province: "",
       district: "",

@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
       console.log(`-> Cập nhật đơn hàng ${orderCode}: Trạng thái ${status}, Mã vận đơn ${trackingCode}`);
 
       return NextResponse.json({
-        status: "success",
+        ok: true,
         event: "order_updated",
         orderCode,
         status,

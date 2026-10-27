@@ -50,6 +50,8 @@ export async function POST(req: Request) {
       globalUid: inputGlobalUid,
     } = await req.json();
 
+    const searchUrl = `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName || "Khách Hàng Facebook")}`;
+
     const store = getMessagesStore();
 
     // 0. Nếu Client đã giải mã được qua Extension và gửi lên để lưu vĩnh viễn

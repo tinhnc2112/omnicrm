@@ -1,10 +1,33 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Search, Plus, Trash2, X, Calendar, Download, FileSpreadsheet } from "lucide-react";
+import {
+  Search,
+  Plus,
+  Trash2,
+  X,
+  Calendar,
+  Download,
+  FileSpreadsheet,
+  RefreshCw,
+  LayoutGrid,
+  ArrowUpDown,
+  Filter,
+  Bookmark,
+  SlidersHorizontal,
+  Truck,
+  Printer,
+  Tag,
+  MoreHorizontal,
+  Zap,
+  ChevronDown,
+  Check,
+} from "lucide-react";
 import * as XLSX from "xlsx";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider, OrderStatus } from "@/types";
+import { detectCarrier } from "@/lib/vietnameseAddressParser";
+import { CustomerAvatar } from "@/components/conversations/CustomerAvatar";
 
 type TimeRangeFilter =
   | "ALL"
@@ -15,24 +38,31 @@ type TimeRangeFilter =
   | "THIS_MONTH"
   | "CUSTOM";
 
-export function OrdersPage() {
+export default function OrdersPage() {
   const {
     orders,
     products,
     warehouses,
     updateOrderStatus,
     bulkUpdateOrdersStatus,
+    bulkPushToCarrier,
     deleteOrder,
     fetchOrders,
   } = useCrmStore();
 
-  const [activeTab, setActiveTab] = useState<string>("ALL");
+  const [topTab, setTopTab] = useState<"ORDERS" | "NEED_ACTION" | "LATE" | "LOCATION">("ORDERS");
+  const [activeStatusTab, setActiveStatusTab] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isCarrierModalOpen, setIsCarrierModalOpen] = useState(false);
+  const [selectedCarrier, setSelectedCarrier] = useState<CarrierProvider>("SPX");
+  const [carrierNote, setCarrierNote] = useState("Đơn vị vận chuyển lấy hàng trong chiều nay");
+  const [statusDropdownOpen, setStatusDropdownOpen] = useState<string | null>(null);
 
   // Tra cứu theo thời gian
-  const [timeRange, setTimeRange] = useState<TimeRangeFilter>("ALL");
+  const [timeRange, setTimeRange] = useState<TimeRangeFilter>("TODAY");
+  const [isTimePickerOpen, setIsTimePickerOpen] = useState(false);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
 
@@ -45,35 +75,45 @@ export function OrdersPage() {
     quantity: 1,
     shippingFee: 0,
     discount: 0,
-    carrierProvider: "GHN" as CarrierProvider,
     warehouseId: "",
   });
 
-  const statusTabs: { key: string; label: string; status?: OrderStatus }[] = [
+  const statusTabs = [
     { key: "ALL", label: "Tất cả" },
     { key: "NEW", label: "Mới" },
+    { key: "PENDING_STOCK", label: "Chờ hàng" },
     { key: "CONFIRMED", label: "Đã xác nhận" },
-    { key: "PACKING", label: "Đóng hàng" },
-    { key: "SHIPPED", label: "Đang giao" },
+    { key: "PACKING", label: "Đang đóng hàng" },
+    { key: "WAITING_SHIPPER", label: "Chờ chuyển hàng" },
+    { key: "SHIPPED", label: "Đã gửi hàng" },
     { key: "DELIVERED", label: "Đã nhận" },
-    { key: "RETURNED", label: "Đơn hoàn" },
-    { key: "CANCELLED", label: "Đã hủy" },
-  ];
-
-  const timeFilterPresets: { key: TimeRangeFilter; label: string }[] = [
-    { key: "ALL", label: "Toàn thời gian" },
-    { key: "TODAY", label: "Hôm nay" },
-    { key: "YESTERDAY", label: "Hôm qua" },
-    { key: "LAST_7_DAYS", label: "7 ngày qua" },
-    { key: "LAST_30_DAYS", label: "30 ngày qua" },
-    { key: "THIS_MONTH", label: "Tháng này" },
-    { key: "CUSTOM", label: "Tùy chọn ngày..." },
+    { key: "PAID", label: "Đã thu tiền" },
+    { key: "RETURNING", label: "Đang hoàn" },
+    { key: "EXCHANGING", label: "Đang đổi" },
+    { key: "PARTIAL_RETURN", label: "Hoàn 1 phần" },
+    { key: "RETURNED", label: "Đã hoàn" },
   ];
 
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {
       // 1. Lọc theo trạng thái đơn
-      if (activeTab !== "ALL" && order.status !== activeTab) return false;
+      if (activeStatusTab !== "ALL") {
+        if (activeStatusTab === "NEW" && order.status !== "NEW") return false;
+        if (activeStatusTab === "SHIPPED" && order.status !== "SHIPPED") return false;
+        if (activeStatusTab === "CONFIRMED" && order.status !== "CONFIRMED") return false;
+        if (activeStatusTab === "PACKING" && order.status !== "PACKING") return false;
+        if (activeStatusTab === "DELIVERED" && order.status !== "DELIVERED") return false;
+        if (activeStatusTab === "RETURNED" && order.status !== "RETURNED") return false;
+        if (activeStatusTab === "PENDING_STOCK" && order.status !== "PENDING_STOCK") return false;
+        if (
+          !["NEW", "SHIPPED", "CONFIRMED", "PACKING", "DELIVERED", "RETURNED", "PENDING_STOCK"].includes(
+            activeStatusTab
+          ) &&
+          order.status !== activeStatusTab
+        ) {
+          return false;
+        }
+      }
 
       // 2. Lọc theo từ khóa tìm kiếm
       if (searchQuery.trim()) {
@@ -82,7 +122,7 @@ export function OrdersPage() {
         const name = (order.customerName || "").toLowerCase();
         const phone = order.customerPhone || "";
         const channel = (order.channelName || "").toLowerCase();
-        const address = (order.customerAddress || "").toLowerCase();
+        const address = (order.customerAddress || order.fullAddress || "").toLowerCase();
         if (
           !code.includes(q) &&
           !name.includes(q) &&
@@ -94,51 +134,29 @@ export function OrdersPage() {
         }
       }
 
-      // 3. Tra cứu theo thời gian tạo đơn
-      if (timeRange !== "ALL") {
-        const orderTime = new Date(order.createdAt).getTime();
-        const now = new Date();
-        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-        const todayEnd = todayStart + 24 * 60 * 60 * 1000 - 1;
-
-        if (timeRange === "TODAY") {
-          if (orderTime < todayStart || orderTime > todayEnd) return false;
-        } else if (timeRange === "YESTERDAY") {
-          const yesterdayStart = todayStart - 24 * 60 * 60 * 1000;
-          const yesterdayEnd = todayStart - 1;
-          if (orderTime < yesterdayStart || orderTime > yesterdayEnd) return false;
-        } else if (timeRange === "LAST_7_DAYS") {
-          const sevenDaysAgo = todayStart - 7 * 24 * 60 * 60 * 1000;
-          if (orderTime < sevenDaysAgo) return false;
-        } else if (timeRange === "LAST_30_DAYS") {
-          const thirtyDaysAgo = todayStart - 30 * 24 * 60 * 60 * 1000;
-          if (orderTime < thirtyDaysAgo) return false;
-        } else if (timeRange === "THIS_MONTH") {
-          const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-          if (orderTime < monthStart) return false;
-        } else if (timeRange === "CUSTOM") {
-          if (startDate) {
-            const startLimit = new Date(startDate).setHours(0, 0, 0, 0);
-            if (orderTime < startLimit) return false;
-          }
-          if (endDate) {
-            const endLimit = new Date(endDate).setHours(23, 59, 59, 999);
-            if (orderTime > endLimit) return false;
-          }
-        }
-      }
-
       return true;
     });
-  }, [orders, activeTab, searchQuery, timeRange, startDate, endDate]);
+  }, [orders, activeStatusTab, searchQuery]);
 
-  // Thống kê nhanh theo bộ lọc
-  const summary = useMemo(() => {
-    const totalAmount = filteredOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-    const totalCod = filteredOrders.reduce((sum, o) => sum + (o.codAmount || 0), 0);
-    const totalShip = filteredOrders.reduce((sum, o) => sum + (o.shippingFee || 0), 0);
-    return { totalAmount, totalCod, totalShip, count: filteredOrders.length };
-  }, [filteredOrders]);
+  // Đếm số lượng theo trạng thái
+  const countsByStatus = useMemo(() => {
+    const counts: Record<string, number> = { ALL: orders.length };
+    statusTabs.forEach((t) => {
+      if (t.key !== "ALL") counts[t.key] = 0;
+    });
+
+    orders.forEach((o) => {
+      if (o.status === "NEW") counts["NEW"] = (counts["NEW"] || 0) + 1;
+      else if (o.status === "SHIPPED") counts["SHIPPED"] = (counts["SHIPPED"] || 0) + 1;
+      else if (o.status === "CONFIRMED") counts["CONFIRMED"] = (counts["CONFIRMED"] || 0) + 1;
+      else if (o.status === "PACKING") counts["PACKING"] = (counts["PACKING"] || 0) + 1;
+      else if (o.status === "DELIVERED") counts["DELIVERED"] = (counts["DELIVERED"] || 0) + 1;
+      else if (o.status === "RETURNED") counts["RETURNED"] = (counts["RETURNED"] || 0) + 1;
+      else if (counts[o.status] !== undefined) counts[o.status] += 1;
+    });
+
+    return counts;
+  }, [orders]);
 
   const toggleSelectOrder = (id: string) => {
     setSelectedOrderIds((prev) =>
@@ -146,608 +164,710 @@ export function OrdersPage() {
     );
   };
 
-  const getStatusText = (status: OrderStatus) => {
-    switch (status) {
-      case "NEW":
-        return "Mới";
-      case "PENDING_STOCK":
-        return "Chờ hàng";
-      case "CONFIRMED":
-        return "Đã xác nhận";
-      case "PACKING":
-        return "Đóng hàng";
-      case "SHIPPED":
-        return "Đang giao";
-      case "DELIVERED":
-        return "Đã nhận";
-      case "RETURNED":
-        return "Đơn hoàn";
-      case "CANCELLED":
-        return "Đã hủy";
-      default:
-        return status;
+  const handleSelectAll = (checked: boolean) => {
+    if (checked) {
+      setSelectedOrderIds(filteredOrders.map((o) => o.id));
+    } else {
+      setSelectedOrderIds([]);
     }
+  };
+
+  // Helper render Badge Nhà mạng SIM
+  const renderSimCarrierBadge = (phone: string) => {
+    if (!phone) return null;
+    const carrier = detectCarrier(phone);
+
+    switch (carrier) {
+      case "Viettel":
+        return (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-[#ffccd3] bg-[#fff0f2] text-[#ee0033] select-none shrink-0">
+            Viettel
+          </span>
+        );
+      case "Vinaphone":
+        return (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-[#cce5ff] bg-[#f0f7ff] text-[#0066cc] select-none shrink-0">
+            Vinaphone
+          </span>
+        );
+      case "Mobifone":
+        return (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-[#c2ebd9] bg-[#f0faf5] text-[#009966] select-none shrink-0">
+            Mobifone
+          </span>
+        );
+      case "Vietnamobile":
+        return (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-[#ffdbb8] bg-[#fff5eb] text-[#ff6600] select-none shrink-0">
+            Vietnamobile
+          </span>
+        );
+      default:
+        return (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-zinc-200 bg-zinc-50 text-zinc-600 select-none shrink-0">
+            Khác
+          </span>
+        );
+    }
+  };
+
+  // Format thời gian cập nhật TT
+  const formatUpdateTime = (dateStr?: string) => {
+    if (!dateStr) return { time: "12:00", isToday: true };
+    try {
+      const d = new Date(dateStr);
+      const time = new Intl.DateTimeFormat("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(d);
+      return { time, isToday: true };
+    } catch {
+      return { time: "12:00", isToday: true };
+    }
+  };
+
+  // Xử lý gửi đơn hàng sang ĐVVC
+  const handleConfirmPushToCarrier = () => {
+    if (selectedOrderIds.length === 0) return;
+
+    fetch("/api/orders", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orderIds: selectedOrderIds,
+        carrier: selectedCarrier,
+        status: "SHIPPED",
+        carrierNote,
+      }),
+    }).catch(console.error);
+
+    // Cập nhật State trực tiếp
+    bulkPushToCarrier(selectedOrderIds, selectedCarrier);
+
+    setIsCarrierModalOpen(false);
+    setSelectedOrderIds([]);
+    alert(`Đã gửi thành công ${selectedOrderIds.length} đơn hàng sang ĐVVC (${selectedCarrier})!`);
   };
 
   // Xuất file Excel tất cả thông tin đơn hàng
   const handleExportExcel = () => {
     if (filteredOrders.length === 0) {
-      alert("Không có đơn hàng nào trong khoảng thời gian hoặc bộ lọc hiện tại để xuất Excel!");
+      alert("Không có đơn hàng nào trong bộ lọc hiện tại để xuất Excel!");
       return;
     }
 
-    const exportRows = filteredOrders.map((o, index) => {
-      const pageId = o.pageId || (o.channelId ? o.channelId.replace(/^fb_/, "") : "");
-      const pageName = o.channelName || o.pageName || "Fanpage Facebook";
-
-      const itemsDetail = (o.items || [])
-        .map(
-          (it: any) =>
-            `${it.productName || it.name || "Sản phẩm"} (SKU: ${it.sku || "N/A"}) x${
-              it.quantity || 1
-            } [${(it.unitPrice || it.price || 0).toLocaleString("vi-VN")}₫]`
-        )
-        .join("; \n");
-
-      const totalItemsCount = (o.items || []).reduce(
-        (sum: number, it: any) => sum + (Number(it.quantity) || 1),
-        0
-      );
-
+    const exportRows = filteredOrders.map((o) => {
+      const code = o.code || (o as any).orderCode || `#DH-${o.id.slice(-4)}`;
       return {
-        "STT": index + 1,
-        "Mã đơn hàng": o.code || (o as any).orderCode || o.id,
-        "Mã Page (Page ID)": pageId,
-        "Tên Fanpage": pageName,
-        "Ngày tạo đơn": o.createdAt ? new Date(o.createdAt).toLocaleString("vi-VN") : "",
-        "Trạng thái": getStatusText(o.status),
-        "Tên khách hàng": o.customerName || "",
+        "Mã đơn hàng": code,
+        "Khách hàng": o.customerName,
         "Số điện thoại": o.customerPhone || "",
-        "Địa chỉ giao hàng": o.customerAddress || "",
-        "Chi tiết hàng hóa": itemsDetail,
-        "Tổng SL sản phẩm": totalItemsCount,
-        "Tiền hàng (₫)": o.totalAmount || 0,
-        "Phí giao hàng (₫)": o.shippingFee || 0,
-        "Giảm giá (₫)": o.discount || 0,
-        "Tổng thu hộ COD (₫)": o.codAmount || 0,
-        "Hình thức thanh toán": o.paymentMethod || "COD",
-        "Trạng thái thanh toán": o.isPaid ? "Đã thanh toán" : "Thu COD",
-        "Đơn vị vận chuyển": o.carrierProvider || "",
+        "Nhà mạng": o.customerPhone ? detectCarrier(o.customerPhone) : "",
+        "Địa chỉ giao hàng": o.customerAddress || o.fullAddress || "",
+        "Sản phẩm": o.items?.map((it) => `${it.productName} x ${it.quantity}`).join(", ") || "Chưa có",
+        "Tiền thu hộ (COD)": o.codAmount ?? o.totalAmount ?? 0,
+        "ĐVVC": o.carrierProvider || "",
         "Mã vận đơn": o.carrierTrackingCode || "",
-        "Kho xuất hàng": o.warehouseName || "Kho Tổng",
-        "Ghi chú giao/in": o.printNote || "",
-        "Ghi chú nội bộ": o.internalNote || "",
-        "Nhân viên phụ trách": o.assignedSale || "Sale Trực Tuyến",
+        "Trạng thái": o.status === "NEW" ? "Mới" : o.status === "SHIPPED" ? "Đã gửi hàng" : o.status,
       };
     });
 
     const worksheet = XLSX.utils.json_to_sheet(exportRows);
-
-    // Canh chỉnh độ rộng từng cột
-    worksheet["!cols"] = [
-      { wch: 6 },  // STT
-      { wch: 14 }, // Mã đơn
-      { wch: 18 }, // Mã Page (Page ID)
-      { wch: 24 }, // Tên Fanpage
-      { wch: 20 }, // Ngày tạo
-      { wch: 14 }, // Trạng thái
-      { wch: 22 }, // Tên khách
-      { wch: 14 }, // SĐT
-      { wch: 40 }, // Địa chỉ
-      { wch: 45 }, // Hàng hóa
-      { wch: 14 }, // Tổng SL
-      { wch: 15 }, // Tiền hàng
-      { wch: 15 }, // Phí ship
-      { wch: 14 }, // Giảm giá
-      { wch: 18 }, // Tổng COD
-      { wch: 16 }, // HTTT
-      { wch: 16 }, // TT Thanh toán
-      { wch: 16 }, // ĐVVC
-      { wch: 16 }, // Mã vận đơn
-      { wch: 18 }, // Kho
-      { wch: 25 }, // Ghi chú in
-      { wch: 25 }, // Ghi chú nội bộ
-      { wch: 18 }, // Nhân viên
-    ];
-
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "DanhSachDonHang");
-
-    const dateStr = new Date().toISOString().slice(0, 10);
-    const fileName = `Danh_Sach_Don_Hang_${dateStr}.xlsx`;
-    XLSX.writeFile(workbook, fileName);
-  };
-
-  const handleCreateOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!orderForm.customerName.trim()) return;
-
-    const selectedProduct = products.find((p) => p.id === orderForm.productId) || products[0];
-    const items = selectedProduct
-      ? [
-          {
-            id: `item_${Date.now()}`,
-            productId: selectedProduct.id,
-            productName: selectedProduct.name,
-            sku: selectedProduct.sku,
-            quantity: Number(orderForm.quantity) || 1,
-            unitPrice: selectedProduct.basePrice,
-            totalPrice: (Number(orderForm.quantity) || 1) * selectedProduct.basePrice,
-          },
-        ]
-      : [];
-
-    try {
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customerName: orderForm.customerName,
-          customerPhone: orderForm.customerPhone,
-          customerAddress: orderForm.customerAddress,
-          items,
-          shippingFee: orderForm.shippingFee,
-          discount: orderForm.discount,
-          carrierProvider: orderForm.carrierProvider,
-          warehouseId: orderForm.warehouseId || warehouses[0]?.id || "",
-        }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        await fetchOrders();
-        setIsModalOpen(false);
-        setOrderForm({
-          customerName: "",
-          customerPhone: "",
-          customerAddress: "",
-          productId: "",
-          quantity: 1,
-          shippingFee: 0,
-          discount: 0,
-          carrierProvider: "GHN",
-          warehouseId: "",
-        });
-      }
-    } catch (e) {
-      console.error("Lỗi tạo đơn:", e);
-    }
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Danh_sach_don_hang");
+    XLSX.writeFile(workbook, `FB_CRM_DonHang_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   return (
-    <div className="min-h-[calc(100vh-56px)] bg-zinc-50/60 p-6 space-y-5">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-zinc-950 to-zinc-600">
-            Quản lý Đơn hàng
-          </h1>
-          <p className="text-sm text-zinc-500 mt-0.5">
-            Theo dõi trạng thái giao hàng, thông tin khách, tra cứu theo thời gian và xuất file Excel
-          </p>
+    <div className="flex-1 flex flex-col min-h-0 bg-[#f8fafc] text-zinc-900 select-none overflow-hidden">
+      {/* 1. Header Toolbar chính */}
+      <div className="bg-white border-b border-zinc-200 px-4 py-2 flex items-center justify-between shrink-0">
+        {/* Left Secondary Nav */}
+        <div className="flex items-center space-x-6 text-sm font-medium">
+          <button
+            onClick={() => setTopTab("ORDERS")}
+            className={`pb-1 relative transition-colors ${
+              topTab === "ORDERS"
+                ? "text-blue-600 font-semibold border-b-2 border-blue-600"
+                : "text-zinc-500 hover:text-zinc-800"
+            }`}
+          >
+            Đơn hàng
+          </button>
+          <button
+            onClick={() => setTopTab("NEED_ACTION")}
+            className={`pb-1 transition-colors ${
+              topTab === "NEED_ACTION"
+                ? "text-blue-600 font-semibold border-b-2 border-blue-600"
+                : "text-zinc-500 hover:text-zinc-800"
+            }`}
+          >
+            Cần xử lý
+          </button>
+          <button
+            onClick={() => setTopTab("LATE")}
+            className={`pb-1 transition-colors ${
+              topTab === "LATE"
+                ? "text-blue-600 font-semibold border-b-2 border-blue-600"
+                : "text-zinc-500 hover:text-zinc-800"
+            }`}
+          >
+            Trễ giao
+          </button>
+          <button
+            onClick={() => setTopTab("LOCATION")}
+            className={`pb-1 transition-colors ${
+              topTab === "LOCATION"
+                ? "text-blue-600 font-semibold border-b-2 border-blue-600"
+                : "text-zinc-500 hover:text-zinc-800"
+            }`}
+          >
+            Vị trí
+          </button>
         </div>
 
-        <div className="flex items-center space-x-2.5">
+        {/* Right Actions */}
+        <div className="flex items-center space-x-2">
+          {/* Refresh button */}
+          <button
+            onClick={() => fetchOrders()}
+            title="Tải lại danh sách"
+            className="p-1.5 rounded-md hover:bg-zinc-100 text-zinc-600 border border-zinc-200 transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Date Picker Button */}
+          <div className="relative">
+            <button
+              onClick={() => setIsTimePickerOpen(!isTimePickerOpen)}
+              className="flex items-center space-x-1.5 px-2.5 py-1 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors"
+            >
+              <Calendar className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Hôm nay</span>
+              <ChevronDown className="w-3 h-3 text-zinc-400" />
+            </button>
+            {isTimePickerOpen && (
+              <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-zinc-200 rounded-lg shadow-lg z-50 py-1 text-xs">
+                {["Hôm nay", "Hôm qua", "7 ngày qua", "30 ngày qua", "Toàn thời gian"].map((label) => (
+                  <button
+                    key={label}
+                    onClick={() => {
+                      setIsTimePickerOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-zinc-100 text-zinc-700"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            title="Bố cục dạng lưới"
+            className="p-1.5 rounded-md hover:bg-zinc-100 text-zinc-600 border border-zinc-200"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+          </button>
+
           <button
             onClick={handleExportExcel}
-            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-lg text-sm font-semibold flex items-center space-x-2 cursor-pointer shadow-2xs transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-            title="Xuất toàn bộ thông tin đơn hàng ra file Excel"
+            title="Xuất file Excel"
+            className="p-1.5 rounded-md hover:bg-zinc-100 text-zinc-600 border border-zinc-200"
           >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Xuất Excel ({filteredOrders.length})</span>
+            <Download className="w-3.5 h-3.5" />
           </button>
 
           <button
-            onClick={() => setIsModalOpen(true)}
-            className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-sm font-semibold flex items-center space-x-1.5 cursor-pointer shadow-2xs transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            title="Sắp xếp"
+            className="p-1.5 rounded-md hover:bg-zinc-100 text-zinc-600 border border-zinc-200"
           >
-            <Plus className="w-4 h-4" />
-            <span>+ Tạo đơn hàng</span>
+            <ArrowUpDown className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            title="Bộ lọc nâng cao"
+            className="p-1.5 rounded-md hover:bg-zinc-100 text-zinc-600 border border-zinc-200"
+          >
+            <Filter className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            title="Lưu bộ lọc"
+            className="p-1.5 rounded-md hover:bg-zinc-100 text-zinc-600 border border-zinc-200"
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            title="Tùy chỉnh cột"
+            className="p-1.5 rounded-md hover:bg-zinc-100 text-zinc-600 border border-zinc-200"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* KPI Metric Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <div className="p-4 bg-white rounded-xl border border-zinc-200/80 shadow-2xs">
-          <span className="text-xs text-zinc-500 font-medium">Tổng số đơn hàng</span>
-          <div className="flex items-baseline space-x-2 mt-1">
-            <span className="text-2xl font-bold text-zinc-950 tabular-nums">{summary.count}</span>
-            <span className="text-xs text-zinc-400 font-medium">đơn</span>
-          </div>
-        </div>
-        <div className="p-4 bg-white rounded-xl border border-zinc-200/80 shadow-2xs">
-          <span className="text-xs text-zinc-500 font-medium">Doanh số tiền hàng</span>
-          <div className="flex items-baseline space-x-1.5 mt-1">
-            <span className="text-2xl font-bold text-zinc-950 tabular-nums">
-              {summary.totalAmount.toLocaleString("vi-VN")}
-            </span>
-            <span className="text-xs text-zinc-500 font-medium">₫</span>
-          </div>
-        </div>
-        <div className="p-4 bg-white rounded-xl border border-zinc-200/80 shadow-2xs">
-          <span className="text-xs text-zinc-500 font-medium">Tổng tiền thu hộ (COD)</span>
-          <div className="flex items-baseline space-x-1.5 mt-1">
-            <span className="text-2xl font-bold text-emerald-600 tabular-nums">
-              {summary.totalCod.toLocaleString("vi-VN")}
-            </span>
-            <span className="text-xs text-emerald-700 font-medium">₫</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex items-center space-x-1 border-b border-zinc-200 text-xs overflow-x-auto">
+      {/* 2. Status Pills Row */}
+      <div className="bg-white border-b border-zinc-200 px-4 py-2 overflow-x-auto flex items-center space-x-1.5 scrollbar-none shrink-0">
         {statusTabs.map((tab) => {
-          const isActive = activeTab === tab.key;
-          const count =
-            tab.key === "ALL"
-              ? orders.length
-              : orders.filter((o) => o.status === tab.key).length;
+          const isActive = activeStatusTab === tab.key;
+          const count = countsByStatus[tab.key] ?? 0;
           return (
             <button
               key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`py-2.5 px-3.5 border-b-2 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              onClick={() => setActiveStatusTab(tab.key)}
+              className={`px-3 py-1 rounded-sm text-xs font-medium whitespace-nowrap transition-colors flex items-center space-x-1 ${
                 isActive
-                  ? "border-zinc-950 text-zinc-950"
-                  : "border-transparent text-zinc-500 hover:text-zinc-800"
+                  ? "border border-blue-600 text-blue-600 bg-white"
+                  : "border border-transparent text-zinc-600 hover:bg-zinc-100"
               }`}
             >
-              {tab.label} ({count})
+              <span>{tab.label}</span>
+              <span className={`text-[11px] ml-1 ${isActive ? "text-blue-600 font-semibold" : "text-zinc-400"}`}>
+                {count}
+              </span>
             </button>
           );
         })}
+        <button
+          title="Thêm bộ lọc trạng thái"
+          className="p-1 text-zinc-400 hover:text-zinc-600 border border-transparent rounded hover:bg-zinc-100"
+        >
+          <ChevronDown className="w-3.5 h-3.5" />
+        </button>
       </div>
 
-      {/* Time Range Filter Bar */}
-      <div className="bg-white p-3.5 rounded-xl border border-zinc-200/80 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center flex-wrap gap-1.5">
-          <span className="text-zinc-500 font-medium mr-1.5 flex items-center space-x-1.5">
-            <Calendar className="w-4 h-4 text-zinc-400" />
-            <span>Khoảng thời gian:</span>
-          </span>
-          {timeFilterPresets.map((preset) => {
-            const isSelected = timeRange === preset.key;
-            return (
-              <button
-                key={preset.key}
-                onClick={() => setTimeRange(preset.key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] cursor-pointer ${
-                  isSelected
-                    ? "bg-zinc-950 text-white shadow-2xs"
-                    : "bg-zinc-100 hover:bg-zinc-200/70 text-zinc-700"
-                }`}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-
-          {timeRange === "CUSTOM" && (
-            <div className="flex items-center space-x-1.5 ml-2">
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="px-2.5 py-1 border border-zinc-200 rounded-lg text-xs text-zinc-800 bg-zinc-50 focus:bg-white outline-hidden"
-              />
-              <span className="text-zinc-400">→</span>
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="px-2.5 py-1 border border-zinc-200 rounded-lg text-xs text-zinc-800 bg-zinc-50 focus:bg-white outline-hidden"
-              />
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Search & Bulk Actions */}
-      <div className="bg-white rounded-lg border border-zinc-200 overflow-hidden">
-        <div className="p-3 border-b border-zinc-200 flex items-center justify-between gap-3">
-          <div className="relative max-w-xs w-full">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400" />
+      {/* 3. Table Toolbar (Khi có đơn được chọn) */}
+      {selectedOrderIds.length > 0 && (
+        <div className="bg-[#f0f9ff] border-b border-blue-200 px-4 py-1.5 flex items-center justify-between animate-fadeIn shrink-0">
+          <div className="flex items-center space-x-3">
+            {/* Checkbox Master */}
             <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm theo mã đơn, tên, SĐT..."
-              className="w-full pl-8 pr-3 py-1 text-xs bg-zinc-50 border border-zinc-200 rounded text-zinc-800 outline-hidden focus:bg-white"
+              type="checkbox"
+              checked={selectedOrderIds.length === filteredOrders.length}
+              onChange={(e) => handleSelectAll(e.target.checked)}
+              className="w-3.5 h-3.5 rounded border-zinc-300 text-blue-600 cursor-pointer"
             />
-          </div>
 
-          {selectedOrderIds.length > 0 && (
-            <div className="flex items-center space-x-2 text-xs">
-              <span className="text-zinc-500">Đã chọn {selectedOrderIds.length} đơn:</span>
+            {/* Pill "Đã chọn: X [x]" */}
+            <div className="flex items-center space-x-1.5 bg-white border border-zinc-200 px-2.5 py-1 rounded text-xs text-zinc-700 shadow-2xs">
+              <span>Đã chọn: <strong>{selectedOrderIds.length}</strong></span>
               <button
-                onClick={() => {
-                  bulkUpdateOrdersStatus(selectedOrderIds, "CONFIRMED");
-                  setSelectedOrderIds([]);
-                }}
-                className="px-2 py-1 border border-zinc-200 rounded hover:bg-zinc-50 text-zinc-700 cursor-pointer"
+                onClick={() => setSelectedOrderIds([])}
+                className="text-zinc-400 hover:text-zinc-700 ml-1 text-sm leading-none"
               >
-                Xác nhận
-              </button>
-              <button
-                onClick={() => {
-                  bulkUpdateOrdersStatus(selectedOrderIds, "PACKING");
-                  setSelectedOrderIds([]);
-                }}
-                className="px-2 py-1 border border-zinc-200 rounded hover:bg-zinc-50 text-zinc-700 cursor-pointer"
-              >
-                Đóng hàng
-              </button>
-              <button
-                onClick={() => {
-                  bulkUpdateOrdersStatus(selectedOrderIds, "SHIPPED");
-                  setSelectedOrderIds([]);
-                }}
-                className="px-2 py-1 border border-zinc-200 rounded hover:bg-zinc-50 text-zinc-700 cursor-pointer"
-              >
-                Đang giao
-              </button>
-              <button
-                onClick={() => {
-                  bulkUpdateOrdersStatus(selectedOrderIds, "CANCELLED");
-                  setSelectedOrderIds([]);
-                }}
-                className="px-2 py-1 border border-zinc-200 rounded hover:bg-zinc-50 text-zinc-700 cursor-pointer"
-              >
-                Hủy đơn
+                ×
               </button>
             </div>
-          )}
-        </div>
 
-        {/* Orders Table */}
-        {filteredOrders.length === 0 ? (
-          <div className="p-12 text-center text-xs text-zinc-400 space-y-2">
-            <p className="font-medium text-zinc-700">Chưa có đơn hàng nào</p>
-            <p className="text-[11px] text-zinc-400">
-              Tạo đơn hàng trực tiếp hoặc chốt đơn từ màn hình chat POS.
-            </p>
+            {/* Group icon actions: Xe tải (Gửi ĐVVC), Máy in, Thẻ, Thêm */}
+            <div className="flex items-center space-x-1 border border-zinc-200 bg-white rounded p-0.5 shadow-2xs">
+              {/* Nút Xe Tải: Gửi đơn hàng sang ĐVVC */}
+              <div className="relative group">
+                <button
+                  onClick={() => setIsCarrierModalOpen(true)}
+                  className="p-1.5 hover:bg-blue-50 text-blue-600 rounded transition-colors"
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                </button>
+                <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 hidden group-hover:block bg-zinc-900 text-white text-[11px] py-1 px-2 rounded whitespace-nowrap z-50 shadow-md">
+                  Gửi đơn hàng sang ĐVVC
+                </div>
+              </div>
+
+              {/* Máy in */}
+              <div className="relative group">
+                <button
+                  onClick={() => alert(`Chuẩn bị in ${selectedOrderIds.length} đơn hàng...`)}
+                  className="p-1.5 hover:bg-zinc-100 text-zinc-600 rounded transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                </button>
+                <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 hidden group-hover:block bg-zinc-900 text-white text-[11px] py-1 px-2 rounded whitespace-nowrap z-50 shadow-md">
+                  In đơn hàng
+                </div>
+              </div>
+
+              {/* Gắn thẻ */}
+              <div className="relative group">
+                <button
+                  onClick={() => alert(`Gắn thẻ cho ${selectedOrderIds.length} đơn hàng...`)}
+                  className="p-1.5 hover:bg-zinc-100 text-zinc-600 rounded transition-colors"
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                </button>
+                <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 hidden group-hover:block bg-zinc-900 text-white text-[11px] py-1 px-2 rounded whitespace-nowrap z-50 shadow-md">
+                  Gắn thẻ đơn
+                </div>
+              </div>
+
+              {/* Thao tác khác */}
+              <button
+                title="Thao tác khác"
+                className="p-1.5 hover:bg-zinc-100 text-zinc-600 rounded transition-colors"
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Nút Cập nhật nhanh */}
             <button
-              onClick={() => setIsModalOpen(true)}
-              className="mt-2 px-3 py-1.5 bg-zinc-900 text-white rounded text-xs font-medium cursor-pointer"
+              onClick={() => {
+                bulkUpdateOrdersStatus(selectedOrderIds, "CONFIRMED");
+                alert(`Đã xác nhận ${selectedOrderIds.length} đơn hàng!`);
+                setSelectedOrderIds([]);
+              }}
+              className="flex items-center space-x-1 px-2.5 py-1 bg-white border border-zinc-200 hover:bg-zinc-50 rounded text-xs font-medium text-zinc-700 shadow-2xs"
             >
-              + Tạo đơn hàng đầu tiên
+              <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+              <span>Cập nhật nhanh</span>
             </button>
           </div>
-        ) : (
-          <table className="w-full text-left text-xs">
-            <thead className="bg-zinc-50/70 border-b border-zinc-200 text-zinc-500 font-medium">
+
+          <div className="text-xs text-zinc-500">
+            Chọn các đơn và bấm biểu tượng Xe tải để đẩy sang đơn vị vận chuyển
+          </div>
+        </div>
+      )}
+
+      {/* 4. Table Header & Rows */}
+      <div className="flex-1 overflow-auto bg-white">
+        <table className="w-full border-collapse text-xs text-left min-w-[1100px]">
+          <thead className="bg-[#f8fafc] text-zinc-500 font-semibold border-b border-zinc-200 sticky top-0 z-10 shadow-2xs">
+            <tr>
+              <th className="py-2.5 px-3 w-8 text-center">
+                <input
+                  type="checkbox"
+                  checked={
+                    selectedOrderIds.length > 0 &&
+                    selectedOrderIds.length === filteredOrders.length
+                  }
+                  onChange={(e) => handleSelectAll(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-zinc-300 text-blue-600 cursor-pointer"
+                />
+              </th>
+              <th className="py-2.5 px-3 w-20">ID</th>
+              <th className="py-2.5 px-2 w-16">VC</th>
+              <th className="py-2.5 px-2 w-28">Thẻ</th>
+              <th className="py-2.5 px-3 w-24">Ghi chú</th>
+              <th className="py-2.5 px-3 w-40">Khách hàng</th>
+              <th className="py-2.5 px-3 w-48">SĐT</th>
+              <th className="py-2.5 px-3 w-56">Nhận hàng</th>
+              <th className="py-2.5 px-3 w-36">Ghi chú ĐVVC</th>
+              <th className="py-2.5 px-3 w-40">Sản phẩm</th>
+              <th className="py-2.5 px-3 w-28">Cập nhật TT</th>
+              <th className="py-2.5 px-3 w-32">Trạng thái</th>
+            </tr>
+          </thead>
+
+          <tbody className="divide-y divide-zinc-100 text-zinc-800">
+            {filteredOrders.length === 0 ? (
               <tr>
-                <th className="py-2.5 px-4 w-10">
-                  <input
-                    type="checkbox"
-                    checked={
-                      selectedOrderIds.length > 0 &&
-                      selectedOrderIds.length === filteredOrders.length
-                    }
-                    onChange={(e) =>
-                      setSelectedOrderIds(e.target.checked ? filteredOrders.map((o) => o.id) : [])
-                    }
-                    className="rounded border-zinc-300 cursor-pointer"
-                  />
-                </th>
-                <th className="py-2.5 px-4">Mã đơn</th>
-                <th className="py-2.5 px-4">Kênh / Mã Page</th>
-                <th className="py-2.5 px-4">Khách hàng</th>
-                <th className="py-2.5 px-4">Số điện thoại</th>
-                <th className="py-2.5 px-4">Sản phẩm</th>
-                <th className="py-2.5 px-4">Thu hộ (COD)</th>
-                <th className="py-2.5 px-4">ĐVVC</th>
-                <th className="py-2.5 px-4">Trạng thái</th>
-                <th className="py-2.5 px-4 text-right">Thao tác</th>
+                <td colSpan={12} className="py-12 text-center text-zinc-400">
+                  Không tìm thấy đơn hàng nào phù hợp bộ lọc
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100">
-              {filteredOrders.map((o) => {
-                const code = o.code || (o as any).orderCode || `#DH-${o.id.slice(-4)}`;
-                const isChecked = selectedOrderIds.includes(o.id);
-                const itemsCount = o.items?.length || 0;
-                const cod = o.codAmount ?? o.totalAmount ?? 0;
-                const pageId = o.pageId || (o.channelId ? o.channelId.replace(/^fb_/, "") : "");
-                const pageName = o.channelName || o.pageName || "Fanpage Facebook";
+            ) : (
+              filteredOrders.map((o) => {
+                const isSelected = selectedOrderIds.includes(o.id);
+                const code = o.code || o.orderCode || o.id.replace(/^order_/, "");
+                const { time } = formatUpdateTime(o.updatedAt || o.createdAt);
+                const hasItems = o.items && o.items.length > 0;
+                const isStatusMenuOpen = statusDropdownOpen === o.id;
 
                 return (
-                  <tr key={o.id} className="hover:bg-zinc-50/50">
-                    <td className="py-2.5 px-4">
+                  <tr
+                    key={o.id}
+                    className={`hover:bg-zinc-50/70 transition-colors ${
+                      isSelected ? "bg-blue-50/40" : ""
+                    }`}
+                  >
+                    {/* Checkbox */}
+                    <td className="py-2.5 px-3 text-center">
                       <input
                         type="checkbox"
-                        checked={isChecked}
+                        checked={isSelected}
                         onChange={() => toggleSelectOrder(o.id)}
-                        className="rounded border-zinc-300 cursor-pointer"
+                        className="w-3.5 h-3.5 rounded border-zinc-300 text-blue-600 cursor-pointer"
                       />
                     </td>
-                    <td className="py-2.5 px-4 font-mono font-medium text-zinc-900">{code}</td>
-                    <td className="py-2.5 px-4">
-                      <p className="font-medium text-zinc-900 text-xs">{pageName}</p>
-                      <span className="text-[10px] text-zinc-400 font-mono">
-                        {pageId ? `Page ID: ${pageId}` : "Facebook"}
-                      </span>
+
+                    {/* ID */}
+                    <td className="py-2.5 px-3">
+                      <div className="flex items-center space-x-1">
+                        {/* Facebook icon */}
+                        <span className="w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-[9px] shrink-0">
+                          f
+                        </span>
+                        <span className="font-semibold text-blue-600 hover:underline cursor-pointer">
+                          {code}
+                        </span>
+                      </div>
                     </td>
-                    <td className="py-2.5 px-4 font-medium text-zinc-900">{o.customerName}</td>
-                    <td className="py-2.5 px-4 text-zinc-600">{o.customerPhone || "-"}</td>
-                    <td className="py-2.5 px-4 text-zinc-600">
-                      {itemsCount > 0 ? `${itemsCount} món` : "Chưa chọn"}
+
+                    {/* VC (Vận chuyển) */}
+                    <td className="py-2.5 px-2">
+                      {o.carrierProvider ? (
+                        <span className="inline-flex items-center space-x-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#800020] text-white select-none">
+                          <span>{o.carrierProvider}</span>
+                          <span>✓</span>
+                        </span>
+                      ) : null}
                     </td>
-                    <td className="py-2.5 px-4 font-medium text-zinc-900">
-                      {cod.toLocaleString("vi-VN")}₫
-                    </td>
-                    <td className="py-2.5 px-4 text-zinc-600">{o.carrierProvider || "GHN"}</td>
-                    <td className="py-2.5 px-4">
-                      <select
-                        value={o.status}
-                        onChange={(e) => updateOrderStatus(o.id, e.target.value as OrderStatus)}
-                        className="text-[11px] p-1 rounded border border-zinc-200 bg-white font-medium text-zinc-700 outline-hidden cursor-pointer"
-                      >
-                        {statusTabs
-                          .filter((t) => t.key !== "ALL")
-                          .map((t) => (
-                            <option key={t.key} value={t.key}>
-                              {t.label}
-                            </option>
+
+                    {/* Thẻ (Tags) */}
+                    <td className="py-2.5 px-2">
+                      {o.tags && o.tags.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {o.tags.map((t, idx) => (
+                            <span
+                              key={idx}
+                              className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-100 text-zinc-600 border border-zinc-200 select-none whitespace-nowrap"
+                            >
+                              {t}
+                            </span>
                           ))}
-                      </select>
+                        </div>
+                      ) : null}
                     </td>
-                    <td className="py-2.5 px-4 text-right">
+
+                    {/* Ghi chú */}
+                    <td className="py-2.5 px-3 text-zinc-500 truncate max-w-[100px]" title={o.internalNote || ""}>
+                      {o.internalNote || ""}
+                    </td>
+
+                    {/* Khách hàng */}
+                    <td className="py-2.5 px-3">
+                      <div className="flex items-center space-x-2">
+                        <CustomerAvatar
+                          name={o.customerName}
+                          avatar={o.customerAvatar}
+                          customerId={o.customerId}
+                          sizeClassName="w-6 h-6"
+                          showBadge={false}
+                          clickable={true}
+                        />
+                        <span className="font-medium text-zinc-800 truncate max-w-[130px]" title={o.customerName}>
+                          {o.customerName}
+                        </span>
+                      </div>
+                    </td>
+
+                    {/* SĐT + Nhà mạng SIM */}
+                    <td className="py-2.5 px-3">
+                      <div className="flex items-center space-x-1.5">
+                        <span className="font-mono text-zinc-800">{o.customerPhone || "-"}</span>
+                        {o.customerPhone && renderSimCarrierBadge(o.customerPhone)}
+                      </div>
+                    </td>
+
+                    {/* Nhận hàng (Địa chỉ) */}
+                    <td
+                      className="py-2.5 px-3 text-zinc-600 truncate max-w-[220px]"
+                      title={o.customerAddress || o.fullAddress || ""}
+                    >
+                      {o.customerAddress || o.fullAddress || "-"}
+                    </td>
+
+                    {/* Ghi chú ĐVVC */}
+                    <td className="py-2.5 px-3 text-zinc-500 truncate max-w-[130px]" title={o.carrierNote || ""}>
+                      {o.carrierNote || "-"}
+                    </td>
+
+                    {/* Sản phẩm: Hover để hiển thị danh sách sản phẩm */}
+                    <td className="py-2.5 px-3">
+                      {!hasItems ? (
+                        <span className="text-red-600 font-normal">Chưa có sản phẩm</span>
+                      ) : (
+                        <div className="relative group/prod inline-block">
+                          <span className="text-blue-600 font-normal hover:underline cursor-pointer">
+                            Nhiều sản phẩm
+                          </span>
+
+                          {/* Tooltip / Popover danh sách sản phẩm khi di chuột */}
+                          <div className="absolute left-0 top-full mt-1 hidden group-hover/prod:block bg-white border border-zinc-200 rounded-lg p-3 shadow-xl z-50 min-w-[160px] text-xs pointer-events-none animate-fadeIn">
+                            <div className="space-y-1.5">
+                              {o.items.map((it, idx) => (
+                                <div
+                                  key={idx}
+                                  className="flex items-center justify-between space-x-4 border-b border-zinc-50 last:border-none pb-1 last:pb-0"
+                                >
+                                  <span className="font-medium text-zinc-800">{it.productName || it.sku}</span>
+                                  <span className="text-zinc-500 font-mono">x {it.quantity}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </td>
+
+                    {/* Cập nhật TT */}
+                    <td className="py-2.5 px-3">
+                      <div className="flex items-center space-x-1 text-zinc-700">
+                        <span className="font-mono">{time}</span>
+                        <span className="w-4 h-4 rounded-full bg-[#008080] text-white flex items-center justify-center font-bold text-[8px] select-none">
+                          HT
+                        </span>
+                      </div>
+                    </td>
+
+                    {/* Trạng thái Dropdown */}
+                    <td className="py-2.5 px-3 relative">
                       <button
-                        onClick={() => {
-                          if (confirm(`Bạn có chắc muốn xóa đơn ${code}?`)) {
-                            deleteOrder(o.id);
-                          }
-                        }}
-                        className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                        title="Xóa đơn hàng"
+                        onClick={() => setStatusDropdownOpen(isStatusMenuOpen ? null : o.id)}
+                        className={`px-3 py-1 rounded text-xs font-medium flex items-center justify-between w-28 text-white select-none transition-colors ${
+                          o.status === "SHIPPED"
+                            ? "bg-[#d97706] hover:bg-[#b45309]" // Cam cho Đã gửi hàng
+                            : "bg-[#008080] hover:bg-[#006666]" // Teal cho Mới
+                        }`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{o.status === "SHIPPED" ? "Đã gửi hàng" : "Mới"}</span>
+                        <ChevronDown className="w-3 h-3 ml-1" />
                       </button>
+
+                      {/* Dropdown Menu chuyển trạng thái */}
+                      {isStatusMenuOpen && (
+                        <div className="absolute right-3 top-full mt-1 w-36 bg-white border border-zinc-200 rounded-lg shadow-xl z-50 py-1 text-xs">
+                          {[
+                            { key: "NEW", label: "Mới" },
+                            { key: "CONFIRMED", label: "Đã xác nhận" },
+                            { key: "PACKING", label: "Đóng hàng" },
+                            { key: "SHIPPED", label: "Đã gửi hàng" },
+                            { key: "DELIVERED", label: "Đã nhận" },
+                            { key: "RETURNED", label: "Đã hoàn" },
+                          ].map((st) => (
+                            <button
+                              key={st.key}
+                              onClick={() => {
+                                updateOrderStatus(o.id, st.key as OrderStatus);
+                                setStatusDropdownOpen(null);
+                              }}
+                              className={`w-full text-left px-3 py-1.5 hover:bg-zinc-100 flex items-center justify-between ${
+                                o.status === st.key ? "font-semibold text-blue-600" : "text-zinc-700"
+                              }`}
+                            >
+                              <span>{st.label}</span>
+                              {o.status === st.key && <Check className="w-3.5 h-3.5" />}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );
-              })}
-            </tbody>
-          </table>
-        )}
+              })
+            )}
+          </tbody>
+        </table>
       </div>
 
-      {/* Modal: Tạo đơn hàng mới */}
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg border border-zinc-200 max-w-lg w-full p-5 space-y-4 shadow-lg">
-            <div className="flex items-center justify-between border-b border-zinc-200 pb-2.5">
-              <h3 className="text-xs font-semibold text-zinc-900">Tạo đơn hàng mới</h3>
+      {/* 5. Modal: Gửi đơn hàng sang Đơn vị vận chuyển (ĐVVC) */}
+      {isCarrierModalOpen && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl border border-zinc-200 max-w-md w-full p-5 space-y-4 shadow-2xl animate-scaleUp">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div className="flex items-center space-x-2">
+                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <Truck className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-zinc-900 text-sm">Gửi đơn hàng sang ĐVVC</h3>
+                  <p className="text-xs text-zinc-500">
+                    Đang chọn <strong>{selectedOrderIds.length}</strong> đơn hàng để gửi vận chuyển
+                  </p>
+                </div>
+              </div>
               <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                onClick={() => setIsCarrierModalOpen(false)}
+                className="text-zinc-400 hover:text-zinc-700 p-1"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateOrder} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-zinc-600 block mb-1">Tên khách hàng *</label>
-                  <input
-                    type="text"
-                    required
-                    value={orderForm.customerName}
-                    onChange={(e) => setOrderForm({ ...orderForm, customerName: e.target.value })}
-                    placeholder="Nguyễn Văn A..."
-                    className="w-full p-2 border border-zinc-200 rounded text-xs bg-zinc-50 focus:bg-white outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="text-zinc-600 block mb-1">Số điện thoại *</label>
-                  <input
-                    type="text"
-                    required
-                    value={orderForm.customerPhone}
-                    onChange={(e) => setOrderForm({ ...orderForm, customerPhone: e.target.value })}
-                    placeholder="09..."
-                    className="w-full p-2 border border-zinc-200 rounded text-xs bg-zinc-50 focus:bg-white outline-hidden"
-                  />
-                </div>
+            <div className="space-y-3.5 text-xs">
+              {/* Chọn ĐVVC */}
+              <div>
+                <label className="text-zinc-700 font-medium block mb-1">
+                  Đơn vị vận chuyển <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={selectedCarrier}
+                  onChange={(e) => setSelectedCarrier(e.target.value as CarrierProvider)}
+                  className="w-full p-2 border border-zinc-200 rounded-lg bg-white text-zinc-800 outline-hidden font-medium"
+                >
+                  <option value="SPX">Shopee Xpress (SPX)</option>
+                  <option value="GHN">Giao Hàng Nhanh (GHN)</option>
+                  <option value="GHTK">Giao Hàng Tiết Kiệm (GHTK)</option>
+                  <option value="VIETTEL_POST">Viettel Post</option>
+                  <option value="JT_EXPRESS">J&T Express</option>
+                </select>
               </div>
 
+              {/* Kho lấy hàng */}
               <div>
-                <label className="text-zinc-600 block mb-1">Địa chỉ nhận hàng</label>
+                <label className="text-zinc-700 font-medium block mb-1">Kho xuất hàng</label>
+                <select className="w-full p-2 border border-zinc-200 rounded-lg bg-white text-zinc-800 outline-hidden">
+                  <option value="wh_default">Kho Tổng - Gia vị Kinh Môn</option>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Ghi chú ĐVVC */}
+              <div>
+                <label className="text-zinc-700 font-medium block mb-1">Ghi chú cho ĐVVC</label>
                 <input
                   type="text"
-                  value={orderForm.customerAddress}
-                  onChange={(e) => setOrderForm({ ...orderForm, customerAddress: e.target.value })}
-                  placeholder="Số nhà, đường, phường xã, quận huyện, tỉnh..."
-                  className="w-full p-2 border border-zinc-200 rounded text-xs bg-zinc-50 focus:bg-white outline-hidden"
+                  value={carrierNote}
+                  onChange={(e) => setCarrierNote(e.target.value)}
+                  placeholder="Ví dụ: Đơn vị vận chuyển lấy hàng..."
+                  className="w-full p-2 border border-zinc-200 rounded-lg text-zinc-800 outline-hidden"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-zinc-600 block mb-1">Chọn sản phẩm</label>
-                  <select
-                    value={orderForm.productId}
-                    onChange={(e) => setOrderForm({ ...orderForm, productId: e.target.value })}
-                    className="w-full p-2 border border-zinc-200 rounded text-xs bg-zinc-50 focus:bg-white outline-hidden"
-                  >
-                    <option value="">(Chọn sản phẩm)</option>
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} - {p.basePrice.toLocaleString("vi-VN")}₫
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="text-zinc-600 block mb-1">Số lượng</label>
+              {/* Tùy chọn kiểm hàng */}
+              <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-lg space-y-2">
+                <label className="flex items-center space-x-2 cursor-pointer">
                   <input
-                    type="number"
-                    min={1}
-                    value={orderForm.quantity}
-                    onChange={(e) =>
-                      setOrderForm({ ...orderForm, quantity: Number(e.target.value) || 1 })
-                    }
-                    className="w-full p-2 border border-zinc-200 rounded text-xs bg-zinc-50 focus:bg-white outline-hidden"
+                    type="radio"
+                    name="checkItem"
+                    defaultChecked
+                    className="text-blue-600"
                   />
-                </div>
+                  <span>Cho khách xem hàng, không cho thử</span>
+                </label>
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input type="radio" name="checkItem" className="text-blue-600" />
+                  <span>Cho khách thử hàng</span>
+                </label>
               </div>
+            </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-zinc-600 block mb-1">Đơn vị vận chuyển</label>
-                  <select
-                    value={orderForm.carrierProvider}
-                    onChange={(e) =>
-                      setOrderForm({
-                        ...orderForm,
-                        carrierProvider: e.target.value as CarrierProvider,
-                      })
-                    }
-                    className="w-full p-2 border border-zinc-200 rounded text-xs bg-zinc-50 focus:bg-white outline-hidden"
-                  >
-                    <option value="GHN">Giao Hàng Nhanh (GHN)</option>
-                    <option value="GHTK">Giao Hàng Tiết Kiệm (GHTK)</option>
-                    <option value="VIETTEL_POST">Viettel Post</option>
-                    <option value="SPX">Shopee Xpress (SPX)</option>
-                    <option value="JT_EXPRESS">J&T Express</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-zinc-600 block mb-1">Phí giao hàng (₫)</label>
-                  <input
-                    type="number"
-                    value={orderForm.shippingFee}
-                    onChange={(e) =>
-                      setOrderForm({ ...orderForm, shippingFee: Number(e.target.value) || 0 })
-                    }
-                    className="w-full p-2 border border-zinc-200 rounded text-xs bg-zinc-50 focus:bg-white outline-hidden"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-zinc-200">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-3 py-1.5 border border-zinc-200 rounded text-xs text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded text-xs font-medium cursor-pointer"
-                >
-                  Lưu đơn hàng
-                </button>
-              </div>
-            </form>
+            <div className="flex items-center justify-end space-x-2 pt-3 border-t border-zinc-100">
+              <button
+                onClick={() => setIsCarrierModalOpen(false)}
+                className="px-3.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-700"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                onClick={handleConfirmPushToCarrier}
+                className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs flex items-center space-x-1.5"
+              >
+                <Truck className="w-3.5 h-3.5" />
+                <span>Xác nhận gửi sang ĐVVC</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
     </div>
   );
 }
-
-export default OrdersPage;
