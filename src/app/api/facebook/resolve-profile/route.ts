@@ -54,14 +54,20 @@ export async function POST(req: Request) {
 
     // 0. Nếu Client đã giải mã được qua Extension và gửi lên để lưu vĩnh viễn
     if (directProfileUrl && customerId) {
+      const avatarUrl = inputGlobalUid
+        ? `https://graph.facebook.com/${inputGlobalUid}/picture?type=normal`
+        : undefined;
+
       if (store.customers?.[customerId]) {
         store.customers[customerId].fbProfileUrl = directProfileUrl;
         if (inputGlobalUid) store.customers[customerId].fbGlobalUid = inputGlobalUid;
+        if (avatarUrl) store.customers[customerId].avatar = avatarUrl;
       }
       if (store.conversations) {
         const convs = store.conversations.filter((c: any) => c.customerId === customerId);
         for (const c of convs) {
           c.customerFbProfileUrl = directProfileUrl;
+          if (avatarUrl) c.customerAvatar = avatarUrl;
         }
       }
       saveMessagesStore(store);
@@ -69,6 +75,7 @@ export async function POST(req: Request) {
         ok: true,
         profileUrl: directProfileUrl,
         globalUid: inputGlobalUid || null,
+        avatarUrl,
         source: "saved_from_extension",
       });
     }

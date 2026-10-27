@@ -11,11 +11,25 @@ export interface ExtensionProfileResult {
   error?: string;
 }
 
+export interface BatchThreadResult {
+  threadId: string;
+  globalId: string;
+}
+
 let isExtensionReady = false;
 const pendingRequests = new Map<
   string,
   {
     resolve: (res: ExtensionProfileResult) => void;
+    reject: (err: any) => void;
+    timer: NodeJS.Timeout;
+  }
+>();
+
+const pendingBatchRequests = new Map<
+  string,
+  {
+    resolve: (res: BatchThreadResult[]) => void;
     reject: (err: any) => void;
     timer: NodeJS.Timeout;
   }
@@ -30,6 +44,26 @@ if (typeof window !== "undefined") {
 
     if (data.type === "EXTENSION_LOADED" || data.type === "EXTENSION_VERSION") {
       isExtensionReady = true;
+      return;
+    }
+
+    if (data.type === "BATCH_GET_GLOBAL_ID_SUCCESS" && data.taskId) {
+      const pending = pendingBatchRequests.get(String(data.taskId));
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingBatchRequests.delete(String(data.taskId));
+        pending.resolve(data.threadsWithGlobalId || []);
+      }
+      return;
+    }
+
+    if (data.type === "BATCH_GET_GLOBAL_ID_FAILURE" && data.taskId) {
+      const pending = pendingBatchRequests.get(String(data.taskId));
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingBatchRequests.delete(String(data.taskId));
+        pending.resolve([]);
+      }
       return;
     }
 
@@ -116,6 +150,39 @@ export async function fetchProfileViaExtension(params: {
         threadId: String(params.threadId),
         customerName: params.customerName || "Khách Hàng Facebook",
         convType: "INBOX",
+        taskId,
+      },
+      "*"
+    );
+  });
+}
+
+/**
+ * Quét hàng loạt UID và avatar của các cuộc hội thoại trang qua Extension
+ */
+export async function batchGetGlobalIdsViaExtension(params: {
+  pageId: string;
+  maxThreadCount?: number;
+  timeoutMs?: number;
+}): Promise<BatchThreadResult[]> {
+  if (typeof window === "undefined") return [];
+
+  const timeoutMs = params.timeoutMs || 15000;
+  const taskId = `batch_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+
+  return new Promise<BatchThreadResult[]>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingBatchRequests.delete(taskId);
+      resolve([]);
+    }, timeoutMs);
+
+    pendingBatchRequests.set(taskId, { resolve, reject, timer });
+
+    window.postMessage(
+      {
+        type: "BATCH_GET_GLOBAL_ID",
+        pageId: String(params.pageId),
+        maxThreadCount: params.maxThreadCount || 100,
         taskId,
       },
       "*"

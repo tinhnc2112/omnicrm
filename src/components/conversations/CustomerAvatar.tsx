@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { ExternalLink } from "lucide-react";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 import { useCrmStore } from "@/stores/useCrmStore";
@@ -37,14 +37,31 @@ export function CustomerAvatar({
     cleanName
   )}&background=0284c7&color=ffffff&size=128&bold=true`;
 
-  const [imageSrc, setImageSrc] = useState<string>(() => {
-    if (avatar && !avatar.includes("graph.facebook.com")) {
+  const getResolvedAvatarUrl = (): string => {
+    // 1. Nếu có link Facebook cá nhân chứa Global UID thực (1000...)
+    if (fbProfileUrl) {
+      const match = fbProfileUrl.match(/facebook\.com\/(?:profile\.php\?id=)?(\d{8,})/);
+      if (match && match[1]) {
+        return `https://graph.facebook.com/${match[1]}/picture?type=normal`;
+      }
+    }
+
+    // 2. Nếu có avatar thực tế (từ Facebook CDN hoặc nguồn khác, không phải ảnh chữ cái ui-avatars)
+    if (avatar && !avatar.includes("ui-avatars.com")) {
       return avatar;
     }
-    return defaultFallbackUrl;
-  });
 
+    // 3. Fallback về ảnh chữ cái mặc định
+    return defaultFallbackUrl;
+  };
+
+  const [imageSrc, setImageSrc] = useState<string>(getResolvedAvatarUrl);
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setImageSrc(getResolvedAvatarUrl());
+    setHasError(false);
+  }, [avatar, fbProfileUrl, defaultFallbackUrl]);
 
   const handleImageError = () => {
     if (!hasError) {

@@ -18,11 +18,9 @@ export function ChatMiddleColumn() {
     toggleTagOnConversation,
     applyDetectedPhoneToCustomer,
     setActiveRightTab,
-    resolveCustomerFacebookProfile,
   } = useCrmStore();
 
   const [inputContent, setInputContent] = useState("");
-  const [isResolvingProfile, setIsResolvingProfile] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const activeConv =
@@ -52,48 +50,6 @@ export function ChatMiddleColumn() {
     activeCustomer?.fbProfileUrl || activeConv?.customerFbProfileUrl,
     activeCustomer?.name
   );
-
-  const handleOpenProfile = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    if (!activeCustomer) return;
-
-    if (
-      activeCustomer.fbProfileUrl &&
-      !activeCustomer.fbProfileUrl.includes("search/people") &&
-      !isPureNumericPsid(activeCustomer.fbProfileUrl)
-    ) {
-      window.open(activeCustomer.fbProfileUrl, "_blank", "noopener,noreferrer");
-      return;
-    }
-
-    const newTab = window.open("about:blank", "_blank");
-    setIsResolvingProfile(true);
-
-    try {
-      const threadMatch = activeConv?.customerFbThreadUrl?.match(/\/inbox\/(\d+)/);
-      const threadId = threadMatch ? threadMatch[1] : undefined;
-      const pageId = activeConv?.channelId ? activeConv.channelId.replace(/^fb_/, "") : undefined;
-
-      const resolvedUrl = await resolveCustomerFacebookProfile({
-        customerId: activeCustomer.id,
-        pageId,
-        threadId,
-        customerPsid: activeCustomer.fbUserPsid,
-        customerName: activeCustomer.name,
-      });
-
-      if (newTab) {
-        newTab.location.href = resolvedUrl;
-      } else {
-        window.open(resolvedUrl, "_blank", "noopener,noreferrer");
-      }
-    } catch {
-      if (newTab) newTab.location.href = profileSearchUrl;
-      else window.open(profileSearchUrl, "_blank", "noopener,noreferrer");
-    } finally {
-      setIsResolvingProfile(false);
-    }
-  };
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -188,18 +144,9 @@ export function ChatMiddleColumn() {
             clickable={true}
           />
           <div className="min-w-0 leading-tight">
-            <div className="flex items-center space-x-1.5">
-              <h3 className="text-sm font-semibold text-zinc-900 truncate">
-                {activeCustomer.name}
-              </h3>
-              <button
-                onClick={handleOpenProfile}
-                title="Mở trực tiếp trang cá nhân Facebook của khách hàng"
-                className="text-zinc-400 hover:text-blue-600 transition-colors p-0.5 cursor-pointer"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <h3 className="text-sm font-semibold text-zinc-900 truncate">
+              {activeCustomer.name}
+            </h3>
             <span className="text-xs text-zinc-500 block truncate mt-0.5">
               Chỉ định cuộc trò chuyện này • {activeConv.channelName || "Facebook Messenger"}
             </span>
@@ -212,17 +159,6 @@ export function ChatMiddleColumn() {
               {activeCustomer.phone}
             </span>
           )}
-
-          {/* Mở trang cá nhân Facebook */}
-          <button
-            onClick={handleOpenProfile}
-            disabled={isResolvingProfile}
-            title="Mở trực tiếp trang cá nhân Facebook của khách hàng"
-            className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs text-blue-600 hover:text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 border border-blue-200/60 rounded-lg font-medium transition-colors cursor-pointer active:scale-[0.98]"
-          >
-            <ExternalLink className={`w-3 h-3 ${isResolvingProfile ? "animate-spin" : ""}`} />
-            <span>{isResolvingProfile ? "Đang mở..." : "Trang cá nhân"}</span>
-          </button>
 
           <button
             onClick={() => setActiveRightTab("ORDER")}

@@ -13,7 +13,7 @@ import {
   Warehouse,
 } from "@/types";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
-import { fetchProfileViaExtension } from "@/lib/extensionBridge";
+import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension } from "@/lib/extensionBridge";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 
 export interface DraftOrderState {
@@ -142,6 +142,28 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         c.id === id ? { ...c, unreadCount: 0 } : c
       ),
     }));
+
+    // Tự động phân giải UID & tải Avatar thật khi người dùng bấm xem cuộc hội thoại
+    setTimeout(() => {
+      const conv = get().conversations.find((c) => c.id === id);
+      if (conv && conv.customerId) {
+        const cust = get().customers[conv.customerId];
+        const hasValidUid = cust?.fbGlobalUid || (conv.customerFbProfileUrl && !conv.customerFbProfileUrl.includes("search/people") && !isPureNumericPsid(conv.customerFbProfileUrl));
+        if (!hasValidUid) {
+          const threadMatch = conv.customerFbThreadUrl?.match(/\/inbox\/(\d+)/);
+          const threadId = threadMatch ? threadMatch[1] : undefined;
+          const pageId = conv.channelId ? conv.channelId.replace(/^fb_/, "") : "1268198526371807";
+          if (threadId) {
+            get().resolveCustomerFacebookProfile({
+              customerId: conv.customerId,
+              pageId,
+              threadId,
+              customerName: conv.customerName,
+            }).catch(() => {});
+          }
+        }
+      }
+    }, 100);
   },
 
   toggleTagOnConversation: (conversationId, tagId) => {
@@ -194,6 +216,68 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               ...realData.messages,
             },
           }));
+
+          // Quét nền hàng loạt UID & Avatar từ Extension nếu Extension đang hoạt động
+          setTimeout(async () => {
+            try {
+              const pageId = result.pageInfo?.id || "1268198526371807";
+              const batchThreads = await batchGetGlobalIdsViaExtension({
+                pageId,
+                maxThreadCount: 60,
+                timeoutMs: 10000,
+              });
+
+              if (Array.isArray(batchThreads) && batchThreads.length > 0) {
+                const updates = batchThreads.map((bt) => ({
+                  threadId: bt.threadId,
+                  globalId: bt.globalId,
+                }));
+
+                // Lưu hàng loạt xuống server
+                fetch("/api/facebook/batch-save-profiles", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ updates }),
+                }).catch(() => {});
+
+                // Cập nhật ngay trên store
+                set((state) => {
+                  const updatedConvs = state.conversations.map((c) => {
+                    const match = batchThreads.find((bt) =>
+                      c.customerFbThreadUrl?.includes(`/inbox/${bt.threadId}`)
+                    );
+                    if (match) {
+                      return {
+                        ...c,
+                        customerFbProfileUrl: `https://facebook.com/${match.globalId}`,
+                        customerAvatar: `https://graph.facebook.com/${match.globalId}/picture?type=normal`,
+                      };
+                    }
+                    return c;
+                  });
+
+                  const updatedCusts = { ...state.customers };
+                  for (const bt of batchThreads) {
+                    for (const cid in updatedCusts) {
+                      const cust = updatedCusts[cid];
+                      if (cust.fbThreadUrl?.includes(`/inbox/${bt.threadId}`)) {
+                        cust.fbGlobalUid = bt.globalId;
+                        cust.fbProfileUrl = `https://facebook.com/${bt.globalId}`;
+                        cust.avatar = `https://graph.facebook.com/${bt.globalId}/picture?type=normal`;
+                      }
+                    }
+                  }
+
+                  return {
+                    conversations: updatedConvs,
+                    customers: updatedCusts,
+                  };
+                });
+              }
+            } catch (err) {
+              // Ignore background batch error
+            }
+          }, 1500);
         }
       }
     } catch (e) {
@@ -394,15 +478,24 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           });
 
           if (extRes.success && extRes.profileUrl) {
+            const avatarUrl = extRes.globalUid
+              ? `https://graph.facebook.com/${extRes.globalUid}/picture?type=normal`
+              : undefined;
+
             set((state) => {
               const cust = state.customers[params.customerId];
               if (cust) {
                 cust.fbProfileUrl = extRes.profileUrl;
                 if (extRes.globalUid) cust.fbGlobalUid = extRes.globalUid;
+                if (avatarUrl) cust.avatar = avatarUrl;
               }
               const convs = state.conversations.map((c) =>
                 c.customerId === params.customerId
-                  ? { ...c, customerFbProfileUrl: extRes.profileUrl }
+                  ? {
+                      ...c,
+                      customerFbProfileUrl: extRes.profileUrl,
+                      customerAvatar: avatarUrl || c.customerAvatar,
+                    }
                   : c
               );
               return {
