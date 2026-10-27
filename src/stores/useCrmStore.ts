@@ -10,6 +10,7 @@ import {
   OrderItem,
   OrderStatus,
   Product,
+  QuickReply,
   Tag,
   Warehouse,
 } from "@/types";
@@ -76,6 +77,16 @@ interface CrmStore {
   // Messages
   messages: Record<string, Message[]>;
   sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[]) => void;
+  toggleMessageReaction: (conversationId: string, messageId: string, emoji: string) => void;
+
+  // Quick Replies (Mẫu trả lời nhanh gõ / như Pancake)
+  quickReplies: QuickReply[];
+  isQuickReplyAutoSend: boolean;
+  setIsQuickReplyAutoSend: (val: boolean) => void;
+  fetchQuickReplies: () => Promise<void>;
+  addQuickReply: (reply: Omit<QuickReply, "id">) => Promise<void>;
+  updateQuickReply: (reply: QuickReply) => Promise<void>;
+  deleteQuickReply: (id: string) => Promise<void>;
 
   // Customers
   customers: Record<string, Customer>;
@@ -451,6 +462,99 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
   },
 
+  toggleMessageReaction: (conversationId, messageId, emoji) => {
+    set((state) => {
+      const convMsgs = state.messages[conversationId] || [];
+      const updatedMsgs = convMsgs.map((m) => {
+        if (m.id !== messageId) return m;
+
+        const currentReactions = m.reactions || [];
+        const existingIdx = currentReactions.findIndex((r) => r.emoji === emoji);
+
+        let newReactions = [...currentReactions];
+        if (existingIdx >= 0) {
+          // Gỡ reaction nếu đã thả emoji này
+          newReactions = newReactions.filter((r) => r.emoji !== emoji);
+        } else {
+          // Thêm reaction mới
+          newReactions.push({ emoji, count: 1, users: ["Bạn"] });
+        }
+
+        return {
+          ...m,
+          reactions: newReactions.length > 0 ? newReactions : undefined,
+        };
+      });
+
+      return {
+        messages: {
+          ...state.messages,
+          [conversationId]: updatedMsgs,
+        },
+      };
+    });
+  },
+
+  quickReplies: [],
+  isQuickReplyAutoSend: false,
+  setIsQuickReplyAutoSend: (isQuickReplyAutoSend) => set({ isQuickReplyAutoSend }),
+  fetchQuickReplies: async () => {
+    try {
+      const res = await fetch("/api/quick-replies");
+      const data = await res.json();
+      if (data.success && Array.isArray(data.data)) {
+        set({ quickReplies: data.data });
+      }
+    } catch (e) {
+      console.error("Lỗi tải mẫu trả lời nhanh:", e);
+    }
+  },
+  addQuickReply: async (reply) => {
+    try {
+      const res = await fetch("/api/quick-replies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "ADD", reply }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.data)) {
+        set({ quickReplies: data.data });
+      }
+    } catch (e) {
+      console.error("Lỗi thêm mẫu trả lời nhanh:", e);
+    }
+  },
+  updateQuickReply: async (reply) => {
+    try {
+      const res = await fetch("/api/quick-replies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "UPDATE", reply }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.data)) {
+        set({ quickReplies: data.data });
+      }
+    } catch (e) {
+      console.error("Lỗi sửa mẫu trả lời nhanh:", e);
+    }
+  },
+  deleteQuickReply: async (id) => {
+    try {
+      const res = await fetch("/api/quick-replies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "DELETE", id }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.data)) {
+        set({ quickReplies: data.data });
+      }
+    } catch (e) {
+      console.error("Lỗi xóa mẫu trả lời nhanh:", e);
+    }
+  },
+
   customers: {},
   updateCustomer: (id, updates) => {
     set((state) => {
@@ -808,6 +912,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         get().fetchProducts(),
         get().fetchOrders(),
         get().fetchRealFacebookConversations(),
+        get().fetchQuickReplies(),
       ]);
       set({ hasLoadedInitialData: true });
     } finally {

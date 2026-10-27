@@ -64,6 +64,7 @@ export interface Message {
   content: string;
   timestamp: string;
   attachments?: MessageAttachment[];
+  reactions?: Array<{ emoji: string; count: number; users: string[] }>;
   detectedPhones?: string[];
   detectedAddress?: {
     original: string;
@@ -75,6 +76,14 @@ export interface Message {
     };
     fullText: string;
   };
+}
+
+export interface QuickReply {
+  id: string;
+  shortcut: string;
+  content: string;
+  topic?: string;
+  order?: number;
 }
 
 export interface Conversation {

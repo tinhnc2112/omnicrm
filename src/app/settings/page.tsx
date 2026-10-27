@@ -26,18 +26,33 @@ import {
   Trash2,
   Eye,
   EyeOff,
+  MessageSquareText,
+  Edit,
+  Search,
+  Zap,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { ConnectChannelModal } from "@/components/modals/ConnectChannelModal";
 import { CarrierConfigModal } from "@/components/modals/CarrierConfigModal";
 import { ExchangeTokenModal } from "@/components/modals/ExchangeTokenModal";
-import { CarrierProvider } from "@/types";
+import { CarrierProvider, QuickReply } from "@/types";
 
 export default function SettingsPage() {
-  const { channels, tags } = useCrmStore();
+  const {
+    channels,
+    tags,
+    quickReplies,
+    fetchQuickReplies,
+    addQuickReply,
+    updateQuickReply,
+    deleteQuickReply,
+    isQuickReplyAutoSend,
+    setIsQuickReplyAutoSend,
+  } = useCrmStore();
   const [activeTab, setActiveTab] = useState<
-    "META_DIRECT" | "PANCAKE_API" | "CHANNELS" | "ROUTING" | "TAGS" | "RBAC" | "CARRIERS"
+    "META_DIRECT" | "PANCAKE_API" | "QUICK_REPLIES" | "CHANNELS" | "ROUTING" | "TAGS" | "RBAC" | "CARRIERS"
   >("META_DIRECT");
   const [saveSuccessMsg, setSaveSuccessMsg] = useState(false);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
@@ -47,6 +62,62 @@ export default function SettingsPage() {
   const [copiedFbWebhook, setCopiedFbWebhook] = useState(false);
   const [isExtensionDetected, setIsExtensionDetected] = useState(false);
   const [copiedExtensionPath, setCopiedExtensionPath] = useState(false);
+
+  // Quick Replies (Hỗ trợ trả lời kiểu Pancake) State
+  const [quickReplySearch, setQuickReplySearch] = useState("");
+  const [selectedTopicFilter, setSelectedTopicFilter] = useState<string>("ALL");
+  const [isQuickReplyModalOpen, setIsQuickReplyModalOpen] = useState(false);
+  const [editingReply, setEditingReply] = useState<QuickReply | null>(null);
+  const [formShortcut, setFormShortcut] = useState("");
+  const [formContent, setFormContent] = useState("");
+  const [formTopic, setFormTopic] = useState("Báo giá");
+  const [suggestSlashEnabled, setSuggestSlashEnabled] = useState(true);
+
+  const openAddReplyModal = () => {
+    setEditingReply(null);
+    setFormShortcut("");
+    setFormContent("");
+    setFormTopic("Báo giá");
+    setIsQuickReplyModalOpen(true);
+  };
+
+  const openEditReplyModal = (reply: QuickReply) => {
+    setEditingReply(reply);
+    setFormShortcut(reply.shortcut);
+    setFormContent(reply.content);
+    setFormTopic(reply.topic || "Báo giá");
+    setIsQuickReplyModalOpen(true);
+  };
+
+  const handleSaveQuickReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formShortcut.trim() || !formContent.trim()) {
+      alert("Vui lòng nhập ký tự tắt và nội dung tin nhắn!");
+      return;
+    }
+    const cleanShortcut = formShortcut.trim().replace(/^\//, "");
+    if (editingReply) {
+      await updateQuickReply({
+        ...editingReply,
+        shortcut: cleanShortcut,
+        content: formContent.trim(),
+        topic: formTopic.trim() || undefined,
+      });
+    } else {
+      await addQuickReply({
+        shortcut: cleanShortcut,
+        content: formContent.trim(),
+        topic: formTopic.trim() || undefined,
+      });
+    }
+    setIsQuickReplyModalOpen(false);
+  };
+
+  const handleDeleteQuickReply = async (id: string, shortcut: string) => {
+    if (confirm(`Bạn có chắc chắn muốn xóa mẫu trả lời "/${shortcut}"?`)) {
+      await deleteQuickReply(id);
+    }
+  };
 
   const checkExtension = () => {
     if (typeof window !== "undefined") {
@@ -178,6 +249,7 @@ export default function SettingsPage() {
     setIsMounted(true);
     fetchConfig();
     fetchCookieStatus();
+    fetchQuickReplies();
   }, []);
 
   const computedWebhookUrl = isMounted
@@ -372,6 +444,29 @@ export default function SettingsPage() {
               }`}
             >
               <span>Pancake API</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("QUICK_REPLIES")}
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center justify-between active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+                activeTab === "QUICK_REPLIES"
+                  ? "bg-zinc-900 text-white font-semibold"
+                  : "text-zinc-700 hover:bg-zinc-100"
+              }`}
+            >
+              <div className="flex items-center space-x-2">
+                <MessageSquareText className="w-4 h-4 text-blue-500" />
+                <span>Hỗ trợ trả lời</span>
+              </div>
+              <span
+                className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                  activeTab === "QUICK_REPLIES"
+                    ? "bg-white/20 text-white"
+                    : "bg-blue-100 text-blue-800"
+                }`}
+              >
+                {quickReplies.length}
+              </span>
             </button>
 
             <button
@@ -1036,6 +1131,247 @@ export default function SettingsPage() {
               </div>
             )}
 
+            {/* TAB: HỖ TRỢ TRẢ LỜI (QUICK REPLIES - PANCAKE) */}
+            {activeTab === "QUICK_REPLIES" && (
+              <div className="space-y-5">
+                {/* Header & Sub-nav */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-3 border-b border-zinc-200/80 gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-zinc-900 flex items-center space-x-2">
+                      <MessageSquareText className="w-4 h-4 text-blue-600" />
+                      <span>Hỗ Trợ Trả Lời (Mẫu tin nhắn nhanh)</span>
+                    </h2>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      Cấu hình phím tắt nhanh (gõ <code className="bg-zinc-100 text-zinc-800 px-1 py-0.5 rounded font-mono font-bold">/</code> ở khung chat) chuẩn như giao diện Pancake
+                    </p>
+                  </div>
+
+                  <div className="flex items-center space-x-2.5">
+                    {/* Search box */}
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={quickReplySearch}
+                        onChange={(e) => setQuickReplySearch(e.target.value)}
+                        placeholder="Tìm phím tắt, nội dung..."
+                        className="pl-8 pr-3 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-800 focus:outline-hidden focus:border-zinc-400 w-48 sm:w-56"
+                      />
+                      {quickReplySearch && (
+                        <button
+                          onClick={() => setQuickReplySearch("")}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Button thêm mẫu */}
+                    <button
+                      onClick={openAddReplyModal}
+                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all shadow-xs cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Thêm mẫu</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Sub-tabs: Trả lời nhanh */}
+                <div className="flex items-center space-x-4 border-b border-zinc-200 text-xs">
+                  <button className="pb-2 font-bold text-blue-600 border-b-2 border-blue-600 flex items-center space-x-1.5">
+                    <span>Trả lời nhanh</span>
+                    <span className="bg-blue-100 text-blue-800 px-1.5 py-0.2 rounded-full text-[10px] font-bold">
+                      {quickReplies.length}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Grid 2 cột: Bảng tin nhắn + Bảng cấu hình & Chủ đề */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  {/* Cột trái (8/12): Danh sách mẫu trả lời */}
+                  <div className="lg:col-span-8 space-y-3">
+                    <div className="border border-zinc-200 rounded-xl overflow-hidden bg-white shadow-2xs">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold text-zinc-500 uppercase tracking-wider">
+                          <tr>
+                            <th className="py-2.5 px-3 text-center w-12">STT</th>
+                            <th className="py-2.5 px-3 w-28">Ký tự tắt</th>
+                            <th className="py-2.5 px-3">Tin nhắn</th>
+                            <th className="py-2.5 px-3 w-28">Chủ đề</th>
+                            <th className="py-2.5 px-3 text-right w-20">Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100">
+                          {(() => {
+                            const filtered = quickReplies.filter((qr) => {
+                              const matchesSearch =
+                                !quickReplySearch.trim() ||
+                                qr.shortcut.toLowerCase().includes(quickReplySearch.toLowerCase().trim()) ||
+                                qr.content.toLowerCase().includes(quickReplySearch.toLowerCase().trim()) ||
+                                qr.topic?.toLowerCase().includes(quickReplySearch.toLowerCase().trim());
+                              const matchesTopic =
+                                selectedTopicFilter === "ALL" || qr.topic === selectedTopicFilter;
+                              return matchesSearch && matchesTopic;
+                            });
+
+                            if (filtered.length === 0) {
+                              return (
+                                <tr>
+                                  <td colSpan={5} className="py-8 text-center text-zinc-400 text-xs">
+                                    Không tìm thấy mẫu trả lời nhanh nào.
+                                  </td>
+                                </tr>
+                              );
+                            }
+
+                            return filtered.map((item, idx) => (
+                              <tr key={item.id} className="hover:bg-zinc-50/70 transition-colors group">
+                                <td className="py-2.5 px-3 text-center font-mono text-zinc-400 text-xs">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <span className="font-mono font-bold text-xs px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-800 border border-zinc-200/80 group-hover:border-blue-300 group-hover:bg-blue-50 group-hover:text-blue-700 transition-colors inline-block">
+                                    /{item.shortcut}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="text-zinc-800 leading-relaxed text-xs break-words max-h-24 overflow-y-auto">
+                                    {item.content}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  {item.topic ? (
+                                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/60 inline-block">
+                                      {item.topic}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] text-zinc-400 italic">Chung</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-right">
+                                  <div className="flex items-center justify-end space-x-1.5 opacity-80 group-hover:opacity-100">
+                                    <button
+                                      onClick={() => openEditReplyModal(item)}
+                                      className="p-1 text-zinc-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
+                                      title="Sửa mẫu"
+                                    >
+                                      <Edit className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeleteQuickReply(item.id, item.shortcut)}
+                                      className="p-1 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                                      title="Xóa mẫu"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ));
+                          })()}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Cột phải (4/12): Chức năng & công cụ + Chủ đề */}
+                  <div className="lg:col-span-4 space-y-4">
+                    {/* Hộp 1: Chức năng & công cụ */}
+                    <div className="p-4 border border-zinc-200/80 rounded-xl bg-zinc-50/60 space-y-3.5">
+                      <div className="flex items-center space-x-2 border-b border-zinc-200 pb-2">
+                        <Zap className="w-4 h-4 text-amber-500" />
+                        <h4 className="text-xs font-bold text-zinc-900 uppercase tracking-wider">
+                          Chức năng & công cụ
+                        </h4>
+                      </div>
+
+                      <div className="space-y-3 text-xs">
+                        {/* Toggle Gợi ý / */}
+                        <label className="flex items-start space-x-2.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={suggestSlashEnabled}
+                            onChange={(e) => setSuggestSlashEnabled(e.target.checked)}
+                            className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
+                          />
+                          <div>
+                            <span className="font-semibold text-zinc-800 block">
+                              Gợi ý mẫu trả lời nhanh khi nhập /
+                            </span>
+                            <span className="text-[11px] text-zinc-500 leading-tight block mt-0.5">
+                              Tự động hiện danh sách gợi ý khi gõ ký tự / ở khung chat
+                            </span>
+                          </div>
+                        </label>
+
+                        {/* Toggle Gửi ngay */}
+                        <label className="flex items-start space-x-2.5 cursor-pointer pt-2 border-t border-zinc-200/60">
+                          <input
+                            type="checkbox"
+                            checked={isQuickReplyAutoSend}
+                            onChange={(e) => setIsQuickReplyAutoSend(e.target.checked)}
+                            className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
+                          />
+                          <div>
+                            <span className="font-semibold text-zinc-800 block">
+                              Gửi ngay mẫu trả lời nhanh khi chọn
+                            </span>
+                            <span className="text-[11px] text-zinc-500 leading-tight block mt-0.5">
+                              Khi click hoặc nhấn Enter chọn mẫu, tin nhắn sẽ gửi đi ngay lập tức
+                            </span>
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Hộp 2: Chủ đề câu trả lời nhanh */}
+                    <div className="p-4 border border-zinc-200/80 rounded-xl bg-white space-y-3">
+                      <div className="flex items-center justify-between border-b border-zinc-100 pb-2">
+                        <h4 className="text-xs font-bold text-zinc-900 uppercase tracking-wider">
+                          Chủ đề câu trả lời nhanh
+                        </h4>
+                        <span className="text-[10px] text-zinc-400 font-medium">Lọc theo thẻ</span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          onClick={() => setSelectedTopicFilter("ALL")}
+                          className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+                            selectedTopicFilter === "ALL"
+                              ? "bg-zinc-900 text-white font-semibold shadow-2xs"
+                              : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                          }`}
+                        >
+                          Tất cả ({quickReplies.length})
+                        </button>
+                        {Array.from(
+                          new Set(quickReplies.map((r) => r.topic).filter(Boolean) as string[])
+                        ).map((topic) => {
+                          const count = quickReplies.filter((r) => r.topic === topic).length;
+                          const isSelected = selectedTopicFilter === topic;
+                          return (
+                            <button
+                              key={topic}
+                              onClick={() => setSelectedTopicFilter(isSelected ? "ALL" : topic)}
+                              className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+                                isSelected
+                                  ? "bg-blue-600 text-white font-semibold shadow-2xs"
+                                  : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                              }`}
+                            >
+                              {topic} ({count})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* TAB 1: KẾT NỐI KÊNH */}
             {activeTab === "CHANNELS" && (
               <div className="space-y-5">
@@ -1241,6 +1577,109 @@ export default function SettingsPage() {
       </div>
 
       {/* Modals */}
+      {/* Modal Thêm / Sửa Mẫu Trả Lời Nhanh */}
+      {isQuickReplyModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl shadow-xl border border-zinc-200 w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-150">
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-zinc-100 flex items-center justify-between bg-zinc-50/50">
+              <div className="flex items-center space-x-2">
+                <MessageSquareText className="w-4 h-4 text-blue-600" />
+                <h3 className="font-bold text-sm text-zinc-900">
+                  {editingReply ? "Chỉnh sửa mẫu trả lời nhanh" : "Thêm mẫu trả lời nhanh mới"}
+                </h3>
+              </div>
+              <button
+                onClick={() => setIsQuickReplyModalOpen(false)}
+                className="text-zinc-400 hover:text-zinc-600 p-1 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Form */}
+            <form onSubmit={handleSaveQuickReply} className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Ký tự tắt <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 font-mono font-bold text-zinc-400 text-xs">
+                      /
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      value={formShortcut}
+                      onChange={(e) => setFormShortcut(e.target.value.replace(/^\//, ""))}
+                      placeholder="Ví dụ: km, g, dc..."
+                      className="w-full pl-6 pr-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-mono font-semibold text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                    Chủ đề phân loại
+                  </label>
+                  <input
+                    type="text"
+                    list="reply-topics"
+                    value={formTopic}
+                    onChange={(e) => setFormTopic(e.target.value)}
+                    placeholder="Báo giá, Khuyến mãi..."
+                    className="w-full px-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  />
+                  <datalist id="reply-topics">
+                    <option value="Báo giá" />
+                    <option value="Khuyến mãi" />
+                    <option value="Giao hàng" />
+                    <option value="Xin thông tin" />
+                    <option value="Chào hỏi" />
+                    <option value="Chăm sóc" />
+                  </datalist>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Nội dung tin nhắn <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  required
+                  rows={5}
+                  value={formContent}
+                  onChange={(e) => setFormContent(e.target.value)}
+                  placeholder="Nhập nội dung mẫu trả lời gửi cho khách..."
+                  className="w-full p-3 bg-white border border-zinc-300 rounded-lg text-xs text-zinc-900 leading-relaxed focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
+                />
+                <p className="text-[11px] text-zinc-500 mt-1">
+                  Mẹo: Kẹp giữa dấu <code className="bg-zinc-100 px-1 py-0.5 rounded font-mono">*in đậm*</code>, hoặc dấu <code className="bg-zinc-100 px-1 py-0.5 rounded font-mono">^in nghiêng^</code> để định dạng như Pancake.
+                </p>
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-zinc-100">
+                <button
+                  type="button"
+                  onClick={() => setIsQuickReplyModalOpen(false)}
+                  className="px-3.5 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-semibold rounded-lg shadow-xs cursor-pointer transition-all"
+                >
+                  {editingReply ? "Cập nhật mẫu" : "Lưu mẫu tin"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       <ConnectChannelModal
         isOpen={isConnectModalOpen}
         onClose={() => setIsConnectModalOpen(false)}

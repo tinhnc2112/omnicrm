@@ -1,0 +1,62 @@
+[
+  {
+    "id": "qr-1",
+    "shortcut": "g",
+    "content": "Dạ bên em đang phân phối các loại bột gia vị như: *Bột hành*: 100g - *50.000đ*, 200g - *82.000đ* ^ *Bột tỏi*: 100g - *46.000đ*, 200g - *78.000đ*. Anh/chị đang quan tâm đến loại nào để em tư vấn ạ?",
+    "topic": "Báo giá"
+  },
+  {
+    "id": "qr-2",
+    "shortcut": "ht",
+    "content": "Dạ em gửi giá gia vị bột hành, bột tỏi ạ: *Bột hành*: 100g - 50.000đ, 200g - 82.000đ *Bột tỏi*: 100g - 46.000đ, 200g - 78.000đ. Đơn từ 200g bên em miễn phí ship ạ!",
+    "topic": "Báo giá"
+  },
+  {
+    "id": "qr-3",
+    "shortcut": "km",
+    "content": "Bên em đang có ưu đãi ^giảm 20.000đ^ khi mua từ 5 loại 100g khác nhau hoặc ^giảm 50.000đ^ khi mua từ 4 loại 200g khác nhau ạ. Chị chọn combo để nhận ưu đãi nhé!",
+    "topic": "Khuyến mãi"
+  },
+  {
+    "id": "qr-4",
+    "shortcut": "ss",
+    "content": "Anh để ý điện thoại giúp em khoảng 3-4 ngày shipper sẽ gọi giao hàng ạ. Anh lưu ý bảo quản bột nơi thoáng mát, tránh ánh nắng trực tiếp và khu vực ẩm ạ.",
+    "topic": "Giao hàng"
+  },
+  {
+    "id": "qr-5",
+    "shortcut": "dc",
+    "content": "Chị cho em xin địa chỉ kèm số điện thoại em lên đơn gửi hàng cho mình nhé ạ.",
+    "topic": "Xin thông tin"
+  },
+  {
+    "id": "qr-6",
+    "shortcut": "ga",
+    "content": "Dạ bên em đang phân phối các loại bột gia vị như: *Bột hành*: 100g - *50.000đ*, 200g - *82.000đ* ^ *Bột tỏi*: 100g - *46.000đ*, 200g - *78.000đ*.",
+    "topic": "Báo giá"
+  },
+  {
+    "id": "qr-7",
+    "shortcut": "hta",
+    "content": "Dạ em gửi giá gia vị bột hành, bột tỏi ạ: *Bột hành*: 100g - 50.000đ, 200g - 82.000đ *Bột tỏi*: 100g - 46.000đ, 200g - 78.000đ.",
+    "topic": "Báo giá"
+  },
+  {
+    "id": "qr-8",
+    "shortcut": "c",
+    "content": "Dạ anh/chị kiểm tra tin nhắn giúp em nhé ạ",
+    "topic": "Chăm sóc"
+  },
+  {
+    "id": "qr-9",
+    "shortcut": "sh",
+    "content": "Chị để ý điện thoại giúp em khoảng 2 ngày shipper sẽ gọi giao hàng ạ. Chị lưu ý bảo quản bột nơi thoáng mát, tránh ánh nắng trực tiếp ạ.",
+    "topic": "Giao hàng"
+  },
+  {
+    "id": "qr-10",
+    "shortcut": "chao",
+    "content": "Dạ em chào anh/chị ạ! Em có thể hỗ trợ thông tin gì cho mình hôm nay ạ?",
+    "topic": "Chào hỏi"
+  }
+]

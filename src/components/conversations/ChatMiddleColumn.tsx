@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   Send,
   Phone,
@@ -14,13 +14,15 @@ import {
   ThumbsUp,
   FileText,
   Loader2,
+  Zap,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { VIETNAMESE_PHONE_REGEX } from "@/lib/vietnameseAddressParser";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { getFacebookProfileOrSearchUrl, isPureNumericPsid } from "@/lib/facebookUrlHelper";
-import { MessageAttachment } from "@/types";
+import { MessageAttachment, QuickReply } from "@/types";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
+import { QuickReplySlashMenu } from "./QuickReplySlashMenu";
 
 export function ChatMiddleColumn() {
   const {
@@ -32,6 +34,10 @@ export function ChatMiddleColumn() {
     sendMessage,
     toggleTagOnConversation,
     toggleConversationReadStatus,
+    toggleMessageReaction,
+    quickReplies,
+    isQuickReplyAutoSend,
+    fetchQuickReplies,
     applyDetectedPhoneToCustomer,
     setActiveRightTab,
   } = useCrmStore();
@@ -41,10 +47,30 @@ export function ChatMiddleColumn() {
   const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
   const [isUploading, setIsUploading] = useState(false);
 
+  // Trạng thái trả lời nhanh gõ / như Pancake
+  const [slashQuery, setSlashQuery] = useState("");
+  const [isSlashMenuOpen, setIsSlashMenuOpen] = useState(false);
+  const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    fetchQuickReplies();
+  }, [fetchQuickReplies]);
+
+  const cleanQuery = slashQuery.toLowerCase().replace(/^\//, "").trim();
+  const filteredQuickReplies = useMemo(() => {
+    return quickReplies.filter(
+      (qr) =>
+        !cleanQuery ||
+        qr.shortcut.toLowerCase().includes(cleanQuery) ||
+        qr.content.toLowerCase().includes(cleanQuery) ||
+        qr.topic?.toLowerCase().includes(cleanQuery)
+    );
+  }, [quickReplies, cleanQuery]);
 
   const activeConv =
     conversations.find((c) => c.id === selectedConversationId) || conversations[0];
@@ -146,18 +172,81 @@ export function ChatMiddleColumn() {
     sendMessage(activeConv.id, "👍");
   };
 
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    setInputContent(val);
+
+    // Kích hoạt bảng gợi ý khi có ký tự '/' ở đầu hoặc sau dấu cách
+    const slashMatch = val.match(/(?:^|\s)\/([a-zA-Z0-9_\u00C0-\u024F\u1EA0-\u1EF9]*)$/);
+    if (slashMatch) {
+      setSlashQuery(slashMatch[1]);
+      setIsSlashMenuOpen(true);
+      setSlashSelectedIndex(0);
+    } else {
+      setIsSlashMenuOpen(false);
+    }
+  };
+
+  const handleSelectQuickReply = (reply: QuickReply) => {
+    const regex = /(?:^|\s)\/([a-zA-Z0-9_\u00C0-\u024F\u1EA0-\u1EF9]*)$/;
+    let updated = inputContent.replace(regex, (match) => {
+      const prefix = match.startsWith(" ") ? " " : "";
+      return prefix + reply.content;
+    });
+
+    if (!inputContent.includes("/")) {
+      updated = reply.content;
+    }
+
+    setIsSlashMenuOpen(false);
+
+    if (isQuickReplyAutoSend) {
+      sendMessage(activeConv.id, updated, pendingAttachments);
+      setInputContent("");
+      setPendingAttachments([]);
+    } else {
+      setInputContent(updated);
+      setTimeout(() => {
+        if (textareaRef.current) {
+          textareaRef.current.focus();
+          textareaRef.current.selectionStart = textareaRef.current.selectionEnd = updated.length;
+        }
+      }, 10);
+    }
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Điều hướng trong menu gợi ý phím tắt '/'
+    if (isSlashMenuOpen && filteredQuickReplies.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashSelectedIndex((prev) => (prev + 1) % filteredQuickReplies.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashSelectedIndex((prev) => (prev - 1 + filteredQuickReplies.length) % filteredQuickReplies.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const chosen = filteredQuickReplies[slashSelectedIndex] || filteredQuickReplies[0];
+        if (chosen) {
+          handleSelectQuickReply(chosen);
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        setIsSlashMenuOpen(false);
+        return;
+      }
+    }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
   };
-
-  const quickReplies = [
-    { label: "Chào khách", text: "Dạ em chào anh/chị ạ! Em có thể hỗ trợ thông tin gì cho mình hôm nay ạ?" },
-    { label: "Hỏi địa chỉ", text: "Dạ anh/chị cho em xin số điện thoại và địa chỉ nhận hàng để bên em lên đơn cho mình nhé ạ!" },
-    { label: "Báo ship", text: "Dạ đơn hàng này bên em hỗ trợ miễn phí giao hàng toàn quốc luôn anh/chị nha!" },
-  ];
 
   const renderMessageContent = (content: string, isAgent: boolean) => {
     const parts: React.ReactNode[] = [];
@@ -278,7 +367,7 @@ export function ChatMiddleColumn() {
             return (
               <div
                 key={msg.id}
-                className={`flex items-end gap-2 ${isAgent ? "justify-end" : "justify-start"}`}
+                className={`group/msg relative flex items-end gap-2 ${isAgent ? "justify-end" : "justify-start"}`}
               >
                 {!isAgent && (
                   <CustomerAvatar
@@ -291,6 +380,37 @@ export function ChatMiddleColumn() {
                     clickable={true}
                   />
                 )}
+
+                {/* Nút Thả Cảm xúc nhanh khi rê chuột (chuẩn Messenger) */}
+                <div
+                  className={`opacity-0 group-hover/msg:opacity-100 transition-opacity flex items-center shrink-0 self-center ${
+                    isAgent ? "order-first mr-1" : "order-last ml-1"
+                  }`}
+                >
+                  <div className="relative group/react">
+                    <button
+                      type="button"
+                      className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer transition-colors"
+                      title="Thả cảm xúc"
+                    >
+                      <Smile className="w-4 h-4" />
+                    </button>
+
+                    {/* Thanh Emoji Reactions nổi lên khi hover */}
+                    <div className="absolute bottom-full mb-1 left-1/2 -translate-x-1/2 hidden group-hover/react:flex items-center space-x-1 p-1 bg-white rounded-full shadow-lg border border-zinc-200 z-30 animate-in fade-in zoom-in-90 duration-150">
+                      {["👍", "❤️", "😂", "😮", "😢", "😡"].map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => toggleMessageReaction(activeConv.id, msg.id, emoji)}
+                          className="w-7 h-7 flex items-center justify-center text-sm rounded-full hover:bg-zinc-100 hover:scale-125 active:scale-95 transition-all cursor-pointer"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
 
                 <div className={`flex flex-col ${isAgent ? "items-end" : "items-start"} max-w-[75%]`}>
                   {/* File / Hình ảnh / Sticker đính kèm */}
@@ -387,6 +507,32 @@ export function ChatMiddleColumn() {
                       </div>
                     )}
 
+                  {/* Huy hiệu Cảm xúc đã thả (Reactions) */}
+                  {msg.reactions && msg.reactions.length > 0 && (
+                    <div
+                      className={`flex items-center space-x-1 -mt-2 z-10 ${
+                        isAgent ? "self-end pr-1" : "self-start pl-1"
+                      }`}
+                    >
+                      {msg.reactions.map((r, rIdx) => (
+                        <button
+                          key={rIdx}
+                          type="button"
+                          onClick={() => toggleMessageReaction(activeConv.id, msg.id, r.emoji)}
+                          className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-full bg-white shadow-2xs border border-zinc-200 hover:scale-110 active:scale-95 transition-all text-xs cursor-pointer select-none"
+                          title={`Thả bởi: ${r.users.join(", ")} (Bấm để gỡ)`}
+                        >
+                          <span>{r.emoji}</span>
+                          {r.count > 1 && (
+                            <span className="text-[10px] text-zinc-500 font-bold tabular-nums">
+                              {r.count}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="flex items-center space-x-1 mt-1 px-1 text-xs text-zinc-400 tabular-nums">
                     <span>{msg.timestamp}</span>
                     {isAgent && (
@@ -425,15 +571,20 @@ export function ChatMiddleColumn() {
       </div>
 
       {/* 5. Quick Replies Snippets */}
-      <div className="px-4 py-2 bg-zinc-50 border-t border-zinc-200 flex items-center space-x-2 overflow-x-auto">
-        <span className="text-xs text-zinc-500 shrink-0 font-medium">Mẫu:</span>
-        {quickReplies.map((qr, idx) => (
+      <div className="px-4 py-1.5 bg-zinc-50 border-t border-zinc-200 flex items-center space-x-1.5 overflow-x-auto text-xs">
+        <span className="text-zinc-500 shrink-0 font-medium text-[11px] flex items-center space-x-1">
+          <Zap className="w-3 h-3 text-blue-600" />
+          <span>Mẫu:</span>
+        </span>
+        {quickReplies.slice(0, 10).map((qr) => (
           <button
-            key={idx}
-            onClick={() => setInputContent(qr.text)}
-            className="text-xs px-2.5 py-1 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-md text-zinc-800 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shrink-0 cursor-pointer"
+            key={qr.id}
+            onClick={() => handleSelectQuickReply(qr)}
+            className="text-[11px] px-2 py-0.5 bg-white hover:bg-zinc-100 hover:border-blue-300 border border-zinc-200 rounded-md text-zinc-800 transition-all shrink-0 cursor-pointer flex items-center space-x-1 shadow-2xs"
+            title={qr.content}
           >
-            {qr.label}
+            <span className="font-mono font-bold text-blue-600">/{qr.shortcut}</span>
+            {qr.topic && <span className="text-zinc-400 text-[10px]">({qr.topic})</span>}
           </button>
         ))}
       </div>
@@ -475,6 +626,16 @@ export function ChatMiddleColumn() {
 
       {/* 6. Messenger Input Bar */}
       <div className="relative p-3 border-t border-zinc-200 bg-white">
+        {/* Menu gợi ý trả lời nhanh gõ '/' chuẩn Pancake */}
+        <QuickReplySlashMenu
+          isOpen={isSlashMenuOpen}
+          query={slashQuery}
+          quickReplies={quickReplies}
+          selectedIndex={slashSelectedIndex}
+          onSelect={handleSelectQuickReply}
+          onClose={() => setIsSlashMenuOpen(false)}
+        />
+
         {/* Emoji Popover */}
         <EmojiPickerPopover
           isOpen={isEmojiOpen}
@@ -530,6 +691,7 @@ export function ChatMiddleColumn() {
 
             <button
               type="button"
+              data-emoji-trigger="true"
               onClick={() => setIsEmojiOpen(!isEmojiOpen)}
               className={`p-2 rounded-lg transition-colors cursor-pointer ${
                 isEmojiOpen ? "bg-blue-50 text-blue-600 font-semibold" : "hover:bg-zinc-100 hover:text-zinc-800"
@@ -545,10 +707,10 @@ export function ChatMiddleColumn() {
             ref={textareaRef}
             rows={2}
             value={inputContent}
-            onChange={(e) => setInputContent(e.target.value)}
+            onChange={handleInputChange}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder="Nhập nội dung tin nhắn (Hỗ trợ dán ảnh Ctrl+V)..."
+            placeholder="Nhập tin nhắn (Gõ '/' để chọn mẫu nhanh, Ctrl+V dán ảnh)..."
             className="flex-1 p-2.5 text-sm border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 placeholder-zinc-400 resize-none leading-normal transition-all"
           />
 
