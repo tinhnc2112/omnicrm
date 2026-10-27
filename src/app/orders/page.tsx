@@ -22,7 +22,6 @@ import {
   Zap,
   ChevronDown,
   Check,
-  Edit,
   User,
   Phone,
 } from "lucide-react";
@@ -650,7 +649,7 @@ export default function OrdersPage() {
                         </span>
                         <span
                           onClick={() => setSelectedOrderToEdit(o)}
-                          className="font-semibold text-blue-600 hover:underline cursor-pointer"
+                          className="font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
                           title="Bấm để mở và sửa toàn bộ thông tin đơn hàng chuẩn Pancake"
                         >
                           {code}
@@ -694,7 +693,6 @@ export default function OrdersPage() {
                       <div
                         onClick={() => setSelectedOrderToEdit(o)}
                         className="flex items-center space-x-2 cursor-pointer group/cust hover:opacity-95"
-                        title="Bấm vào tên khách để mở bảng sửa chi tiết thông tin đơn hàng chuẩn Pancake"
                       >
                         <CustomerAvatar
                           name={o.customerName}
@@ -704,9 +702,8 @@ export default function OrdersPage() {
                           showBadge={false}
                           clickable={false}
                         />
-                        <span className="font-semibold text-zinc-800 group-hover/cust:text-blue-600 group-hover/cust:underline truncate max-w-[130px] flex items-center space-x-1">
-                          <span>{o.customerName}</span>
-                          <Edit className="w-3 h-3 text-zinc-400 group-hover/cust:text-blue-600 opacity-60 group-hover/cust:opacity-100 transition-opacity shrink-0" />
+                        <span className="font-semibold text-zinc-800 group-hover/cust:text-blue-600 truncate max-w-[140px] transition-colors">
+                          {o.customerName}
                         </span>
                       </div>
                     </td>
@@ -738,7 +735,7 @@ export default function OrdersPage() {
                         <span className="text-red-600 font-normal">Chưa có sản phẩm</span>
                       ) : (
                         <div className="relative group/prod inline-block">
-                          <span className="text-blue-600 font-normal hover:underline cursor-pointer">
+                          <span className="text-blue-600 font-normal hover:text-blue-700 cursor-pointer">
                             Nhiều sản phẩm
                           </span>
 
