@@ -2,14 +2,11 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Plus, Minus, Trash2, ExternalLink, MessageSquare } from "lucide-react";
+import { Plus, Minus, Trash2, ExternalLink } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
-import {
-  getFacebookInboxThreadUrl,
-  getFacebookProfileOrSearchUrl,
-} from "@/lib/facebookUrlHelper";
+import { getFacebookProfileOrSearchUrl } from "@/lib/facebookUrlHelper";
 
 export function PosOrderRightColumn() {
   const {
@@ -54,13 +51,8 @@ export function PosOrderRightColumn() {
       }
     : null;
 
-  const threadInboxUrl = getFacebookInboxThreadUrl(
-    activeConv?.customerFbThreadUrl || customer?.fbThreadUrl,
-    activeConv?.channelId
-  );
-
   const profileSearchUrl = getFacebookProfileOrSearchUrl(
-    activeConv?.customerFbProfileUrl || customer?.fbProfileUrl,
+    customer?.fbProfileUrl || activeConv?.customerFbProfileUrl,
     customer?.name
   );
 
@@ -218,7 +210,6 @@ export function PosOrderRightColumn() {
                 name={customer.name}
                 avatar={customer.avatar}
                 fbProfileUrl={profileSearchUrl}
-                fbThreadUrl={threadInboxUrl}
                 channelId={activeConv?.channelId}
                 sizeClassName="w-12 h-12"
                 iconSizeClassName="w-3.5 h-3.5"
@@ -229,26 +220,16 @@ export function PosOrderRightColumn() {
                 <h4 className="font-semibold text-zinc-900 truncate text-sm">
                   {customer.name}
                 </h4>
-                <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                  <a
-                    href={threadInboxUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Mở cuộc trò chuyện trong Hộp thư Fanpage Facebook"
-                    className="inline-flex items-center space-x-1 text-xs text-blue-700 hover:text-blue-800 bg-blue-50/80 hover:bg-blue-100/80 px-2 py-0.5 rounded border border-blue-200/60 font-medium"
-                  >
-                    <MessageSquare className="w-3 h-3" />
-                    <span>Hộp thư Page</span>
-                  </a>
+                <div className="mt-1.5">
                   <a
                     href={profileSearchUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    title="Tìm kiếm trang cá nhân Facebook theo tên thật"
-                    className="inline-flex items-center space-x-1 text-xs text-zinc-700 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 px-2 py-0.5 rounded border border-zinc-200/60 font-medium"
+                    title="Mở trang cá nhân Facebook của khách hàng"
+                    className="inline-flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 px-2.5 py-1 rounded-md border border-blue-200/60 font-medium transition-colors"
                   >
                     <ExternalLink className="w-3 h-3" />
-                    <span>Trang cá nhân</span>
+                    <span>Mở trang cá nhân Facebook</span>
                   </a>
                 </div>
               </div>
@@ -272,6 +253,22 @@ export function PosOrderRightColumn() {
                 onChange={(e) => updateCustomer(customer.id, { phone: e.target.value })}
                 placeholder="Nhập số điện thoại..."
                 className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 tabular-nums transition-colors"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between items-center mb-1">
+                <label className="text-zinc-500 text-xs">Link Facebook cá nhân</label>
+                {customer.fbProfileUrl && !customer.fbProfileUrl.includes("search/people") && (
+                  <span className="text-[10px] text-emerald-600 font-medium">✓ Đã lưu link trực tiếp</span>
+                )}
+              </div>
+              <input
+                type="text"
+                value={customer.fbProfileUrl && !customer.fbProfileUrl.includes("search/people") ? customer.fbProfileUrl : ""}
+                onChange={(e) => updateCustomer(customer.id, { fbProfileUrl: e.target.value })}
+                placeholder="Dán link facebook cá nhân (VD: https://facebook.com/username)..."
+                className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 transition-colors"
               />
             </div>
 
@@ -319,7 +316,6 @@ export function PosOrderRightColumn() {
                   name={customer.name}
                   avatar={customer.avatar}
                   fbProfileUrl={profileSearchUrl}
-                  fbThreadUrl={threadInboxUrl}
                   channelId={activeConv?.channelId}
                   sizeClassName="w-8 h-8"
                   iconSizeClassName="w-2.5 h-2.5"
@@ -331,27 +327,16 @@ export function PosOrderRightColumn() {
                     <span className="font-semibold text-zinc-900 truncate">{customer.name}</span>
                     <span className="text-zinc-600 font-medium tabular-nums">{customer.phone || "(Chưa có SĐT)"}</span>
                   </div>
-                  <div className="flex items-center space-x-2 mt-0.5">
-                    <a
-                      href={threadInboxUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Mở trong Hộp thư Facebook"
-                      className="inline-flex items-center space-x-0.5 text-[11px] text-blue-600 hover:underline"
-                    >
-                      <MessageSquare className="w-2.5 h-2.5" />
-                      <span>Hộp thư Page</span>
-                    </a>
-                    <span className="text-zinc-300">•</span>
+                  <div className="mt-0.5">
                     <a
                       href={profileSearchUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title="Tìm kiếm trang cá nhân Facebook"
-                      className="inline-flex items-center space-x-0.5 text-[11px] text-zinc-600 hover:underline"
+                      title="Mở trang cá nhân Facebook"
+                      className="inline-flex items-center space-x-1 text-[11px] text-blue-600 hover:underline"
                     >
                       <ExternalLink className="w-2.5 h-2.5" />
-                      <span>Trang cá nhân</span>
+                      <span>Trang cá nhân Facebook</span>
                     </a>
                   </div>
                 </div>

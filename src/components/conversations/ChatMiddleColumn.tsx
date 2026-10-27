@@ -1,14 +1,11 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Send, Phone, ExternalLink, MessageSquare } from "lucide-react";
+import { Send, Phone, ExternalLink } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { VIETNAMESE_PHONE_REGEX } from "@/lib/vietnameseAddressParser";
 import { CustomerAvatar } from "./CustomerAvatar";
-import {
-  getFacebookInboxThreadUrl,
-  getFacebookProfileOrSearchUrl,
-} from "@/lib/facebookUrlHelper";
+import { getFacebookProfileOrSearchUrl } from "@/lib/facebookUrlHelper";
 
 export function ChatMiddleColumn() {
   const {
@@ -49,13 +46,8 @@ export function ChatMiddleColumn() {
     : null;
   const conversationMessages = activeConv ? messages[activeConv.id] || [] : [];
 
-  const threadInboxUrl = getFacebookInboxThreadUrl(
-    activeConv?.customerFbThreadUrl || activeCustomer?.fbThreadUrl,
-    activeConv?.channelId
-  );
-
   const profileSearchUrl = getFacebookProfileOrSearchUrl(
-    activeConv?.customerFbProfileUrl || activeCustomer?.fbProfileUrl,
+    activeCustomer?.fbProfileUrl || activeConv?.customerFbProfileUrl,
     activeCustomer?.name
   );
 
@@ -144,7 +136,6 @@ export function ChatMiddleColumn() {
             name={activeCustomer.name}
             avatar={activeCustomer.avatar}
             fbProfileUrl={profileSearchUrl}
-            fbThreadUrl={threadInboxUrl}
             channelId={activeConv.channelId}
             sizeClassName="w-9 h-9"
             iconSizeClassName="w-3 h-3"
@@ -179,25 +170,13 @@ export function ChatMiddleColumn() {
             </span>
           )}
 
-          {/* Mở trực tiếp trong Hộp thư Fanpage */}
-          <a
-            href={threadInboxUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Mở cuộc trò chuyện trong Hộp thư Fanpage Facebook (xem chi tiết trang cá nhân bên phải)"
-            className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs text-blue-700 hover:text-blue-800 bg-blue-50/80 hover:bg-blue-100/80 border border-blue-200/60 rounded-lg font-medium transition-colors"
-          >
-            <MessageSquare className="w-3 h-3" />
-            <span>Hộp thư Page</span>
-          </a>
-
-          {/* Tìm trang cá nhân Facebook */}
+          {/* Mở trang cá nhân Facebook */}
           <a
             href={profileSearchUrl}
             target="_blank"
             rel="noopener noreferrer"
-            title="Tìm kiếm trang cá nhân Facebook theo tên khách hàng"
-            className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs text-zinc-700 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 border border-zinc-200/60 rounded-lg font-medium transition-colors"
+            title="Mở trang cá nhân Facebook của khách hàng"
+            className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs text-blue-600 hover:text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 border border-blue-200/60 rounded-lg font-medium transition-colors"
           >
             <ExternalLink className="w-3 h-3" />
             <span>Trang cá nhân</span>
@@ -242,7 +221,6 @@ export function ChatMiddleColumn() {
                     name={activeCustomer.name}
                     avatar={activeCustomer.avatar}
                     fbProfileUrl={profileSearchUrl}
-                    fbThreadUrl={threadInboxUrl}
                     channelId={activeConv.channelId}
                     sizeClassName="w-7 h-7"
                     showBadge={false}

@@ -54,17 +54,13 @@ export function CustomerAvatar({
     }
   };
 
-  // Ưu tiên 1: Mở thẳng cuộc trò chuyện trên Hộp thư Fanpage (Facebook Page Inbox)
-  // Ưu tiên 2: Mở trang cá nhân tùy chỉnh hợp lệ (không phải ID dãy số PSID bị chặn)
-  // Ưu tiên 3: Tìm kiếm trang cá nhân theo tên thật trên Facebook
+  // Mở trang cá nhân Facebook của khách hàng:
+  // 1. Link trang cá nhân cụ thể hợp lệ (nếu đã lưu hoặc có username thật)
+  // 2. Tìm kiếm trang cá nhân theo tên thật trên Facebook
   const resolvedTargetUrl =
-    (fbThreadUrl && fbThreadUrl.startsWith("http")
-      ? fbThreadUrl
-      : fbProfileUrl && !isPureNumericPsid(fbProfileUrl)
+    fbProfileUrl && !isPureNumericPsid(fbProfileUrl)
       ? fbProfileUrl
-      : fbThreadUrl
-      ? getFacebookInboxThreadUrl(fbThreadUrl, channelId)
-      : getFacebookProfileOrSearchUrl(fbProfileUrl, cleanName));
+      : getFacebookProfileOrSearchUrl(fbProfileUrl, cleanName);
 
   const handleClick = (e: React.MouseEvent) => {
     if (!clickable) return;
@@ -79,7 +75,7 @@ export function CustomerAvatar({
       onClick={handleClick}
       title={
         clickable
-          ? `Bấm vào avatar để mở Hộp thư / Facebook của ${cleanName}`
+          ? `Bấm vào avatar để mở trang cá nhân Facebook của ${cleanName}`
           : cleanName
       }
       className={`relative shrink-0 group select-none ${
