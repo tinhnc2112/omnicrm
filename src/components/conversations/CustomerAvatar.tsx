@@ -2,11 +2,18 @@
 
 import React, { useState } from "react";
 import { ExternalLink } from "lucide-react";
+import {
+  getFacebookInboxThreadUrl,
+  getFacebookProfileOrSearchUrl,
+  isPureNumericPsid,
+} from "@/lib/facebookUrlHelper";
 
 interface CustomerAvatarProps {
   name: string;
   avatar?: string;
   fbProfileUrl?: string;
+  fbThreadUrl?: string;
+  channelId?: string;
   sizeClassName?: string;
   iconSizeClassName?: string;
   showBadge?: boolean;
@@ -18,6 +25,8 @@ export function CustomerAvatar({
   name,
   avatar,
   fbProfileUrl,
+  fbThreadUrl,
+  channelId,
   sizeClassName = "w-10 h-10",
   iconSizeClassName = "w-3.5 h-3.5",
   showBadge = true,
@@ -45,34 +54,32 @@ export function CustomerAvatar({
     }
   };
 
-  const resolvedFbUrl =
-    fbProfileUrl ||
-    (avatar?.includes("graph.facebook.com")
-      ? `https://www.facebook.com/${avatar.split("/")[3]}`
-      : `https://www.facebook.com`);
+  // Ưu tiên 1: Mở thẳng cuộc trò chuyện trên Hộp thư Fanpage (Facebook Page Inbox)
+  // Ưu tiên 2: Mở trang cá nhân tùy chỉnh hợp lệ (không phải ID dãy số PSID bị chặn)
+  // Ưu tiên 3: Tìm kiếm trang cá nhân theo tên thật trên Facebook
+  const resolvedTargetUrl =
+    (fbThreadUrl && fbThreadUrl.startsWith("http")
+      ? fbThreadUrl
+      : fbProfileUrl && !isPureNumericPsid(fbProfileUrl)
+      ? fbProfileUrl
+      : fbThreadUrl
+      ? getFacebookInboxThreadUrl(fbThreadUrl, channelId)
+      : getFacebookProfileOrSearchUrl(fbProfileUrl, cleanName));
 
   const handleClick = (e: React.MouseEvent) => {
     if (!clickable) return;
     e.stopPropagation();
-    if (resolvedFbUrl) {
-      window.open(resolvedFbUrl, "_blank", "noopener,noreferrer");
+    if (resolvedTargetUrl) {
+      window.open(resolvedTargetUrl, "_blank", "noopener,noreferrer");
     }
   };
-
-  const initials = cleanName
-    .split(" ")
-    .filter(Boolean)
-    .slice(-2)
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase() || "K";
 
   return (
     <div
       onClick={handleClick}
       title={
         clickable
-          ? `Bấm vào avatar để mở trang cá nhân Facebook của ${cleanName}`
+          ? `Bấm vào avatar để mở Hộp thư / Facebook của ${cleanName}`
           : cleanName
       }
       className={`relative shrink-0 group select-none ${

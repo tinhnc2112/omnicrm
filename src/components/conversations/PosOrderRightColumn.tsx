@@ -2,10 +2,14 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Plus, Minus, Trash2, ExternalLink } from "lucide-react";
+import { Plus, Minus, Trash2, ExternalLink, MessageSquare } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
+import {
+  getFacebookInboxThreadUrl,
+  getFacebookProfileOrSearchUrl,
+} from "@/lib/facebookUrlHelper";
 
 export function PosOrderRightColumn() {
   const {
@@ -50,14 +54,15 @@ export function PosOrderRightColumn() {
       }
     : null;
 
-  const customerFbProfileUrl =
-    activeConv?.customerFbProfileUrl ||
-    customer?.fbProfileUrl ||
-    (customer?.fbUserPsid
-      ? `https://www.facebook.com/${customer.fbUserPsid}`
-      : customer?.id
-      ? `https://www.facebook.com/${customer.id.replace("fb_cust_", "")}`
-      : undefined);
+  const threadInboxUrl = getFacebookInboxThreadUrl(
+    activeConv?.customerFbThreadUrl || customer?.fbThreadUrl,
+    activeConv?.channelId
+  );
+
+  const profileSearchUrl = getFacebookProfileOrSearchUrl(
+    activeConv?.customerFbProfileUrl || customer?.fbProfileUrl,
+    customer?.name
+  );
 
   if (!activeConv || !customer) {
     return (
@@ -212,7 +217,9 @@ export function PosOrderRightColumn() {
               <CustomerAvatar
                 name={customer.name}
                 avatar={customer.avatar}
-                fbProfileUrl={customerFbProfileUrl}
+                fbProfileUrl={profileSearchUrl}
+                fbThreadUrl={threadInboxUrl}
+                channelId={activeConv?.channelId}
                 sizeClassName="w-12 h-12"
                 iconSizeClassName="w-3.5 h-3.5"
                 showBadge={true}
@@ -222,17 +229,28 @@ export function PosOrderRightColumn() {
                 <h4 className="font-semibold text-zinc-900 truncate text-sm">
                   {customer.name}
                 </h4>
-                {customerFbProfileUrl && (
+                <div className="flex flex-wrap items-center gap-2 mt-1.5">
                   <a
-                    href={customerFbProfileUrl}
+                    href={threadInboxUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 hover:underline mt-1 font-medium"
+                    title="Mở cuộc trò chuyện trong Hộp thư Fanpage Facebook"
+                    className="inline-flex items-center space-x-1 text-xs text-blue-700 hover:text-blue-800 bg-blue-50/80 hover:bg-blue-100/80 px-2 py-0.5 rounded border border-blue-200/60 font-medium"
                   >
-                    <span>Mở trang cá nhân Facebook</span>
-                    <ExternalLink className="w-3 h-3" />
+                    <MessageSquare className="w-3 h-3" />
+                    <span>Hộp thư Page</span>
                   </a>
-                )}
+                  <a
+                    href={profileSearchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Tìm kiếm trang cá nhân Facebook theo tên thật"
+                    className="inline-flex items-center space-x-1 text-xs text-zinc-700 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 px-2 py-0.5 rounded border border-zinc-200/60 font-medium"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Trang cá nhân</span>
+                  </a>
+                </div>
               </div>
             </div>
 
@@ -300,7 +318,9 @@ export function PosOrderRightColumn() {
                 <CustomerAvatar
                   name={customer.name}
                   avatar={customer.avatar}
-                  fbProfileUrl={customerFbProfileUrl}
+                  fbProfileUrl={profileSearchUrl}
+                  fbThreadUrl={threadInboxUrl}
+                  channelId={activeConv?.channelId}
                   sizeClassName="w-8 h-8"
                   iconSizeClassName="w-2.5 h-2.5"
                   showBadge={true}
@@ -311,17 +331,29 @@ export function PosOrderRightColumn() {
                     <span className="font-semibold text-zinc-900 truncate">{customer.name}</span>
                     <span className="text-zinc-600 font-medium tabular-nums">{customer.phone || "(Chưa có SĐT)"}</span>
                   </div>
-                  {customerFbProfileUrl && (
+                  <div className="flex items-center space-x-2 mt-0.5">
                     <a
-                      href={customerFbProfileUrl}
+                      href={threadInboxUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center space-x-1 text-[11px] text-blue-600 hover:underline"
+                      title="Mở trong Hộp thư Facebook"
+                      className="inline-flex items-center space-x-0.5 text-[11px] text-blue-600 hover:underline"
                     >
-                      <span>Mở Facebook</span>
-                      <ExternalLink className="w-2.5 h-2.5" />
+                      <MessageSquare className="w-2.5 h-2.5" />
+                      <span>Hộp thư Page</span>
                     </a>
-                  )}
+                    <span className="text-zinc-300">•</span>
+                    <a
+                      href={profileSearchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Tìm kiếm trang cá nhân Facebook"
+                      className="inline-flex items-center space-x-0.5 text-[11px] text-zinc-600 hover:underline"
+                    >
+                      <ExternalLink className="w-2.5 h-2.5" />
+                      <span>Trang cá nhân</span>
+                    </a>
+                  </div>
                 </div>
               </div>
               <p className="text-xs text-zinc-500 truncate pt-1 border-t border-zinc-200/60">

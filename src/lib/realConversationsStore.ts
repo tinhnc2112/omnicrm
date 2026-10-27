@@ -81,7 +81,8 @@ export async function handleIncomingWebhookMessage(event: {
       carrier: "Khác",
       avatar: customerAvatar,
       fbUserPsid: event.senderPsid,
-      fbProfileUrl: `https://www.facebook.com/${event.senderPsid}`,
+      fbProfileUrl: `https://www.facebook.com/search/people/?q=${encodeURIComponent(customer.name || "Khách Hàng Facebook")}`,
+      fbThreadUrl: undefined,
       province: "",
       district: "",
       ward: "",
@@ -237,11 +238,9 @@ export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
         const customerId = `fb_cust_${customerPsid}`;
         const customerName = customerPart?.name || "Khách Hàng Facebook";
 
-        // Trích xuất Facebook ID từ link inbox Facebook hoặc dùng PSID
-        const linkMatch = raw.link ? raw.link.match(/\/inbox\/(\d+)/) : null;
-        const customerFbId = linkMatch ? linkMatch[1] : customerPsid;
-        const fbProfileUrl = `https://www.facebook.com/${customerFbId}`;
+        // Hộp thư Fanpage (Facebook Page Inbox Thread URL) và Tìm kiếm trang cá nhân
         const fbThreadUrl = raw.link ? `https://www.facebook.com${raw.link}` : undefined;
+        const fbProfileUrl = `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName)}`;
 
         const cleanAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(customerName)}&background=0284c7&color=ffffff&size=128&bold=true`;
 

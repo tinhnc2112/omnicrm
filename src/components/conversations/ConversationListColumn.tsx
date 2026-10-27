@@ -247,12 +247,9 @@ export function ConversationListColumn() {
                     <CustomerAvatar
                       name={conv.customerName}
                       avatar={conv.customerAvatar}
-                      fbProfileUrl={
-                        conv.customerFbProfileUrl ||
-                        (conv.customerId
-                          ? `https://www.facebook.com/${conv.customerId.replace("fb_cust_", "")}`
-                          : undefined)
-                      }
+                      fbProfileUrl={conv.customerFbProfileUrl}
+                      fbThreadUrl={conv.customerFbThreadUrl}
+                      channelId={conv.channelId}
                       sizeClassName="w-10 h-10"
                       iconSizeClassName="w-3.5 h-3.5"
                       showBadge={true}
