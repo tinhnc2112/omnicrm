@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import { Plus, Minus, Trash2, ExternalLink } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
