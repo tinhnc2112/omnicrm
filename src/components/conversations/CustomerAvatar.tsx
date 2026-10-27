@@ -2,10 +2,8 @@
 
 import React, { useState } from "react";
 import { ExternalLink } from "lucide-react";
-import {
-  getFacebookProfileOrSearchUrl,
-  isPureNumericPsid,
-} from "@/lib/facebookUrlHelper";
+import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
+import { useCrmStore } from "@/stores/useCrmStore";
 
 interface CustomerAvatarProps {
   name: string;
@@ -77,22 +75,12 @@ export function CustomerAvatar({
       const threadMatch = fbThreadUrl?.match(/\/inbox\/(\d+)/);
       const threadId = threadMatch ? threadMatch[1] : undefined;
 
-      const res = await fetch("/api/facebook/resolve-profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customerId,
-          pageId,
-          threadId,
-          customerName: cleanName,
-        }),
+      const targetUrl = await useCrmStore.getState().resolveCustomerFacebookProfile({
+        customerId: customerId || "",
+        pageId,
+        threadId,
+        customerName: cleanName,
       });
-
-      const data = await res.json();
-      const targetUrl =
-        data.ok && data.profileUrl
-          ? data.profileUrl
-          : getFacebookProfileOrSearchUrl(fbProfileUrl, cleanName);
 
       if (newTab) {
         newTab.location.href = targetUrl;
@@ -100,7 +88,12 @@ export function CustomerAvatar({
         window.open(targetUrl, "_blank", "noopener,noreferrer");
       }
     } catch {
-      const fallbackUrl = getFacebookProfileOrSearchUrl(fbProfileUrl, cleanName);
+      const pageId = channelId ? channelId.replace(/^fb_/, "") : "1268198526371807";
+      const threadMatch = fbThreadUrl?.match(/\/inbox\/(\d+)/);
+      const threadId = threadMatch ? threadMatch[1] : undefined;
+      const fallbackUrl = threadId
+        ? `https://business.facebook.com/latest/inbox/all?asset_id=${pageId}&selected_item_id=${threadId}`
+        : `https://business.facebook.com/latest/inbox/all?asset_id=${pageId}`;
       if (newTab) newTab.location.href = fallbackUrl;
       else window.open(fallbackUrl, "_blank", "noopener,noreferrer");
     }

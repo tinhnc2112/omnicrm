@@ -13,6 +13,8 @@ import {
   Warehouse,
 } from "@/types";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
+import { fetchProfileViaExtension } from "@/lib/extensionBridge";
+import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 
 export interface DraftOrderState {
   warehouseId: string;
@@ -357,13 +359,88 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
 
   resolveCustomerFacebookProfile: async (params) => {
     try {
+      const currentCust = params.customerId ? get().customers[params.customerId] : null;
+      if (
+        currentCust?.fbProfileUrl &&
+        !currentCust.fbProfileUrl.includes("search/people") &&
+        !isPureNumericPsid(currentCust.fbProfileUrl)
+      ) {
+        return currentCust.fbProfileUrl;
+      }
+
+      const pageId = params.pageId || "1268198526371807";
+      let threadId = params.threadId;
+
+      if (!threadId && currentCust?.fbThreadUrl) {
+        const m = currentCust.fbThreadUrl.match(/\/inbox\/(\d+)/);
+        if (m) threadId = m[1];
+      }
+      if (!threadId && params.customerId) {
+        const conv = get().conversations.find((c) => c.customerId === params.customerId);
+        if (conv?.customerFbThreadUrl) {
+          const m = conv.customerFbThreadUrl.match(/\/inbox\/(\d+)/);
+          if (m) threadId = m[1];
+        }
+      }
+
+      // 1. Ưu tiên gọi qua FB CRM Extension (Pancake Bridge)
+      if (threadId) {
+        try {
+          const extRes = await fetchProfileViaExtension({
+            pageId,
+            threadId,
+            customerName: params.customerName || currentCust?.name,
+            timeoutMs: 4000,
+          });
+
+          if (extRes.success && extRes.profileUrl) {
+            set((state) => {
+              const cust = state.customers[params.customerId];
+              if (cust) {
+                cust.fbProfileUrl = extRes.profileUrl;
+                if (extRes.globalUid) cust.fbGlobalUid = extRes.globalUid;
+              }
+              const convs = state.conversations.map((c) =>
+                c.customerId === params.customerId
+                  ? { ...c, customerFbProfileUrl: extRes.profileUrl }
+                  : c
+              );
+              return {
+                customers: { ...state.customers },
+                conversations: convs,
+              };
+            });
+
+            // Lưu bất đồng bộ xuống server disk
+            fetch("/api/facebook/resolve-profile", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                customerId: params.customerId,
+                directProfileUrl: extRes.profileUrl,
+                globalUid: extRes.globalUid,
+              }),
+            }).catch(() => {});
+
+            return extRes.profileUrl;
+          }
+        } catch (extErr) {
+          console.warn("fetchProfileViaExtension error:", extErr);
+        }
+      }
+
+      // 2. Thử gọi backend server
       const res = await fetch("/api/facebook/resolve-profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(params),
+        body: JSON.stringify({
+          ...params,
+          pageId,
+          threadId,
+        }),
       });
       const data = await res.json();
-      if (data.ok && data.profileUrl) {
+      if (data.ok && data.profileUrl && !data.profileUrl.includes("search/people")) {
         set((state) => {
           const cust = state.customers[params.customerId];
           if (cust) {
@@ -382,10 +459,16 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         });
         return data.profileUrl as string;
       }
+
+      // 3. Nếu chưa có UID, mở trực tiếp cuộc hội thoại trên Meta Business Suite
+      if (threadId) {
+        return `https://business.facebook.com/latest/inbox/all?asset_id=${pageId}&selected_item_id=${threadId}`;
+      }
     } catch (e) {
       console.error("resolveCustomerFacebookProfile error:", e);
     }
-    return `https://www.facebook.com/search/people/?q=${encodeURIComponent(params.customerName || "Khách Hàng")}`;
+    const pageId = params.pageId || "1268198526371807";
+    return `https://business.facebook.com/latest/inbox/all?asset_id=${pageId}`;
   },
 
   tags: DEFAULT_TAGS,

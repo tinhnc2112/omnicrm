@@ -1,0 +1,157 @@
+{
+  "action": {
+    "default_icon": "images/icon-128-gray.png"
+  },
+  "background": {
+    "service_worker": "service-worker-loader.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "all_frames": false,
+      "js": [
+        "assets/contentscript.js-9v5GTH37.js"
+      ],
+      "matches": [
+        "https://127.0.0.1:3000/*",
+        "http://127.0.0.1:3000/*",
+        "http://localhost:3000/*",
+        "https://comcake.localhost:3000/*",
+        "https://localhost:3000/*",
+        "https://localhost:3001/*",
+        "https://localhost:8003/*",
+        "https://pages.fm/*",
+        "https://paging.botcake.io/*",
+        "https://botcake.io/*",
+        "https://pancake.ph/*",
+        "https://pancake.id/*",
+        "https://pancake.in/*",
+        "https://pancake.biz/*",
+        "https://pancake.vn/*",
+        "https://pancake.net/*",
+        "https://socialos.vip/*",
+        "https://pos.pages.fm/*",
+        "https://pos.pancake.ph/*",
+        "https://pos.pancake.id/*",
+        "https://pos.pancake.in/*",
+        "https://pos.pancake.biz/*",
+        "https://pos.pancake.vn/*",
+        "https://pos.pancake.net/*",
+        "https://dev.pancake.vn/*",
+        "https://dev.pancake.vn:3600/*"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "default_locale": "en",
+  "description": "__MSG_appDescription__",
+  "host_permissions": [
+    "*://facebook.com/",
+    "*://www.facebook.com/",
+    "*://m.facebook.com/",
+    "*://www.m.facebook.com/",
+    "*://business.facebook.com/",
+    "*://www.business.facebook.com/",
+    "*://web.facebook.com/",
+    "*://www.web.facebook.com/",
+    "*://upload-business.facebook.com/",
+    "*://www.upload-business.facebook.com/",
+    "*://graph.facebook.com/",
+    "*://www.graph.facebook.com/",
+    "*://p-upload.facebook.com/",
+    "*://www.p-upload.facebook.com/",
+    "*://*.line.biz/",
+    "*://*.pages.fm/",
+    "*://*.botcake.io/",
+    "*://*.pancake.ph/",
+    "*://*.pancake.id/",
+    "*://*.pancake.in/",
+    "*://*.pancake.vn/",
+    "*://*.pancake.net/",
+    "*://*.pancake.biz/",
+    "*://*.socialos.vip/",
+    "*://*.instagram.com/",
+    "*://instagram.com/",
+    "*://www.instagram.com/",
+    "wss://edge-chat.facebook.com/",
+    "wss://edge-chat.instagram.com/",
+    "*://*.oa.zalo.me/*",
+    "*://zalo.me/*",
+    "*://web.whatsapp.com/*",
+    "http://localhost:3000/*",
+    "http://127.0.0.1:3000/*",
+    "https://localhost:3000/*",
+    "https://127.0.0.1:3000/*"
+  ],
+  "icons": {
+    "16": "images/icon-16.png",
+    "128": "images/icon-128.png"
+  },
+  "manifest_version": 3,
+  "name": "FB CRM & Pancake Profile Helper",
+  "permissions": [
+    "cookies",
+    "storage",
+    "unlimitedStorage",
+    "offscreen",
+    "webRequest",
+    "declarativeNetRequestWithHostAccess",
+    "declarativeContent",
+    "scripting",
+    "tabs"
+  ],
+  "sandbox": {
+    "pages": [
+      "sandbox.html"
+    ]
+  },
+  "short_name": "FB CRM Helper",
+  "version": "0.5.62",
+  "web_accessible_resources": [
+    {
+      "matches": [
+        "*://*/*"
+      ],
+      "resources": [
+        "pancext.html",
+        "offscreen.html",
+        "images/icon-128-gray.png"
+      ],
+      "use_dynamic_url": false
+    },
+    {
+      "matches": [
+        "https://127.0.0.1:3000/*",
+        "http://127.0.0.1:3000/*",
+        "http://localhost:3000/*",
+        "https://botcake.io/*",
+        "https://comcake.localhost:3000/*",
+        "https://dev.pancake.vn/*",
+        "https://dev.pancake.vn:3600/*",
+        "https://localhost:3000/*",
+        "https://localhost:3001/*",
+        "https://localhost:8003/*",
+        "https://pages.fm/*",
+        "https://paging.botcake.io/*",
+        "https://pancake.biz/*",
+        "https://pancake.id/*",
+        "https://pancake.in/*",
+        "https://pancake.net/*",
+        "https://pancake.ph/*",
+        "https://pancake.vn/*",
+        "https://pos.pages.fm/*",
+        "https://pos.pancake.biz/*",
+        "https://pos.pancake.id/*",
+        "https://pos.pancake.in/*",
+        "https://pos.pancake.net/*",
+        "https://pos.pancake.ph/*",
+        "https://pos.pancake.vn/*",
+        "https://socialos.vip/*"
+      ],
+      "resources": [
+        "assets/contentscript.js-9v5GTH37.js"
+      ],
+      "use_dynamic_url": false
+    }
+  ]
+}

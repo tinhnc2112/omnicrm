@@ -319,8 +319,8 @@
       "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1423071950884463/?section=messages",
       "assignedTo": "Sale Trực Tuyến",
       "status": "OPEN",
-      "snippet": "You took over this chat from your AI agent.",
-      "lastMessageTime": "17:18",
+      "snippet": "Bạn đã gửi một file đính kèm.",
+      "lastMessageTime": "09:56",
       "unreadCount": 0,
       "tagIds": [
         "tag-1",
@@ -1445,7 +1445,7 @@
       "status": "OPEN",
       "snippet": "Dạ em cảm ơn chị Thanh Thanh nhiều ạ. Chị cho bột vào ngăn mát rồi có gì cần em hỗ trợ chị cứ nhắn em nhé?",
       "lastMessageTime": "22:31",
-      "unreadCount": 15,
+      "unreadCount": 0,
       "tagIds": [
         "tag-1",
         "tag-2"
@@ -3501,9 +3501,9 @@
       "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1426373157221009/?section=messages",
       "assignedTo": "Sale Trực Tuyến",
       "status": "OPEN",
-      "snippet": "Your AI agent transferred this chat to you because your customer is ready to buy.",
-      "lastMessageTime": "15:46",
-      "unreadCount": 12,
+      "snippet": "Bạn đã gửi một file đính kèm.",
+      "lastMessageTime": "10:07",
+      "unreadCount": 13,
       "tagIds": [
         "tag-1",
         "tag-2"
@@ -5292,9 +5292,9 @@
       "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1344746335383692/?section=messages",
       "assignedTo": "Sale Trực Tuyến",
       "status": "OPEN",
-      "snippet": "You took over this chat from your AI agent.",
-      "lastMessageTime": "09:05",
-      "unreadCount": 11,
+      "snippet": "Bạn đã gửi một file đính kèm.",
+      "lastMessageTime": "10:18",
+      "unreadCount": 12,
       "tagIds": [
         "tag-1",
         "tag-2"
@@ -5883,7 +5883,7 @@
       "status": "OPEN",
       "snippet": "Chị để ý điện thoại giúp em khoảng 2 ngày shipper sẽ gọi giao hàng ạ. Chị lưu ý bảo quản bột nơi thoáng mát, tránh ánh nắng trực tiếp và khu vực ẩm ạ. Em cảm ơn chị đã ủng hộ shop ạ!",
       "lastMessageTime": "08:50",
-      "unreadCount": 6,
+      "unreadCount": 0,
       "tagIds": [
         "tag-1",
         "tag-2"
@@ -5906,7 +5906,7 @@
       "assignedTo": "Sale Trực Tuyến",
       "status": "OPEN",
       "snippet": "Bạn đã gửi một file đính kèm.",
-      "lastMessageTime": "08:40",
+      "lastMessageTime": "10:09",
       "unreadCount": 0,
       "tagIds": [
         "tag-1",
@@ -5977,9 +5977,9 @@
       "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1424302887428036/?section=messages",
       "assignedTo": "Sale Trực Tuyến",
       "status": "OPEN",
-      "snippet": "Bạn đã gửi một file đính kèm.",
-      "lastMessageTime": "08:17",
-      "unreadCount": 0,
+      "snippet": "Mua1 hành 1 tỏi mà giao 2 hộp tỏi luôn",
+      "lastMessageTime": "10:14",
+      "unreadCount": 1,
       "tagIds": [
         "tag-1",
         "tag-2"
@@ -19730,7 +19730,7 @@
       "customerName": "Nguyễn Nhâm",
       "customerAvatar": "https://ui-avatars.com/api/?name=Nguy%E1%BB%85n%20Nh%C3%A2m&background=0284c7&color=ffffff&size=128&bold=true",
       "customerPhone": "",
-      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=Nguy%E1%BB%85n%20Nh%C3%A2m",
+      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=Ng%C6%B0%E1%BB%9Di%20d%C3%B9ng%20Facebook",
       "customerFbThreadUrl": "https://www.facebook.com/1171916516003415/inbox/1353380867856978/?section=messages",
       "assignedTo": "Sale Trực Tuyến",
       "status": "OPEN",
@@ -23387,6 +23387,191 @@
       "snippet": "Chị Trần Sáng  muốn lấy loại bột nào và hũ bao nhiêu gam để em lên đơn cho mình nhé?",
       "lastMessageTime": "09:18",
       "unreadCount": 0,
+      "tagIds": [
+        "tag-1"
+      ],
+      "isAiActive": false,
+      "hasPhone": false,
+      "hasOrder": false
+    },
+    {
+      "id": "fb_conv_1268198526371807_29232401249728945",
+      "channelId": "fb_1268198526371807",
+      "channelName": "Gia vị Kinh Môn",
+      "platform": "FACEBOOK",
+      "customerId": "fb_cust_29232401249728945",
+      "customerName": "Thành Tuy",
+      "customerAvatar": "https://ui-avatars.com/api/?name=Th%C3%A0nh%20Tuy&background=0284c7&color=ffffff&size=128&bold=true",
+      "customerPhone": "",
+      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=Th%C3%A0nh%20Tuy",
+      "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429713513553640/?section=messages",
+      "assignedTo": "Sale Trực Tuyến",
+      "status": "OPEN",
+      "snippet": "Dạ em chào chị ạ, chị vừa xem bột hành, bột tỏi bên em ạ.\nTheo bảng giá bên em thì 1 hũ như này có 2 cỡ ạ:\nLoại 100g: hành 50k, tỏi 46k, sả 42k, nghệ 42k, ớt 55k, gừng 55k, riềng 55k, tiêu 73k\nLoại 200g: hành 82k, tỏi 78k, sả 74k, nghệ 74k, ớt 88k, gừng 88k, riềng 88k, tiêu 105k\nBên em miễn ship cho đơn từ 200g trở lên, dưới 200g ship 20k ạ. Mua 5 hũ 100g giảm 20k, mua 4 hũ 200g giảm 50k ạ.\nChị đang thích loại nào để em báo chuẩn cho chị ạ?",
+      "lastMessageTime": "10:35",
+      "unreadCount": 3,
+      "tagIds": [
+        "tag-1"
+      ],
+      "isAiActive": false,
+      "hasPhone": false,
+      "hasOrder": false
+    },
+    {
+      "id": "fb_conv_1268198526371807_29057104867238982",
+      "channelId": "fb_1268198526371807",
+      "channelName": "Gia vị Kinh Môn",
+      "platform": "FACEBOOK",
+      "customerId": "fb_cust_29057104867238982",
+      "customerName": "Trần Huệ",
+      "customerAvatar": "https://ui-avatars.com/api/?name=Tr%E1%BA%A7n%20Hu%E1%BB%87&background=0284c7&color=ffffff&size=128&bold=true",
+      "customerPhone": "",
+      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=Tr%E1%BA%A7n%20Hu%E1%BB%87",
+      "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429693976888927/?section=messages",
+      "assignedTo": "Sale Trực Tuyến",
+      "status": "OPEN",
+      "snippet": "Dạ em chào chị ạ.\nChị đang hỏi bột hành và bột tỏi như trong quảng cáo chị vừa xem đúng không ạ?\nBên em có ạ:\nBột hành 100g là 50.000đ, hũ 200g là 82.000đ\nBột tỏi 100g là 46.000đ, hũ 200g là 78.000đ\nBột mịn thơm, dùng ướp thịt chiên xào rất tiện, bảo quản được lâu ạ.\nChị muốn lấy loại 100g hay 200g để em báo thêm ưu đãi cho chị ạ?",
+      "lastMessageTime": "10:24",
+      "unreadCount": 3,
+      "tagIds": [
+        "tag-1"
+      ],
+      "isAiActive": false,
+      "hasPhone": false,
+      "hasOrder": false
+    },
+    {
+      "id": "fb_conv_1268198526371807_28538846952409149",
+      "channelId": "fb_1268198526371807",
+      "channelName": "Gia vị Kinh Môn",
+      "platform": "FACEBOOK",
+      "customerId": "fb_cust_28538846952409149",
+      "customerName": "Lan Hong",
+      "customerAvatar": "https://ui-avatars.com/api/?name=Lan%20Hong&background=0284c7&color=ffffff&size=128&bold=true",
+      "customerPhone": "",
+      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=Lan%20Hong",
+      "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1419119991279659/?section=messages",
+      "assignedTo": "Sale Trực Tuyến",
+      "status": "OPEN",
+      "snippet": "Dạ đúng rồi chị ạ, 1 hũ bột tỏi 200g giá 78.000đ là được miễn phí ship rồi, đơn từ 200g bên em không tính ship ạ.\nChị cho em hỏi thêm, mình mua bột tỏi về để tẩm ướp, chiên xào hay dùng hằng ngày để em ghi chú đơn cho vừa ạ.",
+      "lastMessageTime": "10:23",
+      "unreadCount": 2,
+      "tagIds": [
+        "tag-1"
+      ],
+      "isAiActive": false,
+      "hasPhone": false,
+      "hasOrder": false
+    },
+    {
+      "id": "fb_conv_1268198526371807_28441333218895603",
+      "channelId": "fb_1268198526371807",
+      "channelName": "Gia vị Kinh Môn",
+      "platform": "FACEBOOK",
+      "customerId": "fb_cust_28441333218895603",
+      "customerName": "Đàn Hường",
+      "customerAvatar": "https://ui-avatars.com/api/?name=%C4%90%C3%A0n%20H%C6%B0%E1%BB%9Dng&background=0284c7&color=ffffff&size=128&bold=true",
+      "customerPhone": "",
+      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=%C4%90%C3%A0n%20H%C6%B0%E1%BB%9Dng",
+      "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429692416889083/?section=messages",
+      "assignedTo": "Sale Trực Tuyến",
+      "status": "OPEN",
+      "snippet": "Shop",
+      "lastMessageTime": "10:23",
+      "unreadCount": 2,
+      "tagIds": [
+        "tag-1"
+      ],
+      "isAiActive": false,
+      "hasPhone": false,
+      "hasOrder": false
+    },
+    {
+      "id": "fb_conv_1268198526371807_28201713462821302",
+      "channelId": "fb_1268198526371807",
+      "channelName": "Gia vị Kinh Môn",
+      "platform": "FACEBOOK",
+      "customerId": "fb_cust_28201713462821302",
+      "customerName": "Hoa Ho",
+      "customerAvatar": "https://ui-avatars.com/api/?name=Hoa%20Ho&background=0284c7&color=ffffff&size=128&bold=true",
+      "customerPhone": "0908162330",
+      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=Hoa%20Ho",
+      "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1369736609551331/?section=messages",
+      "assignedTo": "Sale Trực Tuyến",
+      "status": "OPEN",
+      "snippet": "Gọi trước khi giao dùm chị!\nCho chị sp mới nha! Chị mua lần đầu phải ok nha!",
+      "lastMessageTime": "10:14",
+      "unreadCount": 8,
+      "tagIds": [
+        "tag-1",
+        "tag-2"
+      ],
+      "isAiActive": false,
+      "hasPhone": true,
+      "hasOrder": false
+    },
+    {
+      "id": "fb_conv_1268198526371807_39474112932236859",
+      "channelId": "fb_1268198526371807",
+      "channelName": "Gia vị Kinh Môn",
+      "platform": "FACEBOOK",
+      "customerId": "fb_cust_39474112932236859",
+      "customerName": "Vo Thanh Huyền",
+      "customerAvatar": "https://ui-avatars.com/api/?name=Vo%20Thanh%20Huy%E1%BB%81n&background=0284c7&color=ffffff&size=128&bold=true",
+      "customerPhone": "",
+      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=Vo%20Thanh%20Huy%E1%BB%81n",
+      "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429674383557553/?section=messages",
+      "assignedTo": "Sale Trực Tuyến",
+      "status": "OPEN",
+      "snippet": "Tác nhân AI sẽ phản hồi.",
+      "lastMessageTime": "10:11",
+      "unreadCount": 0,
+      "tagIds": [
+        "tag-1"
+      ],
+      "isAiActive": false,
+      "hasPhone": false,
+      "hasOrder": false
+    },
+    {
+      "id": "fb_conv_1268198526371807_39529700539977879",
+      "channelId": "fb_1268198526371807",
+      "channelName": "Gia vị Kinh Môn",
+      "platform": "FACEBOOK",
+      "customerId": "fb_cust_39529700539977879",
+      "customerName": "Hop Tran Manh",
+      "customerAvatar": "https://ui-avatars.com/api/?name=Hop%20Tran%20Manh&background=0284c7&color=ffffff&size=128&bold=true",
+      "customerPhone": "",
+      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=Hop%20Tran%20Manh",
+      "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429656303559361/?section=messages",
+      "assignedTo": "Sale Trực Tuyến",
+      "status": "OPEN",
+      "snippet": "Dạ em chào chị ạ, chị vừa xem bột hành và bột tỏi trong video ạ.\nTheo bảng giá bên em: bột hành 100g 50.000đ, 200g 82.000đ; bột tỏi 100g 46.000đ, 200g 78.000đ; bột sả, nghệ 100g 42.000đ, 200g 74.000đ; bột ớt, gừng, riềng 100g 55.000đ, 200g 88.000đ; bột tiêu 100g 73.000đ, 200g 105.000đ. Đơn từ 200g bên em miễn ship, đơn 100g ship 20.000đ, mua 5 hũ 100g giảm 20.000đ, mua 4 hũ 200g giảm 50.000đ ạ.\nChị đang thích loại nào để em tư vấn kỹ hơn ạ?",
+      "lastMessageTime": "10:02",
+      "unreadCount": 3,
+      "tagIds": [
+        "tag-1"
+      ],
+      "isAiActive": false,
+      "hasPhone": false,
+      "hasOrder": false
+    },
+    {
+      "id": "fb_conv_1268198526371807_28753689647586271",
+      "channelId": "fb_1268198526371807",
+      "channelName": "Gia vị Kinh Môn",
+      "platform": "FACEBOOK",
+      "customerId": "fb_cust_28753689647586271",
+      "customerName": "Nguyễn Minh",
+      "customerAvatar": "https://ui-avatars.com/api/?name=Nguy%E1%BB%85n%20Minh&background=0284c7&color=ffffff&size=128&bold=true",
+      "customerPhone": "",
+      "customerFbProfileUrl": "https://www.facebook.com/search/people/?q=Nguy%E1%BB%85n%20Minh",
+      "customerFbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429655756892749/?section=messages",
+      "assignedTo": "Sale Trực Tuyến",
+      "status": "OPEN",
+      "snippet": "Dạ em chào chị ạ, chị bấm từ quảng cáo bột hành bột tỏi nên em báo giá theo catalog bên em luôn ạ: bột hành 100g 50.000đ, 200g 82.000đ và bột tỏi 100g 46.000đ, 200g 78.000đ.\nNếu chị lấy 1 hành 2 tỏi loại 100g là 142.000đ, loại 200g là 238.000đ, đơn từ 200g bên em miễn phí vận chuyển còn đơn 100g phí ship 20.000đ ạ.\nChị muốn lấy loại 100g hay 200g để em tính chính xác cho chị ạ?",
+      "lastMessageTime": "10:02",
+      "unreadCount": 3,
       "tagIds": [
         "tag-1"
       ],
@@ -40288,7 +40473,7 @@
       "returnRate": 0,
       "isBlacklisted": false,
       "notes": "Đồng bộ từ Gia vị Kinh Môn",
-      "fbProfileUrl": "https://www.facebook.com/search/people/?q=Nguy%E1%BB%85n%20Nh%C3%A2m",
+      "fbProfileUrl": "https://www.facebook.com/search/people/?q=Ng%C6%B0%E1%BB%9Di%20d%C3%B9ng%20Facebook",
       "fbThreadUrl": "https://www.facebook.com/1171916516003415/inbox/1353380867856978/?section=messages"
     },
     "fb_cust_28670087279291689": {
@@ -43450,6 +43635,166 @@
       "notes": "Đồng bộ từ Gia vị Kinh Môn",
       "fbProfileUrl": "https://www.facebook.com/search/people/?q=Tr%E1%BA%A7n%20S%C3%A1ng",
       "fbThreadUrl": "https://www.facebook.com/1171916516003415/inbox/1335747439620321/?section=messages"
+    },
+    "fb_cust_29232401249728945": {
+      "id": "fb_cust_29232401249728945",
+      "name": "Thành Tuy",
+      "phone": "",
+      "carrier": "Khác",
+      "avatar": "https://ui-avatars.com/api/?name=Th%C3%A0nh%20Tuy&background=0284c7&color=ffffff&size=128&bold=true",
+      "fbUserPsid": "29232401249728945",
+      "fbProfileUrl": "https://www.facebook.com/search/people/?q=Th%C3%A0nh%20Tuy",
+      "fbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429713513553640/?section=messages",
+      "province": "",
+      "district": "",
+      "ward": "",
+      "detailAddress": "",
+      "fullAddress": "",
+      "totalOrders": 0,
+      "totalSpent": 0,
+      "returnRate": 0,
+      "isBlacklisted": false,
+      "notes": "Đồng bộ từ Gia vị Kinh Môn"
+    },
+    "fb_cust_29057104867238982": {
+      "id": "fb_cust_29057104867238982",
+      "name": "Trần Huệ",
+      "phone": "",
+      "carrier": "Khác",
+      "avatar": "https://ui-avatars.com/api/?name=Tr%E1%BA%A7n%20Hu%E1%BB%87&background=0284c7&color=ffffff&size=128&bold=true",
+      "fbUserPsid": "29057104867238982",
+      "fbProfileUrl": "https://www.facebook.com/search/people/?q=Tr%E1%BA%A7n%20Hu%E1%BB%87",
+      "fbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429693976888927/?section=messages",
+      "province": "",
+      "district": "",
+      "ward": "",
+      "detailAddress": "",
+      "fullAddress": "",
+      "totalOrders": 0,
+      "totalSpent": 0,
+      "returnRate": 0,
+      "isBlacklisted": false,
+      "notes": "Đồng bộ từ Gia vị Kinh Môn"
+    },
+    "fb_cust_28538846952409149": {
+      "id": "fb_cust_28538846952409149",
+      "name": "Lan Hong",
+      "phone": "",
+      "carrier": "Khác",
+      "avatar": "https://ui-avatars.com/api/?name=Lan%20Hong&background=0284c7&color=ffffff&size=128&bold=true",
+      "fbUserPsid": "28538846952409149",
+      "fbProfileUrl": "https://www.facebook.com/search/people/?q=Lan%20Hong",
+      "fbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1419119991279659/?section=messages",
+      "province": "",
+      "district": "",
+      "ward": "",
+      "detailAddress": "",
+      "fullAddress": "",
+      "totalOrders": 0,
+      "totalSpent": 0,
+      "returnRate": 0,
+      "isBlacklisted": false,
+      "notes": "Đồng bộ từ Gia vị Kinh Môn"
+    },
+    "fb_cust_28441333218895603": {
+      "id": "fb_cust_28441333218895603",
+      "name": "Đàn Hường",
+      "phone": "",
+      "carrier": "Khác",
+      "avatar": "https://ui-avatars.com/api/?name=%C4%90%C3%A0n%20H%C6%B0%E1%BB%9Dng&background=0284c7&color=ffffff&size=128&bold=true",
+      "fbUserPsid": "28441333218895603",
+      "fbProfileUrl": "https://www.facebook.com/search/people/?q=%C4%90%C3%A0n%20H%C6%B0%E1%BB%9Dng",
+      "fbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429692416889083/?section=messages",
+      "province": "",
+      "district": "",
+      "ward": "",
+      "detailAddress": "",
+      "fullAddress": "",
+      "totalOrders": 0,
+      "totalSpent": 0,
+      "returnRate": 0,
+      "isBlacklisted": false,
+      "notes": "Đồng bộ từ Gia vị Kinh Môn"
+    },
+    "fb_cust_28201713462821302": {
+      "id": "fb_cust_28201713462821302",
+      "name": "Hoa Ho",
+      "phone": "0908162330",
+      "carrier": "Mobifone",
+      "avatar": "https://ui-avatars.com/api/?name=Hoa%20Ho&background=0284c7&color=ffffff&size=128&bold=true",
+      "fbUserPsid": "28201713462821302",
+      "fbProfileUrl": "https://www.facebook.com/search/people/?q=Hoa%20Ho",
+      "fbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1369736609551331/?section=messages",
+      "province": "TP. Hồ Chí Minh",
+      "district": "Quận 8",
+      "ward": "Phường 4",
+      "detailAddress": "Giao 348/12 Hoàng văn Thụ P Tân sơn nhất (   cũ)",
+      "fullAddress": "Giao 348/12 Hoàng văn Thụ P Tân sơn nhất (   cũ), Phường 4, TP. Hồ Chí Minh",
+      "totalOrders": 0,
+      "totalSpent": 0,
+      "returnRate": 0,
+      "isBlacklisted": false,
+      "notes": "Đồng bộ từ Gia vị Kinh Môn"
+    },
+    "fb_cust_39474112932236859": {
+      "id": "fb_cust_39474112932236859",
+      "name": "Vo Thanh Huyền",
+      "phone": "",
+      "carrier": "Khác",
+      "avatar": "https://ui-avatars.com/api/?name=Vo%20Thanh%20Huy%E1%BB%81n&background=0284c7&color=ffffff&size=128&bold=true",
+      "fbUserPsid": "39474112932236859",
+      "fbProfileUrl": "https://www.facebook.com/search/people/?q=Vo%20Thanh%20Huy%E1%BB%81n",
+      "fbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429674383557553/?section=messages",
+      "province": "",
+      "district": "",
+      "ward": "",
+      "detailAddress": "",
+      "fullAddress": "",
+      "totalOrders": 0,
+      "totalSpent": 0,
+      "returnRate": 0,
+      "isBlacklisted": false,
+      "notes": "Đồng bộ từ Gia vị Kinh Môn"
+    },
+    "fb_cust_39529700539977879": {
+      "id": "fb_cust_39529700539977879",
+      "name": "Hop Tran Manh",
+      "phone": "",
+      "carrier": "Khác",
+      "avatar": "https://ui-avatars.com/api/?name=Hop%20Tran%20Manh&background=0284c7&color=ffffff&size=128&bold=true",
+      "fbUserPsid": "39529700539977879",
+      "fbProfileUrl": "https://www.facebook.com/search/people/?q=Hop%20Tran%20Manh",
+      "fbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429656303559361/?section=messages",
+      "province": "",
+      "district": "",
+      "ward": "",
+      "detailAddress": "",
+      "fullAddress": "",
+      "totalOrders": 0,
+      "totalSpent": 0,
+      "returnRate": 0,
+      "isBlacklisted": false,
+      "notes": "Đồng bộ từ Gia vị Kinh Môn"
+    },
+    "fb_cust_28753689647586271": {
+      "id": "fb_cust_28753689647586271",
+      "name": "Nguyễn Minh",
+      "phone": "",
+      "carrier": "Khác",
+      "avatar": "https://ui-avatars.com/api/?name=Nguy%E1%BB%85n%20Minh&background=0284c7&color=ffffff&size=128&bold=true",
+      "fbUserPsid": "28753689647586271",
+      "fbProfileUrl": "https://www.facebook.com/search/people/?q=Nguy%E1%BB%85n%20Minh",
+      "fbThreadUrl": "https://www.facebook.com/1268198526371807/inbox/1429655756892749/?section=messages",
+      "province": "",
+      "district": "",
+      "ward": "",
+      "detailAddress": "",
+      "fullAddress": "",
+      "totalOrders": 0,
+      "totalSpent": 0,
+      "returnRate": 0,
+      "isBlacklisted": false,
+      "notes": "Đồng bộ từ Gia vị Kinh Môn"
     }
   },
   "messages": {
@@ -45307,6 +45652,14 @@
         "senderName": "Gia vị Kinh Môn",
         "content": "You took over this chat from your AI agent.",
         "timestamp": "17:18"
+      },
+      {
+        "id": "m_Z6KTeHugm8sA9iXPhZ31DbnhLcFD1IUm_tO5-yka17BLjL2MOSse8Jp1weqD9ZPfy-UozW5a_q-hGd08EU-5eA",
+        "conversationId": "fb_conv_29001097439484539",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "09:56"
       }
     ],
     "fb_conv_28677075291915132": [
@@ -59195,6 +59548,14 @@
         "senderName": "Gia vị Kinh Môn",
         "content": "Your AI agent transferred this chat to you because your customer is ready to buy.",
         "timestamp": "15:46"
+      },
+      {
+        "id": "m_Gyr3lMcu5Y9z4JPSQsWoVtoq1NHgDOyVitwM6sN7qKiyP9tEFTm3BjzFecUgPWZG-120Sb81-kOCbg32OURsug",
+        "conversationId": "fb_conv_1268198526371807_28442044428770264",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "10:07"
       }
     ],
     "fb_conv_1268198526371807_29205569392403676": [
@@ -68816,6 +69177,14 @@
         "senderName": "Gia vị Kinh Môn",
         "content": "You took over this chat from your AI agent.",
         "timestamp": "09:05"
+      },
+      {
+        "id": "m_KHrVQCjpMAyc0anxajmqKYelvNj7GTrhJlqULYrtTNuWPBW3LSivlLcO6EU2Ut-IWxNTv55LUfYTLv5O_8DodA",
+        "conversationId": "fb_conv_1268198526371807_29466170766305892",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "10:18"
       }
     ],
     "fb_conv_1268198526371807_28670725422595796": [
@@ -72558,6 +72927,14 @@
         "senderName": "Gia vị Kinh Môn",
         "content": "(Tệp hoặc hình ảnh đính kèm)",
         "timestamp": "08:40"
+      },
+      {
+        "id": "m_LQ3uNEf-4Ex8DLuXtDVuU2_8Y_HKVctLwyJa3t77V4BKHNxASHABh11Q5i9q-ekXHkg_wHcbzF_jOx2DZvWXEg",
+        "conversationId": "fb_conv_1268198526371807_28978229391788428",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "10:09"
       }
     ],
     "fb_conv_1268198526371807_39958714767060873": [
@@ -72955,6 +73332,32 @@
         "senderName": "Gia vị Kinh Môn",
         "content": "(Tệp hoặc hình ảnh đính kèm)",
         "timestamp": "08:17"
+      },
+      {
+        "id": "m_DUUfs_C5l7I_KJ4fRUoe8ZJ7CirTj7VE3F7oN3gHhso1Mb_wpQFq4xSR8DTB5jDsKyagLTwJD7fI8qGajwawMA",
+        "conversationId": "fb_conv_1268198526371807_29435661192697684",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "10:10"
+      },
+      {
+        "id": "m_i1MWvThGMW7UZGk5te_pJpJ7CirTj7VE3F7oN3gHhsq_uKymwCFX9RZe7bTWWFrs0nsh6Xqzdp3RrzhW2WvVGw",
+        "conversationId": "fb_conv_1268198526371807_29435661192697684",
+        "senderType": "CUSTOMER",
+        "senderName": "Kiem Le",
+        "content": "Mua1 hành 1 tỏi mà giao 2 hộp tỏi luôn",
+        "timestamp": "10:14",
+        "detectedAddress": {
+          "original": "Mua1 hành 1 tỏi mà giao 2 hộp tỏi luôn",
+          "parsed": {
+            "detail": "Mua1 hành 1 tỏi mà giao 2 hộ",
+            "ward": "Phường tỏi luôn",
+            "district": "Quận 8",
+            "province": "TP. Hồ Chí Minh"
+          },
+          "fullText": "Mua1 hành 1 tỏi mà giao 2 hộ, Phường tỏi luôn, TP. Hồ Chí Minh"
+        }
       }
     ],
     "fb_conv_1347681951760431_780244411828716": [],
@@ -130862,7 +131265,492 @@
         "content": "Chị Trần Sáng  muốn lấy loại bột nào và hũ bao nhiêu gam để em lên đơn cho mình nhé?",
         "timestamp": "09:18"
       }
+    ],
+    "fb_conv_1268198526371807_29232401249728945": [
+      {
+        "id": "m_WSc3EHQWKb023fo4zwGnON1BZZzyBJUFlB767uMetCzDlkzc5PwiL82WpTh1cTigdDFMLEceidE4PFQ2c50YRA",
+        "conversationId": "fb_conv_1268198526371807_29232401249728945",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Thành Tuy đã trả lời tin nhắn chào mừng tự động của bạn. Để thay đổi hoặc gỡ lời chào này, hãy truy cập phần Cài đặt tin nhắn.",
+        "timestamp": "10:35"
+      },
+      {
+        "id": "m_97RTxtVatixLQHfu0QVyrN1BZZzyBJUFlB767uMetCw7KZK70YgY52adEDLIfM6pAyXpPZ5jhayQsNGtwiIgRw",
+        "conversationId": "fb_conv_1268198526371807_29232401249728945",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào anh/chị Thành,Bên em phân phối các loại bột gia vị như: hành, tỏi, nghệ, gừng, tiêu, sả, ớt. Anh/chị đang quan tâm đến loại nào để em tư vấn ạ",
+        "timestamp": "10:35"
+      },
+      {
+        "id": "m_XSAkQNQiGUZ0xwWToA5hMd1BZZzyBJUFlB767uMetCy60umlMh6hJFue0m3R4VQpgkNIP4KpGueQza62LGrO9A",
+        "conversationId": "fb_conv_1268198526371807_29232401249728945",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "10:35"
+      },
+      {
+        "id": "m_4KJDBXZBj3srtTr1De4L-d1BZZzyBJUFlB767uMetCw7DnGnR8TaYqISFyQYoiJm-hwGbxChuwqRe7IdGIuwtQ",
+        "conversationId": "fb_conv_1268198526371807_29232401249728945",
+        "senderType": "CUSTOMER",
+        "senderName": "Thành Tuy",
+        "content": "1hu nhiêu tiền shop",
+        "timestamp": "10:35"
+      },
+      {
+        "id": "m_nRcGfJzHIWKL3IoGjcrxCt1BZZzyBJUFlB767uMetCwOELLndRN5PlszmNbyto-FOjPahN3cUsMLFQcY-rq72g",
+        "conversationId": "fb_conv_1268198526371807_29232401249728945",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Tác nhân AI sẽ phản hồi.",
+        "timestamp": "10:35"
+      },
+      {
+        "id": "m_8pwZxg85qpvi91VKYT-RTd1BZZzyBJUFlB767uMetCzWhMR-jd7iAIjk7_rVOg7UW5Mv5QgOXdhDZqqLoGQyAw",
+        "conversationId": "fb_conv_1268198526371807_29232401249728945",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào chị ạ, chị vừa xem bột hành, bột tỏi bên em ạ.\nTheo bảng giá bên em thì 1 hũ như này có 2 cỡ ạ:\nLoại 100g: hành 50k, tỏi 46k, sả 42k, nghệ 42k, ớt 55k, gừng 55k, riềng 55k, tiêu 73k\nLoại 200g: hành 82k, tỏi 78k, sả 74k, nghệ 74k, ớt 88k, gừng 88k, riềng 88k, tiêu 105k\nBên em miễn ship cho đơn từ 200g trở lên, dưới 200g ship 20k ạ. Mua 5 hũ 100g giảm 20k, mua 4 hũ 200g giảm 50k ạ.\nChị đang thích loại nào để em báo chuẩn cho chị ạ?",
+        "timestamp": "10:35"
+      }
+    ],
+    "fb_conv_1268198526371807_29057104867238982": [
+      {
+        "id": "m_AuI3qRB1OZ5gf4jnzVrTEISTlO7lLc3W8IrcCm7Ml0-JE79rjQlzYV23NthhqsOPuXEZ1SCam9xbHFvgZ_BxEA",
+        "conversationId": "fb_conv_1268198526371807_29057104867238982",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Trần Huệ đã trả lời tin nhắn chào mừng tự động của bạn. Để thay đổi hoặc gỡ lời chào này, hãy truy cập phần Cài đặt tin nhắn.",
+        "timestamp": "10:24"
+      },
+      {
+        "id": "m_Fv5w3f-n2qSjZ6QsE3FFG4STlO7lLc3W8IrcCm7Ml0-FdowkMaBIo7gxyjdEfJAOE9NXhFAgMKWh9QLBjJ-b_w",
+        "conversationId": "fb_conv_1268198526371807_29057104867238982",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào anh/chị Huệ,Bên em phân phối các loại bột gia vị như: hành, tỏi, nghệ, gừng, tiêu, sả, ớt. Anh/chị đang quan tâm đến loại nào để em tư vấn ạ",
+        "timestamp": "10:24"
+      },
+      {
+        "id": "m_YRNlDRVhi3c5JRnLMvDveISTlO7lLc3W8IrcCm7Ml0-visH0wJJQbRQiFOgr5pz09Dz4CG5Uli8jbcyGVseoHQ",
+        "conversationId": "fb_conv_1268198526371807_29057104867238982",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "10:24"
+      },
+      {
+        "id": "m_Xpy-aHCxumywOOK_MrlJhISTlO7lLc3W8IrcCm7Ml0-w5xuitB39WRe_Y6ItisCPVgQK3AWTjfB1AZc8YmkN9A",
+        "conversationId": "fb_conv_1268198526371807_29057104867238982",
+        "senderType": "CUSTOMER",
+        "senderName": "Trần Huệ",
+        "content": "Cho giá hành  tơi",
+        "timestamp": "10:24"
+      },
+      {
+        "id": "m_JDv3Yjs99QVarQcHegfLx4STlO7lLc3W8IrcCm7Ml08rnSQE49tQYXFj1CSUKthUbZwA0sT2iIPfkyz759MraQ",
+        "conversationId": "fb_conv_1268198526371807_29057104867238982",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Tác nhân AI sẽ phản hồi.",
+        "timestamp": "10:24"
+      },
+      {
+        "id": "m_zmbynt5UohT9Id62XWyUa4STlO7lLc3W8IrcCm7Ml0-VGGZjwmPzJuFDvv8-S9eAT-3TtRtV9uy5GnPDicjDQg",
+        "conversationId": "fb_conv_1268198526371807_29057104867238982",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào chị ạ.\nChị đang hỏi bột hành và bột tỏi như trong quảng cáo chị vừa xem đúng không ạ?\nBên em có ạ:\nBột hành 100g là 50.000đ, hũ 200g là 82.000đ\nBột tỏi 100g là 46.000đ, hũ 200g là 78.000đ\nBột mịn thơm, dùng ướp thịt chiên xào rất tiện, bảo quản được lâu ạ.\nChị muốn lấy loại 100g hay 200g để em báo thêm ưu đãi cho chị ạ?",
+        "timestamp": "10:24"
+      }
+    ],
+    "fb_conv_1268198526371807_28538846952409149": [
+      {
+        "id": "m_QLsy0CLGMqRjNped-Xny_PyJ5jq2NvBigujQh-W7m1rdipo9xheut_ZgsEclo6ZKGWAseI5_99nPsuVzO_guCg",
+        "conversationId": "fb_conv_1268198526371807_28538846952409149",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Lan Hong đã trả lời tin nhắn chào mừng tự động của bạn. Để thay đổi hoặc gỡ lời chào này, hãy truy cập phần Cài đặt tin nhắn.",
+        "timestamp": "12:43"
+      },
+      {
+        "id": "m_kmbW2W6QAGi9ylpS49GFMPyJ5jq2NvBigujQh-W7m1r7LdhJHi1SDa89PwpPQcrlbL7C--ayZDV7TudHRuITVQ",
+        "conversationId": "fb_conv_1268198526371807_28538846952409149",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào anh/chị Lan,Bên em phân phối các loại bột gia vị như: hành, tỏi, nghệ, gừng, tiêu, sả, ớt. Anh/chị đang quan tâm đến loại nào để em tư vấn ạ",
+        "timestamp": "12:43"
+      },
+      {
+        "id": "m_MGfZ5uzgroPxS_a1A2biz_yJ5jq2NvBigujQh-W7m1p7sazATAkJ2WZMw0_uLwD_3xfxj2vGXEpt1Oy1Zv-vng",
+        "conversationId": "fb_conv_1268198526371807_28538846952409149",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "12:43"
+      },
+      {
+        "id": "m_pNl1G9rS2BXkJKYFeN79w_yJ5jq2NvBigujQh-W7m1o1WCkyfK2QaBVux5E37CXfaNTzLdfPvq7Dab6kUL1o2g",
+        "conversationId": "fb_conv_1268198526371807_28538846952409149",
+        "senderType": "CUSTOMER",
+        "senderName": "Lan Hong",
+        "content": "Xin gía bột tỏi",
+        "timestamp": "12:43"
+      },
+      {
+        "id": "m_Zd9BOPs1EUIU75P2_Wml4fyJ5jq2NvBigujQh-W7m1pBTOY7Ouum2p1dHSIQEmQ0AtFCLVVmKdwLC564S-sZxQ",
+        "conversationId": "fb_conv_1268198526371807_28538846952409149",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Tác nhân AI sẽ phản hồi.",
+        "timestamp": "12:43"
+      },
+      {
+        "id": "m_eiumF00PO1kT6fp9AizjlvyJ5jq2NvBigujQh-W7m1qM7PNk_bLA6WAHVMVRcrkjHuYEKwFAaBWIj8GwXzljSw",
+        "conversationId": "fb_conv_1268198526371807_28538846952409149",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào chị ạ, chị Lan quan tâm bột tỏi trong video quảng cáo đúng không ạ.\nDạ bột tỏi bên em giá là:\n- Hũ 100g: 46.000đ\n- Hũ 200g: 78.000đ\nĐơn từ 200g bên em miễn phí ship, đơn 100g phí ship 20.000đ ạ. Chị muốn lấy loại 100g hay 200g để em tư vấn thêm cho mình ạ.",
+        "timestamp": "12:43"
+      },
+      {
+        "id": "m_Ahuh64nFMmr6viyHbaeXbfyJ5jq2NvBigujQh-W7m1qGwmcSxID7dwucy75fscGIHCjFmkocNZXNTrp3zgoMRQ",
+        "conversationId": "fb_conv_1268198526371807_28538846952409149",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ bột tỏi bên em làm từ tỏi tươi sấy khô nghiền mịn không pha phụ gia nên vẫn thơm mà đỡ hăng hơn tỏi tươi, hũ 100g dùng tẩm ướp chiên xào được gần 2 tháng, hạn dùng 12 tháng và sau khi mở chị để ngăn mát tủ lạnh cho bột luôn tơi mịn, đơn từ 200g bên em miễn ship nên nhiều chị lấy hũ 200g cho tiện hơn, chị định dùng cho gia đình khoảng bao lâu để em nhẩm lượng vừa đủ ạ",
+        "timestamp": "13:44"
+      },
+      {
+        "id": "m_no2jaY3uvxcRnlW0vrb9t_yJ5jq2NvBigujQh-W7m1pmX1GbcnxgOcwn4uIGomNpj8qc1in1Jr8IKVD1fNbOlA",
+        "conversationId": "fb_conv_1268198526371807_28538846952409149",
+        "senderType": "CUSTOMER",
+        "senderName": "Lan Hong",
+        "content": "1hu  tỏi 78k muễn ship hả shop",
+        "timestamp": "10:23"
+      },
+      {
+        "id": "m_I2lyyl54WIvH7lRXfThbSPyJ5jq2NvBigujQh-W7m1qHAxBWT8GQCNZf0xXW1aLQqQC6UsgqMeXhErKpaAvj8w",
+        "conversationId": "fb_conv_1268198526371807_28538846952409149",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ đúng rồi chị ạ, 1 hũ bột tỏi 200g giá 78.000đ là được miễn phí ship rồi, đơn từ 200g bên em không tính ship ạ.\nChị cho em hỏi thêm, mình mua bột tỏi về để tẩm ướp, chiên xào hay dùng hằng ngày để em ghi chú đơn cho vừa ạ.",
+        "timestamp": "10:23"
+      }
+    ],
+    "fb_conv_1268198526371807_28441333218895603": [
+      {
+        "id": "m_s7J0VKi5l4uUJuIlCu4N2lsIgJdvx72peFfmxFfPf6FturBP0DPgljqz2n8T19VOuJ7FKEMqNJl6RKIetw2UXQ",
+        "conversationId": "fb_conv_1268198526371807_28441333218895603",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Bạn đang phản hồi bình luận của người dùng về bài viết trên Trang của mình. Xem bình luận.(https://facebook.com/story.php?story_fbid=pfbid02UgA1EJ74TvoC4Ldx2G7Q2LUQp6sfe6u8BFEhqWtJT9CppUn7jVupSsASYnE3juCHl&id=61592467809367&comment_id=30402811032642185&comment_gqlid=Y29tbWVudDoxMjIxMTI0ODU4Mjk0MTU1OTNfMzA0MDI4MTEwMzI2NDIxODU%3D)",
+        "timestamp": "10:22"
+      },
+      {
+        "id": "m_2d7IbjUZ-DG1LKacrh5IxVsIgJdvx72peFfmxFfPf6HUdBCCzUDsfAlN82T1qA42tDkqgTnrmciKjt48m7EzMQ",
+        "conversationId": "fb_conv_1268198526371807_28441333218895603",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Bên em phân phối các loại bột gia vị như: hành, tỏi, nghệ, gừng, tiêu, riềng, sả, ớt. Anh/chị đang quan tâm đến loại nào để em tư vấn ạ.",
+        "timestamp": "10:22"
+      },
+      {
+        "id": "m_Uz0O1YOnQvuqZfAhrdF4_lsIgJdvx72peFfmxFfPf6FE8uPOBnprtU3CbPXgyecSBmCuBABsoPyEEJ3QmMvMrg",
+        "conversationId": "fb_conv_1268198526371807_28441333218895603",
+        "senderType": "CUSTOMER",
+        "senderName": "Đàn Hường",
+        "content": "Giâ sao shi",
+        "timestamp": "10:23"
+      },
+      {
+        "id": "m_e8yPAAMWjUc65YoXSz-kFlsIgJdvx72peFfmxFfPf6FlKlqkr5Ry6biELXENxAPr0gypkHR2d9TqCjChHnDmLw",
+        "conversationId": "fb_conv_1268198526371807_28441333218895603",
+        "senderType": "CUSTOMER",
+        "senderName": "Đàn Hường",
+        "content": "Shop",
+        "timestamp": "10:23"
+      }
+    ],
+    "fb_conv_1268198526371807_28201713462821302": [
+      {
+        "id": "m_xLHfLlB4KfMTG6kqAXwpF9a74CY-0venNP-mOssFQkYFo0qw6XIjTuKI7-bVwBl29LB6bgjnNrZs6H0NPzgSAQ",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Hoa Ho đã trả lời tin nhắn chào mừng tự động của bạn. Để thay đổi hoặc gỡ lời chào này, hãy truy cập phần Cài đặt tin nhắn.",
+        "timestamp": "16:40"
+      },
+      {
+        "id": "m_VKo2rfWP8QrkCm3q07cSFda74CY-0venNP-mOssFQkYJY87eqAuI_evZzO4loUdS8rU1XD_qCS61JORAQZunjg",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào anh/chị Hoa,Bên em phân phối các loại bột gia vị như: hành, tỏi, nghệ, gừng, tiêu, sả, ớt. Anh/chị đang quan tâm đến loại nào để em tư vấn ạ",
+        "timestamp": "16:40"
+      },
+      {
+        "id": "m_Hv-IGZ4ElQf5dHLUtYZL0da74CY-0venNP-mOssFQkYcuXaDHvLYlGMB3yK4JGfy-qKoHQsCJoopOPCTKzb-rQ",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Xin chào Hoa! Bạn có thắc mắc nào cần trao đổi thêm với chúng tôi không?",
+        "timestamp": "16:40"
+      },
+      {
+        "id": "m_UNOUlpn_VGspxtHHhiESi9a74CY-0venNP-mOssFQkaPAhA3-9FSBu6EKfwCF48p52GTioL7gjyfqAhEalqaSA",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "CUSTOMER",
+        "senderName": "Hoa Ho",
+        "content": "Tôi muốn mua....",
+        "timestamp": "16:40"
+      },
+      {
+        "id": "m_maX8ghYIi67-uWhI-fQUvNa74CY-0venNP-mOssFQkbNjEtOUJdqVpNkVtAvr_W93cGKhNSSoIvPtpSDB3cNbw",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Tác nhân AI sẽ phản hồi.",
+        "timestamp": "16:41"
+      },
+      {
+        "id": "m_z-Wo9ZM0k5Wqi5J-W58LJNa74CY-0venNP-mOssFQkYdQpO7APiBBIC_ZhUW6cftdfXV6-YjdZhqIuubCHAPRw",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào chị Hoa ạ.\nChị đang muốn mua các loại bột gia vị bên em đúng không ạ? Theo như chị vừa xem thì bên em có bột hành và bột tỏi rất thơm và tiện lợi ạ.\nHiện tại bên em đang có các loại bột gia vị sau:\nBột hành: 100g - 50.000đ, 200g - 82.000đ\nBột tỏi: 100g - 46.000đ, 200g - 78.000đ\nBột sả: 100g - 42.000đ, 200g - 74.000đ\nBột nghệ: 100g - 42.000đ, 200g - 74.000đ\nBột ớt: 100g - 55.000đ, 200g - 88.000đ\nBột gừng: 100g - 55.000đ, 200g - 88.000đ\nBột riềng: 100g - 55.000đ, 200g - 88.000đ\nBột tiêu: 100g - 73.000đ, 200g - 105.000đ\nBên em đang có ưu đãi:\n- Mua từ 5 hũ 100g được giảm 20.000đ.\n- Mua từ 4 hũ 200g được giảm 50.000đ.\n- Miễn phí vận chuyển cho đơn hàng từ 200g trở lên. Với đơn dưới 200g thì phí ship là 20.000đ ạ.\nChị đang quan tâm bột hành, bột tỏi hay loại nào khác để em tư vấn cho chị ạ?",
+        "timestamp": "16:41"
+      },
+      {
+        "id": "m_AU2kXnXjMLvybHw2_817bNa74CY-0venNP-mOssFQkbKatobY86i3T-fhCP7IaWm_Qh48IFxLMOyqq6J2UTl3w",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ chị ơi, nếu mới dùng lần đầu thì chị có thể lấy hũ 100g dùng thử trước cũng được ạ. Bột hành với bột tỏi dùng để kho, xào hay ướp thịt đều tiện. Nhà chị thường dùng hành tỏi cho món kho hay món xào nhiều hơn ạ?",
+        "timestamp": "17:41"
+      },
+      {
+        "id": "m_Ks_gOdifOBeLr5RVEc9jX9a74CY-0venNP-mOssFQkYamH3anIeVHFiSJMltbsWpTmvVJA7c-bvNGXgUY9adWg",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Hoa Ho đã trả lời tin nhắn chào mừng tự động của bạn. Để thay đổi hoặc gỡ lời chào này, hãy truy cập phần Cài đặt tin nhắn.",
+        "timestamp": "10:11"
+      },
+      {
+        "id": "m_wFEdd3O_8UIOhoTDBaSZj9a74CY-0venNP-mOssFQkbSbwzMnJ61-vAJhxdv-Ocdryme3StJ3qeWlA3cwQMWww",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào anh/chị Hoa,Bên em phân phối các loại bột gia vị như: hành, tỏi, nghệ, gừng, tiêu, sả, ớt. Anh/chị đang quan tâm đến loại nào để em tư vấn ạ",
+        "timestamp": "10:11"
+      },
+      {
+        "id": "m_H4ewAd0ASWNSjZXVOfUBzda74CY-0venNP-mOssFQkZuG7TIRRpyuZ4CdtFUZqHblR9w82VqhobcOfOD5biQZg",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "10:11"
+      },
+      {
+        "id": "m_mERKeLrgs4QU_p-ls6kyRda74CY-0venNP-mOssFQkbZRKsEhhSDfYMx7Ky8bAza9zvDHeRZmptvuGUl-CLbDg",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "CUSTOMER",
+        "senderName": "Hoa Ho",
+        "content": "Chị mua:\nBột hành : hủ 100gr-2 hủ\nBột tỏi: hủ 100gr- 2 hủ\nBột sả: hủ 100gr- 1 hủ\nBột gừng : hủ 100gr- 1 hủ.",
+        "timestamp": "10:11"
+      },
+      {
+        "id": "m_PKElW7yyNtQ8uq4YtRNPjda74CY-0venNP-mOssFQka2SadnQM5b2M7yBRjrzKpEsILeaAOfnvkkhprBcEMCpg",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "CUSTOMER",
+        "senderName": "Hoa Ho",
+        "content": "Chị Hoa 0908162330",
+        "timestamp": "10:11",
+        "detectedPhones": [
+          "0908162330"
+        ]
+      },
+      {
+        "id": "m_n749v19fZEejfghKTDPkmta74CY-0venNP-mOssFQkbz1iwnBk4KrYs2aFIXnhlq9nzZ7bEA0tqtYH73tk83JA",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào chị ạ, em đã nhận đơn chị vừa chọn từ quảng cáo bột hành bột tỏi ạ.\nChị đặt:\n- Bột hành 100g x2 = 100.000đ\n- Bột tỏi 100g x2 = 92.000đ\n- Bột sả 100g x1 = 42.000đ\n- Bột gừng 100g x1 = 55.000đ\nTổng 289.000đ, chị được giảm 20.000đ vì mua 6 hũ 100g, còn 269.000đ và được miễn phí ship vì đơn trên 200g ạ.\nChị cho em xin địa chỉ, số điện thoại và mình dùng để nấu ăn gia đình hay cho quán để em ghi đơn cho chuẩn ạ?",
+        "timestamp": "10:12"
+      },
+      {
+        "id": "m_a5wJYSEL33Pw2coF_hCvHda74CY-0venNP-mOssFQkYF77Z_WQmiLJqG7vWN5BRduj3j_7cEmyNAh_OeELkctw",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em nhận số của chị Hoa là 0908162330 rồi ạ.\nĐơn 6 hũ 100g của chị còn 269.000đ sau khi giảm 20.000đ và được miễn phí ship ạ.\nChị cho em xin địa chỉ gửi hàng với ạ, em ghi lại để gửi cho chị cho nhanh ạ.",
+        "timestamp": "10:12"
+      },
+      {
+        "id": "m_BEHaAZMpe7rV0wKbBpVC5ta74CY-0venNP-mOssFQkaX6bpQxiLS90eP_qaGDXxd96dpF8TyEgIXfKCas1nZ2A",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "CUSTOMER",
+        "senderName": "Hoa Ho",
+        "content": "Giao 348/12 Hoàng văn Thụ P Tân sơn nhất TpHCM( P4 Q Tân bình cũ)",
+        "timestamp": "10:13",
+        "detectedAddress": {
+          "original": "Giao 348/12 Hoàng văn Thụ P Tân sơn nhất TpHCM( P4 Q Tân bình cũ)",
+          "parsed": {
+            "detail": "Giao 348/12 Hoàng văn Thụ P Tân sơn nhất (   cũ)",
+            "ward": "Phường 4",
+            "district": "Quận 8",
+            "province": "TP. Hồ Chí Minh"
+          },
+          "fullText": "Giao 348/12 Hoàng văn Thụ P Tân sơn nhất (   cũ), Phường 4, TP. Hồ Chí Minh"
+        }
+      },
+      {
+        "id": "m_x70ToN8CuWi7Ov27OSa-Jda74CY-0venNP-mOssFQkZWofO0swCssfm4OCtS2DYord-yXYEPN2viMrRTkYKCHg",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ đơn của chị Hoa em đã ghi nhận ạ.\n- 2 hũ bột hành 100g\n- 2 hũ bột tỏi 100g\n- 1 hũ bột sả 100g\n- 1 hũ bột gừng 100g\nTổng 289.000đ, giảm 20.000đ còn 269.000đ, miễn phí ship ạ.\nĐịa chỉ giao: 348/12 Hoàng Văn Thụ, P. Tân Sơn Nhất, TpHCM (P4 Q. Tân Bình cũ) - SĐT 0908162330\nChị để ý điện thoại giúp em: khu vực TpHCM giao 3-4 ngày, shipper sẽ gọi trước khi giao ạ.\nKhi nhận bột, chị bảo quản nơi thoáng mát, tránh ánh nắng trực tiếp và khu vực ẩm. Riêng bột hành và bột tỏi nên bảo quản trong ngăn mát tủ lạnh sau khi mở để bột luôn tơi mịn.\nEm cảm ơn chị đã ủng hộ shop ạ.",
+        "timestamp": "10:13"
+      },
+      {
+        "id": "m_VassG9apzqHMyqbr_c6JT9a74CY-0venNP-mOssFQkZFRTWHoskqsfNc1kACGtly3NMTEIGy7PSiq_OKKIkalA",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Your AI agent transferred this chat to you because your customer is ready to buy.",
+        "timestamp": "10:13"
+      },
+      {
+        "id": "m_yrKeXtP34uDLZwA_rre_dta74CY-0venNP-mOssFQkaZPnjuCJb5SXMw8Q_1uTAnUKqu2-IDeA940axCfwU-0g",
+        "conversationId": "fb_conv_1268198526371807_28201713462821302",
+        "senderType": "CUSTOMER",
+        "senderName": "Hoa Ho",
+        "content": "Gọi trước khi giao dùm chị!\nCho chị sp mới nha! Chị mua lần đầu phải ok nha!",
+        "timestamp": "10:14"
+      }
+    ],
+    "fb_conv_1268198526371807_39474112932236859": [
+      {
+        "id": "m_4Sf4eG4BrblPDbdYrJHRpeoI2Yjcz2eRFAU7aXZ_Tgdy-lcpNK3lt2kcOAOz-50PBw1Z3mwJzCewl8djlGR93g",
+        "conversationId": "fb_conv_1268198526371807_39474112932236859",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Bạn đang phản hồi bình luận của người dùng về bài viết trên Trang của mình. Xem bình luận.(https://facebook.com/story.php?story_fbid=pfbid02UgA1EJ74TvoC4Ldx2G7Q2LUQp6sfe6u8BFEhqWtJT9CppUn7jVupSsASYnE3juCHl&id=61592467809367&post_id=61592467809367_pfbid02UgA1EJ74TvoC4Ldx2G7Q2LUQp6sfe6u8BFEhqWtJT9CppUn7jVupSsASYnE3juCHl&comment_id=1698302448378658)",
+        "timestamp": "10:09"
+      },
+      {
+        "id": "m_9XYc9zd9LMS7VG5g9u5EG-oI2Yjcz2eRFAU7aXZ_Tgf7CC50fsfE1bi-IX5YI1z_xOJtjqqrhdsfWZ0mKD2Inw",
+        "conversationId": "fb_conv_1268198526371807_39474112932236859",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào anh/chị. Bên em phân phối các loại bột gia vị như: hành, tỏi, nghệ, gừng, tiêu, sả, ớt. Anh/chị đang quan tâm đến loại nào để em tư vấn ạ?",
+        "timestamp": "10:09"
+      },
+      {
+        "id": "m_hptbpjmIhh6-vLlN7hSDGeoI2Yjcz2eRFAU7aXZ_Tgd6UcwvgveithevSCc34suIsJu-2yOhQ4wDUhiYcTJ7zg",
+        "conversationId": "fb_conv_1268198526371807_39474112932236859",
+        "senderType": "CUSTOMER",
+        "senderName": "Vo Thanh Huyền",
+        "content": "Các loai bột",
+        "timestamp": "10:10"
+      },
+      {
+        "id": "m_dhzIoQAPexuba0efn5tjreoI2Yjcz2eRFAU7aXZ_TgeSwaqDt0H4dGPQqfvb0FD-11vt8dqOgYOH2zKSKRbq5w",
+        "conversationId": "fb_conv_1268198526371807_39474112932236859",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ bên em đang phân phối các loại bột gia vị như:\r\n*   *Bột hành*: 100g - *50.000đ*, 200g - *82.000đ*\r\n*   *Bột tỏi*: 100g - *46.000đ*, 200g - *78.000đ*\r\n*   *Bột ớt*: 100g - *55.000đ*, 200g - *88.000đ*\r\n*   *Bột sả*: 100g - *42.000đ*, 200g - *74.000đ*\r\n*   *Bột nghệ*: 100g - *42.000đ*, 200g - *74.000đ*\r\n*   *Bột gừng*: 100g - *55.000đ*, 200g - *88.000đ*\r\n*   *Bột riềng*: 100g - *55.000đ*, 200g - *88.000đ*\r\n*   *Bột tiêu*: 100g - *73.000đ*, 200g - *105.000đ*\r\n*Ưu đãi đặc biệt:*\r\n*   Mua từ 5 loại 100g khác nhau: *giảm 20.000đ*.\r\n*   Mua từ 4 loại 200g khác nhau: *giảm 50.000đ*.\r\n*   Miễn phí vận chuyển cho đơn hàng từ 200g trở lên. Đơn 100g phí ship là *20.000đ* ạ.\r\nChị muốn lấy loại bột nào và hũ bao nhiêu gam để em lên đơn cho mình nhé?",
+        "timestamp": "10:10"
+      },
+      {
+        "id": "m_H0IHQWWnamql4rn4pS_WaOoI2Yjcz2eRFAU7aXZ_Tgc7Cg3_wrL-pLYnTGsBsr6v3iqzvvMNFjQv69sNZe3fIg",
+        "conversationId": "fb_conv_1268198526371807_39474112932236859",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Tác nhân AI sẽ phản hồi.",
+        "timestamp": "10:11"
+      }
+    ],
+    "fb_conv_1268198526371807_39529700539977879": [
+      {
+        "id": "m_NeMs-3QQSLWGhWmIpEqMu2DMc_kLoxrGmsZW7i-uE8vDlzfgm7cgqmrqzACIQQJdt1C8q3MfhTgpmIPeJeb9mw",
+        "conversationId": "fb_conv_1268198526371807_39529700539977879",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Hop Tran Manh đã trả lời tin nhắn chào mừng tự động của bạn. Để thay đổi hoặc gỡ lời chào này, hãy truy cập phần Cài đặt tin nhắn.",
+        "timestamp": "10:02"
+      },
+      {
+        "id": "m_NI0hReLQEG0x8s-FQ51HgGDMc_kLoxrGmsZW7i-uE8sfgD7By2WRNPwBf2U3llPN2EPGYr0y3iAWnLDcvgZWRQ",
+        "conversationId": "fb_conv_1268198526371807_39529700539977879",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào anh/chị Hop,Bên em phân phối các loại bột gia vị như: hành, tỏi, nghệ, gừng, tiêu, sả, ớt. Anh/chị đang quan tâm đến loại nào để em tư vấn ạ",
+        "timestamp": "10:02"
+      },
+      {
+        "id": "m_6KD62sVB3OaXhR43R4CxK2DMc_kLoxrGmsZW7i-uE8sv-qTzvs8Saer56Xv2YRyoENF6UjwiFJeAupUh0owBew",
+        "conversationId": "fb_conv_1268198526371807_39529700539977879",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "(Tệp hoặc hình ảnh đính kèm)",
+        "timestamp": "10:02"
+      },
+      {
+        "id": "m_-q4GWkpUrmeVMFmCpDKKFGDMc_kLoxrGmsZW7i-uE8uuyKdn_7dCiez_wMemw6J7nhy1X5n5iBstBbHcCKhZBw",
+        "conversationId": "fb_conv_1268198526371807_39529700539977879",
+        "senderType": "CUSTOMER",
+        "senderName": "Hop Tran Manh",
+        "content": "Giá sao",
+        "timestamp": "10:02"
+      },
+      {
+        "id": "m_X4RM1kRNm7mDr8sNh6fIJmDMc_kLoxrGmsZW7i-uE8u85sRynLRPnwOh1vitCSH67ZZ0cmhzTgxRjB2G6C60kw",
+        "conversationId": "fb_conv_1268198526371807_39529700539977879",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Tác nhân AI sẽ phản hồi.",
+        "timestamp": "10:02"
+      },
+      {
+        "id": "m_0cnP0D8QGEexLR9eC32FlGDMc_kLoxrGmsZW7i-uE8u2QsGM2LgA8Lg3u7mK1c_SNPrWCQyfssa3kxhlOAPCqA",
+        "conversationId": "fb_conv_1268198526371807_39529700539977879",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào chị ạ, chị vừa xem bột hành và bột tỏi trong video ạ.\nTheo bảng giá bên em: bột hành 100g 50.000đ, 200g 82.000đ; bột tỏi 100g 46.000đ, 200g 78.000đ; bột sả, nghệ 100g 42.000đ, 200g 74.000đ; bột ớt, gừng, riềng 100g 55.000đ, 200g 88.000đ; bột tiêu 100g 73.000đ, 200g 105.000đ. Đơn từ 200g bên em miễn ship, đơn 100g ship 20.000đ, mua 5 hũ 100g giảm 20.000đ, mua 4 hũ 200g giảm 50.000đ ạ.\nChị đang thích loại nào để em tư vấn kỹ hơn ạ?",
+        "timestamp": "10:02"
+      }
+    ],
+    "fb_conv_1268198526371807_28753689647586271": [
+      {
+        "id": "m_Thm4ocNCvX8IxLGo6PMmdq-WwpiYdxWCRitJiZJyHtoTKbPmGwJmrFNp8Mvd2fPPSbAFnH58VA32_zODG-Dq_A",
+        "conversationId": "fb_conv_1268198526371807_28753689647586271",
+        "senderType": "CUSTOMER",
+        "senderName": "Nguyễn Minh",
+        "content": "Xin giá 1 hành 2 tỏi",
+        "timestamp": "10:01"
+      },
+      {
+        "id": "m_dTPHOX5DxTINcOrB0fnN1a-WwpiYdxWCRitJiZJyHtp8Xcw7-px5NTpSHxuSBCBxVrp8UV7tn5h3B48SFgXMFg",
+        "conversationId": "fb_conv_1268198526371807_28753689647586271",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Tác nhân AI sẽ phản hồi.",
+        "timestamp": "10:01"
+      },
+      {
+        "id": "m_JmSotmCTxtP675DGmCWPmq-WwpiYdxWCRitJiZJyHtqclSmBs73z1BbOnGTFCVYZqR8gNMJA-RA8hIYW_St32Q",
+        "conversationId": "fb_conv_1268198526371807_28753689647586271",
+        "senderType": "AGENT",
+        "senderName": "Gia vị Kinh Môn",
+        "content": "Dạ em chào chị ạ, chị bấm từ quảng cáo bột hành bột tỏi nên em báo giá theo catalog bên em luôn ạ: bột hành 100g 50.000đ, 200g 82.000đ và bột tỏi 100g 46.000đ, 200g 78.000đ.\nNếu chị lấy 1 hành 2 tỏi loại 100g là 142.000đ, loại 200g là 238.000đ, đơn từ 200g bên em miễn phí vận chuyển còn đơn 100g phí ship 20.000đ ạ.\nChị muốn lấy loại 100g hay 200g để em tính chính xác cho chị ạ?",
+        "timestamp": "10:02"
+      }
     ]
   },
-  "lastSyncedAt": "2026-10-27T02:49:12.883Z"
+  "lastSyncedAt": "2026-10-27T04:00:00.048Z"
 }

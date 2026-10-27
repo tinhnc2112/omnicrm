@@ -39,5 +39,9 @@
       "connectedAt": "2026-10-27T01:59:38.639Z",
       "isActive": true
     }
-  ]
+  ],
+  "facebookCookie": "datr=plm6aezfxEASqQRd67i_-kRv; sb=x1q6aT6eKNIsfKtwan0EgTjx; ps_l=1; ps_n=1; locale=vi_VN; c_user=100076706333191; xs=40%3AdVR4XtY2Vs53Jw%3A2%3A1792579982%3A-1%3A-1%3A%3AAcx-JUy_3envAo_6SC805LeC8VA8VjOLPHgqHS6Gj1M; wd=1912x475; fr=1HziicJdWZiBVJzht.AWewor1gMRojwxFNMS10E8jWjtQcIcqPeMf0DbyzNHNioFkxGqY.Bq4BNV..AAA.0.0.Bq4B2r.AWeyR1wIERMlyarnV7-xutFC-jE; presence=C%7B%22t3%22%3A%5B%5D%2C%22utc3%22%3A1793072564712%2C%22v%22%3A1%7D",
+  "facebookAdminUid": "100076706333191",
+  "facebookAdminName": "Quản trị viên Facebook",
+  "facebookCookieUpdatedAt": "2026-10-27T03:45:02.609Z"
 }

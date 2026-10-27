@@ -46,12 +46,32 @@ export async function POST(req: Request) {
       threadId: inputThreadId,
       customerPsid,
       customerName,
+      directProfileUrl,
+      globalUid: inputGlobalUid,
     } = await req.json();
 
-    const cleanName = (customerName || "").trim() || "Khách Hàng Facebook";
-    const searchUrl = `https://www.facebook.com/search/people/?q=${encodeURIComponent(cleanName)}`;
-
     const store = getMessagesStore();
+
+    // 0. Nếu Client đã giải mã được qua Extension và gửi lên để lưu vĩnh viễn
+    if (directProfileUrl && customerId) {
+      if (store.customers?.[customerId]) {
+        store.customers[customerId].fbProfileUrl = directProfileUrl;
+        if (inputGlobalUid) store.customers[customerId].fbGlobalUid = inputGlobalUid;
+      }
+      if (store.conversations) {
+        const convs = store.conversations.filter((c: any) => c.customerId === customerId);
+        for (const c of convs) {
+          c.customerFbProfileUrl = directProfileUrl;
+        }
+      }
+      saveMessagesStore(store);
+      return NextResponse.json({
+        ok: true,
+        profileUrl: directProfileUrl,
+        globalUid: inputGlobalUid || null,
+        source: "saved_from_extension",
+      });
+    }
     const existingCustomer = customerId ? store.customers?.[customerId] : null;
 
     // 1. Nếu khách đã có link trực tiếp hợp lệ (không phải link tìm kiếm và không phải dãy số PSID lỗi)

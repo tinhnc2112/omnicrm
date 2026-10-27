@@ -43,6 +43,30 @@ export default function SettingsPage() {
   const [isCarrierModalOpen, setIsCarrierModalOpen] = useState(false);
   const [selectedCarrierToConfig, setSelectedCarrierToConfig] = useState<CarrierProvider>("GHN");
   const [copiedFbWebhook, setCopiedFbWebhook] = useState(false);
+  const [isExtensionDetected, setIsExtensionDetected] = useState(false);
+  const [copiedExtensionPath, setCopiedExtensionPath] = useState(false);
+
+  const checkExtension = () => {
+    if (typeof window !== "undefined") {
+      window.postMessage({ type: "CHECK_EXTENSION_VERSION" }, "*");
+    }
+  };
+
+  useEffect(() => {
+    const handler = (e: MessageEvent) => {
+      if (e.source !== window || !e.data) return;
+      if (e.data.type === "EXTENSION_LOADED" || e.data.type === "EXTENSION_VERSION") {
+        setIsExtensionDetected(true);
+      }
+    };
+    window.addEventListener("message", handler);
+    checkExtension();
+    const t = setInterval(checkExtension, 3000);
+    return () => {
+      window.removeEventListener("message", handler);
+      clearInterval(t);
+    };
+  }, []);
 
   // Meta Direct Token & Multi-Page State
   const [fbPageToken, setFbPageToken] = useState("");
@@ -888,6 +912,80 @@ export default function SettingsPage() {
                       </div>
                     </div>
                   )}
+                </div>
+
+                {/* 5. TIỆN ÍCH FB CRM PROFILE HELPER (MỞ TRANG CÁ NHÂN NHƯ PANCAKE V2) */}
+                <div className="p-4 border border-zinc-200/80 rounded-xl bg-white space-y-3.5 shadow-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <h3 className="font-semibold text-xs text-zinc-900">
+                          Tiện Ích Trình Duyệt: FB CRM Profile Helper (Phương án 1)
+                        </h3>
+                        {isExtensionDetected ? (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center space-x-1">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            <span>✓ Đang hoạt động trên trình duyệt</span>
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 flex items-center space-x-1">
+                            <AlertCircle className="w-3 h-3 text-amber-600" />
+                            <span>Chưa nạp vào trình duyệt</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Tiện ích mở rộng chạy trên Microsoft Edge / Google Chrome, cho phép click avatar mở thẳng Facebook cá nhân trong 0.5s y hệt Pancake v2.
+                      </p>
+                    </div>
+
+                    <button
+                      onClick={checkExtension}
+                      className="px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 rounded-lg active:scale-[0.98] transition-all cursor-pointer shrink-0 flex items-center space-x-1"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Kiểm tra lại</span>
+                    </button>
+                  </div>
+
+                  <div className="bg-zinc-50 border border-zinc-200/80 rounded-lg p-3 text-xs space-y-2">
+                    <div className="font-semibold text-zinc-800">
+                      Hướng dẫn nạp tiện ích vào trình duyệt Edge / Chrome (Chỉ làm 1 lần duy nhất):
+                    </div>
+                    <ol className="list-decimal list-inside space-y-1.5 text-zinc-600 leading-relaxed">
+                      <li>
+                        Mở tab mới trên trình duyệt, gõ:{" "}
+                        <code className="px-1.5 py-0.5 bg-zinc-200/80 text-zinc-800 rounded font-mono">edge://extensions</code>{" "}
+                        (hoặc <code className="px-1.5 py-0.5 bg-zinc-200/80 text-zinc-800 rounded font-mono">chrome://extensions</code> nếu dùng Chrome).
+                      </li>
+                      <li>
+                        Bật công tắc <strong>&quot;Chế độ dành cho nhà phát triển&quot; (Developer mode)</strong> ở góc trái màn hình.
+                      </li>
+                      <li>
+                        Bấm nút <strong>&quot;Tải phần mở rộng đã giải nén&quot; (Load unpacked)</strong> và chọn thư mục tiện ích:
+                      </li>
+                    </ol>
+
+                    <div className="flex items-center space-x-2 pt-1">
+                      <input
+                        type="text"
+                        readOnly
+                        value="C:\Users\tinhn\Desktop\FB CRM\extension"
+                        className="flex-1 p-2 bg-white border border-zinc-200 rounded-lg text-xs font-mono text-zinc-800 select-all"
+                      />
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText("C:\\Users\\tinhn\\Desktop\\FB CRM\\extension");
+                          setCopiedExtensionPath(true);
+                          setTimeout(() => setCopiedExtensionPath(false), 2000);
+                        }}
+                        className="px-3 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg text-xs font-semibold flex items-center space-x-1 shrink-0 cursor-pointer active:scale-[0.98] transition-all"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{copiedExtensionPath ? "✓ Đã chép đường dẫn!" : "Sao chép đường dẫn"}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
