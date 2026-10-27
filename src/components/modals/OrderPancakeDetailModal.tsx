@@ -136,8 +136,7 @@ export function OrderPancakeDetailModal({
     setReceiverPhone(order.receiverPhone || order.customerPhone || "");
     setDetailAddress(order.detailAddress || order.customerAddress || order.fullAddress || "");
     setProvinceDistrictWard(
-      [order.province, order.district, order.ward].filter(Boolean).join(", ") ||
-        "Hà Nội, Quận Thanh Xuân, Phường Thượng Đình"
+      [order.province, order.district, order.ward].filter(Boolean).join(", ")
     );
     setExpectedDeliveryDate(order.expectedDeliveryDate || "");
 
@@ -253,7 +252,19 @@ export function OrderPancakeDetailModal({
     if (!order) return;
     setIsSaving(true);
     try {
-      const fullAddr = [detailAddress, provinceDistrictWard].filter(Boolean).join(", ");
+      let fullAddr = "";
+      const trimmedDetail = detailAddress.trim();
+      const trimmedPdw = provinceDistrictWard.trim();
+      if (trimmedDetail && trimmedPdw) {
+        if (trimmedDetail.toLowerCase().includes(trimmedPdw.toLowerCase())) {
+          fullAddr = trimmedDetail;
+        } else {
+          fullAddr = `${trimmedDetail}, ${trimmedPdw}`;
+        }
+      } else {
+        fullAddr = trimmedDetail || trimmedPdw;
+      }
+
       const updates: Partial<Order> = {
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
@@ -264,7 +275,7 @@ export function OrderPancakeDetailModal({
         receiverPhone: receiverPhone.trim(),
         customerAddress: fullAddr,
         fullAddress: fullAddr,
-        detailAddress: detailAddress.trim(),
+        detailAddress: trimmedDetail,
         assignedSale,
         packingStaff,
         careStaff,
@@ -1051,9 +1062,8 @@ export function OrderPancakeDetailModal({
             <div className="bg-white rounded-xl border border-zinc-200 p-3.5 space-y-2.5 shadow-2xs">
               <div className="flex items-center justify-between border-b border-zinc-100 pb-2">
                 <h4 className="font-bold text-xs text-zinc-900">Nhận hàng</h4>
-                <div className="text-[11px] text-blue-600 flex items-center space-x-0.5 cursor-pointer">
-                  <span className="truncate max-w-[150px]">1 - {detailAddress || "Địa chỉ..."}</span>
-                  <ChevronDown className="w-3 h-3" />
+                <div className="text-[11px] text-blue-600 flex items-center space-x-0.5">
+                  <span className="truncate max-w-[200px]">1 - {detailAddress || provinceDistrictWard || "Chưa có địa chỉ"}</span>
                 </div>
               </div>
 
@@ -1093,24 +1103,24 @@ export function OrderPancakeDetailModal({
 
               {/* Detail Address */}
               <div>
-                <label className="text-[10px] text-zinc-400 font-medium block mb-0.5">Địa chỉ cụ thể</label>
-                <input
-                  type="text"
+                <label className="text-[10px] text-zinc-400 font-medium block mb-0.5">Địa chỉ giao hàng (Số nhà, đường, phường xã, tỉnh/thành)</label>
+                <textarea
+                  rows={2}
                   value={detailAddress}
                   onChange={(e) => setDetailAddress(e.target.value)}
-                  placeholder="Số nhà, ngõ, tên đường..."
-                  className="w-full p-1.5 bg-zinc-50 border border-zinc-200 rounded-md text-xs text-zinc-900 focus:bg-white focus:outline-hidden"
+                  placeholder="Nhập địa chỉ giao hàng cụ thể..."
+                  className="w-full p-1.5 bg-zinc-50 border border-zinc-200 rounded-md text-xs text-zinc-900 focus:bg-white focus:outline-hidden resize-none leading-relaxed"
                 />
               </div>
 
               {/* Province / District / Ward */}
               <div>
-                <label className="text-[10px] text-zinc-400 font-medium block mb-0.5">Tỉnh/Thành, Quận/Huyện, Phường/Xã</label>
+                <label className="text-[10px] text-zinc-400 font-medium block mb-0.5">Tỉnh/Thành, Quận/Huyện, Phường/Xã (Tùy chọn tách riêng)</label>
                 <input
                   type="text"
                   value={provinceDistrictWard}
                   onChange={(e) => setProvinceDistrictWard(e.target.value)}
-                  placeholder="Ví dụ: Hà Nội, Quận Thanh Xuân, Phường Thượng Đình"
+                  placeholder="Để trống nếu đã điền đầy đủ ở trên"
                   className="w-full p-1.5 bg-zinc-50 border border-zinc-200 rounded-md text-xs text-zinc-900 focus:bg-white focus:outline-hidden"
                 />
               </div>

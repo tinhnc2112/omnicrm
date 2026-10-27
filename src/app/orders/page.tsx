@@ -91,6 +91,8 @@ export default function OrdersPage() {
       customerName: editCustName.trim(),
       customerPhone: editCustPhone.trim(),
       customerAddress: editCustAddress.trim(),
+      fullAddress: editCustAddress.trim(),
+      detailAddress: editCustAddress.trim(),
       printNote: editCustNote.trim(),
     });
 

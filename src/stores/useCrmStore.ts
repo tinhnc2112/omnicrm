@@ -285,8 +285,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                 ? state.selectedConversationId
                 : safeConversations[0]?.id || "",
             customers: {
-              ...state.customers,
               ...realData.customers,
+              ...state.customers,
             },
             messages: {
               ...state.messages,
@@ -584,6 +584,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         },
       };
     });
+
+    // Lưu bền vững xuống server (real_messages_store.json)
+    fetch("/api/customers", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, updates }),
+    }).catch((err) => console.error("Lỗi cập nhật customer:", err));
   },
 
   applyDetectedPhoneToCustomer: (customerId, phone) => {

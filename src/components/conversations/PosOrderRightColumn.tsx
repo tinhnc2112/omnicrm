@@ -461,7 +461,7 @@ export function PosOrderRightColumn() {
                   <label className="text-[10px] text-zinc-500 font-semibold block mb-0.5">Địa chỉ giao hàng</label>
                   <textarea
                     rows={2}
-                    value={customer.fullAddress || customer.detailAddress}
+                    value={customer.fullAddress !== undefined ? customer.fullAddress : (customer.detailAddress || "")}
                     onChange={(e) =>
                       updateCustomer(customer.id, {
                         fullAddress: e.target.value,
