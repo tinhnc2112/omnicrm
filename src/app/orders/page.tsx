@@ -31,6 +31,7 @@ import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider, Order, OrderStatus } from "@/types";
 import { detectCarrier } from "@/lib/vietnameseAddressParser";
 import { CustomerAvatar } from "@/components/conversations/CustomerAvatar";
+import { OrderPancakeDetailModal } from "@/components/modals/OrderPancakeDetailModal";
 
 type TimeRangeFilter =
   | "ALL"
@@ -64,6 +65,9 @@ export default function OrdersPage() {
   const [selectedCarrier, setSelectedCarrier] = useState<CarrierProvider>("SPX");
   const [carrierNote, setCarrierNote] = useState("Đơn vị vận chuyển lấy hàng trong chiều nay");
   const [statusDropdownOpen, setStatusDropdownOpen] = useState<string | null>(null);
+
+  // Modal chỉnh sửa toàn diện thông tin đơn hàng chuẩn Pancake
+  const [selectedOrderToEdit, setSelectedOrderToEdit] = useState<Order | null>(null);
 
   // Modal chỉnh sửa thông tin khách hàng từ danh sách đơn hàng
   const [editingOrderCustomer, setEditingOrderCustomer] = useState<Order | null>(null);
@@ -644,7 +648,11 @@ export default function OrdersPage() {
                         <span className="w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-[9px] shrink-0">
                           f
                         </span>
-                        <span className="font-semibold text-blue-600 hover:underline cursor-pointer">
+                        <span
+                          onClick={() => setSelectedOrderToEdit(o)}
+                          className="font-semibold text-blue-600 hover:underline cursor-pointer"
+                          title="Bấm để mở và sửa toàn bộ thông tin đơn hàng chuẩn Pancake"
+                        >
                           {code}
                         </span>
                       </div>
@@ -681,12 +689,12 @@ export default function OrdersPage() {
                       {o.internalNote || ""}
                     </td>
 
-                    {/* Khách hàng - Bấm vào để sửa thông tin */}
+                    {/* Khách hàng - Bấm vào để sửa thông tin đơn hàng chuẩn Pancake */}
                     <td className="py-2.5 px-3">
                       <div
-                        onClick={() => openEditCustomerOrderModal(o)}
+                        onClick={() => setSelectedOrderToEdit(o)}
                         className="flex items-center space-x-2 cursor-pointer group/cust hover:opacity-95"
-                        title="Bấm vào tên khách để sửa thông tin khách & địa chỉ đơn hàng"
+                        title="Bấm vào tên khách để mở bảng sửa chi tiết thông tin đơn hàng chuẩn Pancake"
                       >
                         <CustomerAvatar
                           name={o.customerName}
@@ -1031,6 +1039,16 @@ export default function OrdersPage() {
           </div>
         </div>
       )}
+
+      {/* Modal Chỉnh Sửa Chi Tiết Toàn Diện Đơn Hàng Chuẩn Pancake */}
+      <OrderPancakeDetailModal
+        isOpen={!!selectedOrderToEdit}
+        order={selectedOrderToEdit}
+        onClose={() => setSelectedOrderToEdit(null)}
+        onSave={() => {
+          setSelectedOrderToEdit(null);
+        }}
+      />
     </div>
   );
 }

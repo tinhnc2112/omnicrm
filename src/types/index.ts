@@ -204,6 +204,9 @@ export interface OrderItem {
   quantity: number;
   unitPrice: number;
   totalPrice: number;
+  itemNote?: string;
+  weightGrams?: number;
+  discount?: number;
 }
 
 export interface Order {
@@ -214,6 +217,11 @@ export interface Order {
   customerName: string;
   customerPhone: string;
   customerAvatar?: string;
+  customerEmail?: string;
+  customerGender?: "MALE" | "FEMALE" | "OTHER";
+  customerDob?: string;
+  receiverName?: string;
+  receiverPhone?: string;
   channelId: string;
   channelName: string;
   pageId?: string;
@@ -228,6 +236,9 @@ export interface Order {
   subtotal?: number;
   shippingFee: number;
   discount: number;
+  surcharge?: number;
+  weightGrams?: number;
+  transferAmount?: number;
   totalAmount: number;
   codAmount: number;
   customerAddress?: string;
@@ -236,12 +247,19 @@ export interface Order {
   district?: string;
   ward?: string;
   detailAddress?: string;
+  expectedDeliveryDate?: string;
+  isPrinted?: boolean;
   internalNote?: string;
   printNote?: string;
   carrierProvider?: CarrierProvider;
   carrierTrackingCode?: string;
   carrierFee?: number;
   carrierNote?: string;
+  carrierDimensions?: string;
+  packingStaff?: string;
+  careStaff?: string;
+  marketer?: string;
+  adId?: string;
   tags?: string[];
   items: OrderItem[];
   createdAt: string;

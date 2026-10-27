@@ -4,9 +4,10 @@ import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import { Plus, Minus, Trash2, ExternalLink, Edit, X, User, Phone, MapPin } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
-import { CarrierProvider, Product, ProductVariant } from "@/types";
+import { CarrierProvider, Order, Product, ProductVariant } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { getFacebookProfileOrSearchUrl, isPureNumericPsid } from "@/lib/facebookUrlHelper";
+import { OrderPancakeDetailModal } from "../modals/OrderPancakeDetailModal";
 
 export function PosOrderRightColumn() {
   const {
@@ -30,6 +31,7 @@ export function PosOrderRightColumn() {
 
   const [productSearch, setProductSearch] = useState("");
   const [createdOrderCode, setCreatedOrderCode] = useState<string | null>(null);
+  const [viewingOrder, setViewingOrder] = useState<Order | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResolvingProfile, setIsResolvingProfile] = useState(false);
 
@@ -240,7 +242,8 @@ export function PosOrderRightColumn() {
       const order = await submitCreateOrder(customer);
       if (order) {
         setCreatedOrderCode(order.code || (order as any).orderCode);
-        setTimeout(() => setCreatedOrderCode(null), 5000);
+        setViewingOrder(order);
+        setTimeout(() => setCreatedOrderCode(null), 8000);
       }
     } finally {
       setIsSubmitting(false);
@@ -274,8 +277,13 @@ export function PosOrderRightColumn() {
       </div>
 
       {createdOrderCode && (
-        <div className="p-2.5 bg-emerald-600 text-white text-xs font-semibold text-center">
-          Đã tạo thành công đơn hàng: #{createdOrderCode}
+        <div
+          onClick={() => setViewingOrder(viewingOrder)}
+          className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold text-center cursor-pointer flex items-center justify-center space-x-1.5 transition-colors"
+          title="Bấm để mở và sửa toàn bộ thông tin chi tiết đơn hàng chuẩn Pancake"
+        >
+          <span>Đã tạo thành công đơn: #{createdOrderCode} (Bấm xem chi tiết)</span>
+          <ExternalLink className="w-3.5 h-3.5" />
         </div>
       )}
 
@@ -818,6 +826,13 @@ export function PosOrderRightColumn() {
           </div>
         </div>
       )}
+
+      {/* Modal Chỉnh Sửa Chi Tiết Toàn Diện Đơn Hàng Chuẩn Pancake */}
+      <OrderPancakeDetailModal
+        isOpen={!!viewingOrder}
+        order={viewingOrder}
+        onClose={() => setViewingOrder(null)}
+      />
     </div>
   );
 }

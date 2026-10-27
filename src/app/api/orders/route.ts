@@ -141,18 +141,12 @@ export async function PATCH(req: NextRequest) {
     const currentOrders = getOrders();
     for (const o of currentOrders) {
       if (targetIds.includes(o.id)) {
-        if (status) o.status = status as OrderStatus;
-        if (carrier) o.carrierProvider = carrier;
-        if (customerName !== undefined) o.customerName = customerName.trim();
-        if (customerPhone !== undefined) o.customerPhone = customerPhone.trim();
-        if (customerAddress !== undefined) o.customerAddress = customerAddress.trim();
-        if (printNote !== undefined) o.printNote = printNote;
-        if (internalNote !== undefined) o.internalNote = internalNote;
-        if (Array.isArray(items)) o.items = items;
-        if (shippingFee !== undefined) o.shippingFee = Number(shippingFee);
-        if (discount !== undefined) o.discount = Number(discount);
-        if (totalAmount !== undefined) o.totalAmount = Number(totalAmount);
-        if (codAmount !== undefined) o.codAmount = Number(codAmount);
+        // Cập nhật tất cả các trường được gửi lên
+        Object.keys(body).forEach((key) => {
+          if (key !== "orderId" && key !== "orderIds") {
+            (o as any)[key] = body[key];
+          }
+        });
         o.updatedAt = new Date().toISOString();
       }
     }
