@@ -31,6 +31,7 @@ import Link from "next/link";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { ConnectChannelModal } from "@/components/modals/ConnectChannelModal";
 import { CarrierConfigModal } from "@/components/modals/CarrierConfigModal";
+import { ExchangeTokenModal } from "@/components/modals/ExchangeTokenModal";
 import { CarrierProvider } from "@/types";
 
 export default function SettingsPage() {
@@ -41,6 +42,7 @@ export default function SettingsPage() {
   const [saveSuccessMsg, setSaveSuccessMsg] = useState(false);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [isCarrierModalOpen, setIsCarrierModalOpen] = useState(false);
+  const [isExchangeModalOpen, setIsExchangeModalOpen] = useState(false);
   const [selectedCarrierToConfig, setSelectedCarrierToConfig] = useState<CarrierProvider>("GHN");
   const [copiedFbWebhook, setCopiedFbWebhook] = useState(false);
   const [isExtensionDetected, setIsExtensionDetected] = useState(false);
@@ -592,6 +594,14 @@ export default function SettingsPage() {
                     </div>
 
                     <div className="flex items-center space-x-2">
+                      <button
+                        onClick={() => setIsExchangeModalOpen(true)}
+                        className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 active:scale-[0.98] rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-2xs"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                        <span>⚡ Đổi Token Vĩnh Viễn</span>
+                      </button>
+
                       <button
                         onClick={() => setShowAddPageForm(!showAddPageForm)}
                         className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-xs"
@@ -1240,6 +1250,12 @@ export default function SettingsPage() {
         isOpen={isCarrierModalOpen}
         onClose={() => setIsCarrierModalOpen(false)}
         carrierCode={selectedCarrierToConfig}
+      />
+
+      <ExchangeTokenModal
+        isOpen={isExchangeModalOpen}
+        onClose={() => setIsExchangeModalOpen(false)}
+        onSuccess={() => fetchConfig()}
       />
     </>
   );
