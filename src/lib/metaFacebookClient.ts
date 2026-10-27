@@ -113,8 +113,9 @@ export class MetaFacebookClient {
   ) {
     const allConversations: any[] = [];
     const fields =
-      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(100){id,message,created_time,from,attachments}";
-    let nextUrl: string | null = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=50&access_token=${pageAccessToken}`;
+      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments}";
+    const batchLimit = Math.min(maxConversations, 50);
+    let nextUrl: string | null = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=${batchLimit}&access_token=${pageAccessToken}`;
 
     while (nextUrl && allConversations.length < maxConversations) {
       try {

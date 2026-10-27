@@ -87,6 +87,7 @@ export interface Conversation {
   status: "OPEN" | "RESOLVED" | "SNOOZED";
   snippet: string;
   lastMessageTime: string;
+  updatedAt?: string;
   unreadCount: number;
   hasPhone: boolean;
   hasOrder: boolean;

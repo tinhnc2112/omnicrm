@@ -67,7 +67,7 @@ export function ConversationListColumn() {
   };
 
   const filteredConversations = useMemo(() => {
-    return conversations.filter((conv) => {
+    const list = conversations.filter((conv) => {
       if (selectedChannelId !== "ALL" && conv.channelId !== selectedChannelId) {
         return false;
       }
@@ -85,6 +85,12 @@ export function ConversationListColumn() {
       }
 
       return true;
+    });
+
+    return list.sort((a, b) => {
+      const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+      const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+      return timeB - timeA;
     });
   }, [conversations, selectedChannelId, filterType, filterTagId, searchQuery]);
 

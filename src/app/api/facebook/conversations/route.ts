@@ -5,8 +5,23 @@ import { getFbWebhookConfig, getAllConnectedPages } from "@/lib/webhookConfig";
 export async function GET(req: NextRequest) {
   try {
     const config = getFbWebhookConfig();
-    const store = getStoredFacebookData();
     const connectedPages = getAllConnectedPages();
+    const { searchParams } = new URL(req.url);
+    const forceSync = searchParams.get("sync") === "true";
+
+    let store = getStoredFacebookData();
+
+    // Tự động kéo tin nhắn mới nhất nếu dữ liệu quá 45 giây hoặc có tham số sync=true
+    const isStale = !store.lastSyncedAt || Date.now() - new Date(store.lastSyncedAt).getTime() > 45000;
+    const canSync = (config.pageAccessToken && config.pageId) || connectedPages.length > 0;
+
+    if (canSync && (forceSync || isStale)) {
+      try {
+        store = await syncConversationsFromMeta(40);
+      } catch (syncErr) {
+        console.warn("Background fast sync failed, using cached store:", syncErr);
+      }
+    }
 
     return NextResponse.json({
       success: true,
@@ -40,7 +55,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const updatedStore = await syncConversationsFromMeta();
+    const { searchParams } = new URL(req.url);
+    const limit = Number(searchParams.get("limit")) || 60;
+    const updatedStore = await syncConversationsFromMeta(limit);
 
     return NextResponse.json({
       success: true,

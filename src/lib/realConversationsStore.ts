@@ -156,11 +156,14 @@ export async function handleIncomingWebhookMessage(event: {
   if (phones.length > 0) tagIds.push("tag-2");
 
   if (convIndex >= 0) {
-    store.conversations[convIndex].snippet = event.text;
-    store.conversations[convIndex].lastMessageTime = formattedTime;
-    store.conversations[convIndex].unreadCount = (store.conversations[convIndex].unreadCount || 0) + 1;
-    store.conversations[convIndex].hasPhone = Boolean(customer.phone);
-    store.conversations[convIndex].customerPhone = customer.phone;
+    const [conv] = store.conversations.splice(convIndex, 1);
+    conv.snippet = event.text;
+    conv.lastMessageTime = formattedTime;
+    conv.updatedAt = new Date().toISOString();
+    conv.unreadCount = (conv.unreadCount || 0) + 1;
+    conv.hasPhone = Boolean(customer.phone);
+    conv.customerPhone = customer.phone;
+    store.conversations.unshift(conv);
   } else {
     store.conversations.unshift({
       id: conversationId,
@@ -175,6 +178,7 @@ export async function handleIncomingWebhookMessage(event: {
       status: "OPEN",
       snippet: event.text,
       lastMessageTime: formattedTime,
+      updatedAt: new Date().toISOString(),
       unreadCount: 1,
       hasPhone: Boolean(customer.phone),
       hasOrder: false,
@@ -190,7 +194,7 @@ export async function handleIncomingWebhookMessage(event: {
 /**
  * Đồng bộ toàn bộ hội thoại lịch sử từ tất cả Fanpage Facebook đã kết nối về hệ thống
  */
-export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
+export async function syncConversationsFromMeta(maxConversationsPerSource = 100): Promise<StoredFacebookData> {
   const config = getFbWebhookConfig();
   const store = getStoredFacebookData();
 
@@ -216,11 +220,10 @@ export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
 
   try {
     for (const page of pagesToSync) {
-      // Lấy tối đa 250 hội thoại thực tế, mỗi hội thoại lấy tới 100 tin nhắn
       const rawConversations = await metaClient.getConversations(
         page.pageId,
         page.pageAccessToken,
-        250
+        maxConversationsPerSource
       );
 
       for (const raw of rawConversations) {
@@ -341,11 +344,23 @@ export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
         const hasPhone = Boolean(store.customers[customerId].phone);
         const existingConvIdx = store.conversations.findIndex((c) => c.id === conversationId);
 
-        const latestTime = raw.updated_time
-          ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(
-              new Date(raw.updated_time)
-            )
-          : "Vừa xong";
+        const rawTimeStr = raw.updated_time || new Date().toISOString();
+        const dateObj = new Date(rawTimeStr);
+        const now = new Date();
+        const isToday =
+          dateObj.getDate() === now.getDate() &&
+          dateObj.getMonth() === now.getMonth() &&
+          dateObj.getFullYear() === now.getFullYear();
+        const isYesterday =
+          new Date(now.getTime() - 86400000).getDate() === dateObj.getDate() &&
+          dateObj.getMonth() === now.getMonth() &&
+          dateObj.getFullYear() === now.getFullYear();
+
+        const latestTime = isToday
+          ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(dateObj)
+          : isYesterday
+          ? "Hôm qua"
+          : new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit" }).format(dateObj);
 
         const convObj: Conversation = {
           id: conversationId,
@@ -360,8 +375,9 @@ export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
           customerFbThreadUrl: fbThreadUrl,
           assignedTo: "Sale Trực Tuyến",
           status: "OPEN",
-          snippet: raw.snippet || store.messages[conversationId].slice(-1)[0]?.content || "Hội thoại Facebook",
+          snippet: raw.snippet || store.messages[conversationId]?.slice(-1)[0]?.content || "Hội thoại Facebook",
           lastMessageTime: latestTime,
+          updatedAt: dateObj.toISOString(),
           unreadCount: raw.unread_count || 0,
           tagIds: hasPhone ? ["tag-1", "tag-2"] : ["tag-1"],
           isAiActive: false,
@@ -376,6 +392,13 @@ export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
         }
       }
     }
+
+    // Luôn sắp xếp cuộc trò chuyện có tin nhắn mới nhất (hôm nay) lên đầu danh sách!
+    store.conversations.sort((a, b) => {
+      const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+      const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+      return timeB - timeA;
+    });
 
     store.lastSyncedAt = new Date().toISOString();
     saveStoredFacebookData(store);
