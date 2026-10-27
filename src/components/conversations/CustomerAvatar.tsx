@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import {
-  getFacebookInboxThreadUrl,
   getFacebookProfileOrSearchUrl,
   isPureNumericPsid,
 } from "@/lib/facebookUrlHelper";
@@ -11,6 +10,7 @@ import {
 interface CustomerAvatarProps {
   name: string;
   avatar?: string;
+  customerId?: string;
   fbProfileUrl?: string;
   fbThreadUrl?: string;
   channelId?: string;
@@ -24,6 +24,7 @@ interface CustomerAvatarProps {
 export function CustomerAvatar({
   name,
   avatar,
+  customerId,
   fbProfileUrl,
   fbThreadUrl,
   channelId,
@@ -54,19 +55,54 @@ export function CustomerAvatar({
     }
   };
 
-  // Mở trang cá nhân Facebook của khách hàng:
-  // 1. Link trang cá nhân cụ thể hợp lệ (nếu đã lưu hoặc có username thật)
-  // 2. Tìm kiếm trang cá nhân theo tên thật trên Facebook
-  const resolvedTargetUrl =
-    fbProfileUrl && !isPureNumericPsid(fbProfileUrl)
-      ? fbProfileUrl
-      : getFacebookProfileOrSearchUrl(fbProfileUrl, cleanName);
-
-  const handleClick = (e: React.MouseEvent) => {
+  const handleClick = async (e: React.MouseEvent) => {
     if (!clickable) return;
     e.stopPropagation();
-    if (resolvedTargetUrl) {
-      window.open(resolvedTargetUrl, "_blank", "noopener,noreferrer");
+
+    // 1. Nếu đã có link trực tiếp hợp lệ (không phải link tìm kiếm và không phải số PSID)
+    if (
+      fbProfileUrl &&
+      !fbProfileUrl.includes("search/people") &&
+      !isPureNumericPsid(fbProfileUrl)
+    ) {
+      window.open(fbProfileUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    // 2. Mở tab mới trước để không bị trình duyệt chặn pop-up
+    const newTab = window.open("about:blank", "_blank");
+
+    try {
+      const pageId = channelId ? channelId.replace(/^fb_/, "") : undefined;
+      const threadMatch = fbThreadUrl?.match(/\/inbox\/(\d+)/);
+      const threadId = threadMatch ? threadMatch[1] : undefined;
+
+      const res = await fetch("/api/facebook/resolve-profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId,
+          pageId,
+          threadId,
+          customerName: cleanName,
+        }),
+      });
+
+      const data = await res.json();
+      const targetUrl =
+        data.ok && data.profileUrl
+          ? data.profileUrl
+          : getFacebookProfileOrSearchUrl(fbProfileUrl, cleanName);
+
+      if (newTab) {
+        newTab.location.href = targetUrl;
+      } else {
+        window.open(targetUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      const fallbackUrl = getFacebookProfileOrSearchUrl(fbProfileUrl, cleanName);
+      if (newTab) newTab.location.href = fallbackUrl;
+      else window.open(fallbackUrl, "_blank", "noopener,noreferrer");
     }
   };
 

@@ -6,7 +6,7 @@ import { Plus, Minus, Trash2, ExternalLink } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
-import { getFacebookProfileOrSearchUrl } from "@/lib/facebookUrlHelper";
+import { getFacebookProfileOrSearchUrl, isPureNumericPsid } from "@/lib/facebookUrlHelper";
 
 export function PosOrderRightColumn() {
   const {
@@ -24,11 +24,13 @@ export function PosOrderRightColumn() {
     updateOrderItemQty,
     removeOrderItem,
     submitCreateOrder,
+    resolveCustomerFacebookProfile,
   } = useCrmStore();
 
   const [productSearch, setProductSearch] = useState("");
   const [createdOrderCode, setCreatedOrderCode] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResolvingProfile, setIsResolvingProfile] = useState(false);
 
   const activeConv =
     conversations.find((c) => c.id === selectedConversationId) || conversations[0];
@@ -55,6 +57,48 @@ export function PosOrderRightColumn() {
     customer?.fbProfileUrl || activeConv?.customerFbProfileUrl,
     customer?.name
   );
+
+  const handleOpenProfile = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (!customer) return;
+
+    if (
+      customer.fbProfileUrl &&
+      !customer.fbProfileUrl.includes("search/people") &&
+      !isPureNumericPsid(customer.fbProfileUrl)
+    ) {
+      window.open(customer.fbProfileUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    const newTab = window.open("about:blank", "_blank");
+    setIsResolvingProfile(true);
+
+    try {
+      const threadMatch = activeConv?.customerFbThreadUrl?.match(/\/inbox\/(\d+)/);
+      const threadId = threadMatch ? threadMatch[1] : undefined;
+      const pageId = activeConv?.channelId ? activeConv.channelId.replace(/^fb_/, "") : undefined;
+
+      const resolvedUrl = await resolveCustomerFacebookProfile({
+        customerId: customer.id,
+        pageId,
+        threadId,
+        customerPsid: customer.fbUserPsid,
+        customerName: customer.name,
+      });
+
+      if (newTab) {
+        newTab.location.href = resolvedUrl;
+      } else {
+        window.open(resolvedUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      if (newTab) newTab.location.href = profileSearchUrl;
+      else window.open(profileSearchUrl, "_blank", "noopener,noreferrer");
+    } finally {
+      setIsResolvingProfile(false);
+    }
+  };
 
   if (!activeConv || !customer) {
     return (
@@ -209,6 +253,7 @@ export function PosOrderRightColumn() {
               <CustomerAvatar
                 name={customer.name}
                 avatar={customer.avatar}
+                customerId={customer.id}
                 fbProfileUrl={profileSearchUrl}
                 channelId={activeConv?.channelId}
                 sizeClassName="w-12 h-12"
@@ -221,16 +266,15 @@ export function PosOrderRightColumn() {
                   {customer.name}
                 </h4>
                 <div className="mt-1.5">
-                  <a
-                    href={profileSearchUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Mở trang cá nhân Facebook của khách hàng"
-                    className="inline-flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 px-2.5 py-1 rounded-md border border-blue-200/60 font-medium transition-colors"
+                  <button
+                    onClick={handleOpenProfile}
+                    disabled={isResolvingProfile}
+                    title="Mở trực tiếp trang cá nhân Facebook của khách hàng"
+                    className="inline-flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 px-2.5 py-1 rounded-md border border-blue-200/60 font-medium transition-colors cursor-pointer active:scale-[0.98]"
                   >
-                    <ExternalLink className="w-3 h-3" />
-                    <span>Mở trang cá nhân Facebook</span>
-                  </a>
+                    <ExternalLink className={`w-3 h-3 ${isResolvingProfile ? "animate-spin" : ""}`} />
+                    <span>{isResolvingProfile ? "Đang mở..." : "Mở trang cá nhân Facebook"}</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -315,6 +359,7 @@ export function PosOrderRightColumn() {
                 <CustomerAvatar
                   name={customer.name}
                   avatar={customer.avatar}
+                  customerId={customer.id}
                   fbProfileUrl={profileSearchUrl}
                   channelId={activeConv?.channelId}
                   sizeClassName="w-8 h-8"
@@ -328,16 +373,15 @@ export function PosOrderRightColumn() {
                     <span className="text-zinc-600 font-medium tabular-nums">{customer.phone || "(Chưa có SĐT)"}</span>
                   </div>
                   <div className="mt-0.5">
-                    <a
-                      href={profileSearchUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      onClick={handleOpenProfile}
+                      disabled={isResolvingProfile}
                       title="Mở trang cá nhân Facebook"
-                      className="inline-flex items-center space-x-1 text-[11px] text-blue-600 hover:underline"
+                      className="inline-flex items-center space-x-1 text-[11px] text-blue-600 hover:underline cursor-pointer"
                     >
-                      <ExternalLink className="w-2.5 h-2.5" />
-                      <span>Trang cá nhân Facebook</span>
-                    </a>
+                      <ExternalLink className={`w-2.5 h-2.5 ${isResolvingProfile ? "animate-spin" : ""}`} />
+                      <span>{isResolvingProfile ? "Đang mở..." : "Trang cá nhân Facebook"}</span>
+                    </button>
                   </div>
                 </div>
               </div>

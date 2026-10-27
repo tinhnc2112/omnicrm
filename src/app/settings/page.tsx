@@ -67,6 +67,61 @@ export default function SettingsPage() {
   const [savedWebhookSuccess, setSavedWebhookSuccess] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
 
+  // Facebook Cookie (Giải mã Global UID trang cá nhân như Pancake v2)
+  const [fbCookie, setFbCookie] = useState("");
+  const [showFbCookie, setShowFbCookie] = useState(false);
+  const [isTestingFbCookie, setIsTestingFbCookie] = useState(false);
+  const [isEditingCookie, setIsEditingCookie] = useState(false);
+  const [fbCookieStatus, setFbCookieStatus] = useState<{
+    hasCookie: boolean;
+    adminName?: string | null;
+    adminUid?: string | null;
+    updatedAt?: string | null;
+  }>({ hasCookie: false });
+  const [fbCookieMsg, setFbCookieMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const fetchCookieStatus = () => {
+    fetch("/api/facebook/test-cookie")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.ok) {
+          setFbCookieStatus({
+            hasCookie: data.hasCookie,
+            adminName: data.adminName,
+            adminUid: data.adminUid,
+            updatedAt: data.updatedAt,
+          });
+        }
+      })
+      .catch((e) => console.log("Lỗi tải cookie status:", e));
+  };
+
+  const handleSaveFbCookie = async () => {
+    if (!fbCookie.trim()) return;
+    setIsTestingFbCookie(true);
+    setFbCookieMsg(null);
+    try {
+      const res = await fetch("/api/facebook/test-cookie", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cookie: fbCookie.trim() }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setFbCookieMsg({ type: "success", text: data.message });
+        setFbCookie("");
+        setIsEditingCookie(false);
+        fetchCookieStatus();
+      } else {
+        setFbCookieMsg({ type: "error", text: data.error || "Cookie không hợp lệ" });
+      }
+    } catch (e: any) {
+      setFbCookieMsg({ type: "error", text: e.message || "Lỗi lưu cookie" });
+    } finally {
+      setIsTestingFbCookie(false);
+    }
+  };
+
   const fetchConfig = () => {
     fetch("/api/facebook/config")
       .then((res) => res.json())
@@ -96,6 +151,7 @@ export default function SettingsPage() {
   useEffect(() => {
     setIsMounted(true);
     fetchConfig();
+    fetchCookieStatus();
   }, []);
 
   const computedWebhookUrl = isMounted
@@ -687,6 +743,144 @@ export default function SettingsPage() {
                     </div>
                   </div>
                 )}
+
+                {/* 4. CẤU HÌNH COOKIE FACEBOOK - MỞ TRANG CÁ NHÂN NHƯ PANCAKE V2 */}
+                <div className="p-4 border border-zinc-200/80 rounded-xl bg-white space-y-3.5 shadow-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <h3 className="font-semibold text-xs text-zinc-900">
+                          Cookie Facebook Quản Trị (Mở Trang cá nhân như Pancake v2)
+                        </h3>
+                        {fbCookieStatus.hasCookie ? (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            ✓ Đang kết nối
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                            Chưa cấu hình
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Dùng để tự động giải mã Global UID và mở trực tiếp tường cá nhân Facebook của khách (không cần cài Extension).
+                      </p>
+                    </div>
+
+                    {fbCookieStatus.hasCookie && !isEditingCookie && (
+                      <button
+                        onClick={() => setIsEditingCookie(true)}
+                        className="px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/80 rounded-lg active:scale-[0.98] transition-all cursor-pointer shrink-0"
+                      >
+                        Cập nhật Cookie mới
+                      </button>
+                    )}
+                  </div>
+
+                  {fbCookieStatus.hasCookie && !isEditingCookie ? (
+                    <div className="p-3 bg-zinc-50 border border-zinc-200/80 rounded-xl flex items-center justify-between">
+                      <div className="flex items-center space-x-3 overflow-hidden">
+                        <div className="w-9 h-9 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                          {fbCookieStatus.adminName ? fbCookieStatus.adminName.charAt(0) : "FB"}
+                        </div>
+                        <div className="truncate">
+                          <h4 className="text-xs font-semibold text-zinc-900 truncate">
+                            {fbCookieStatus.adminName || "Tài khoản Facebook Quản Trị"}
+                          </h4>
+                          <p className="text-xs text-zinc-500 font-mono tabular-nums">
+                            Admin UID: {fbCookieStatus.adminUid || "Đã lưu"}
+                          </p>
+                          <span className="text-[11px] text-emerald-600 font-medium">
+                            ✓ Đã sẵn sàng tự động mở trang cá nhân của mọi khách hàng
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center space-x-2 shrink-0">
+                        <span className="text-xs font-mono text-zinc-400 bg-white px-2 py-1 rounded border border-zinc-200">
+                          ••••••••••••••••
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 pt-1">
+                      <div className="relative">
+                        <textarea
+                          rows={3}
+                          value={fbCookie}
+                          onChange={(e) => setFbCookie(e.target.value)}
+                          placeholder="Dán chuỗi Cookie từ trình duyệt vào đây (chứa c_user=...; xs=...;)..."
+                          className={`w-full p-2.5 pr-8 border border-zinc-200 rounded-lg text-xs font-mono bg-zinc-50 focus:bg-white outline-hidden focus:border-zinc-400 ${
+                            !showFbCookie && fbCookie ? "blur-[3px] select-none hover:blur-none transition-all" : ""
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowFbCookie(!showFbCookie)}
+                          className="absolute right-2.5 top-2.5 text-zinc-400 hover:text-zinc-700"
+                          title={showFbCookie ? "Ẩn Cookie" : "Hiện rõ Cookie"}
+                        >
+                          {showFbCookie ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+
+                      <div className="p-2.5 bg-blue-50/70 border border-blue-200/80 rounded-lg text-xs text-blue-900 space-y-1">
+                        <p className="font-semibold text-blue-900">💡 Hướng dẫn lấy Cookie trên máy tính (chỉ mất 10 giây):</p>
+                        <ol className="list-decimal list-inside text-blue-800 space-y-0.5 pl-1">
+                          <li>Mở tab Facebook trên trình duyệt máy tính của anh.</li>
+                          <li>Bấm phím <strong>F12</strong> (hoặc chuột phải chọn <em>Kiểm tra / Inspect</em>) → bấm vào tab <strong>Console</strong>.</li>
+                          <li>Gõ lệnh: <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">document.cookie</code> và nhấn <strong>Enter</strong>.</li>
+                          <li>Copy chuỗi kết quả và dán vào ô bên trên rồi bấm nút bên dưới.</li>
+                        </ol>
+                      </div>
+
+                      {fbCookieMsg && (
+                        <div
+                          className={`p-2.5 border rounded-lg text-xs font-medium flex items-center space-x-1.5 ${
+                            fbCookieMsg.type === "success"
+                              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                              : "bg-rose-50 border-rose-200 text-rose-800"
+                          }`}
+                        >
+                          {fbCookieMsg.type === "success" ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                          )}
+                          <span>{fbCookieMsg.text}</span>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end space-x-2 pt-1">
+                        {isEditingCookie && fbCookieStatus.hasCookie && (
+                          <button
+                            onClick={() => {
+                              setIsEditingCookie(false);
+                              setFbCookie("");
+                              setFbCookieMsg(null);
+                            }}
+                            className="px-3 py-2 text-xs text-zinc-600 hover:bg-zinc-100 rounded-lg font-medium cursor-pointer"
+                          >
+                            Hủy bỏ
+                          </button>
+                        )}
+
+                        <button
+                          onClick={handleSaveFbCookie}
+                          disabled={isTestingFbCookie || !fbCookie.trim()}
+                          className={`px-4 py-2 font-semibold text-xs rounded-lg shadow-xs flex items-center space-x-1.5 transition-all cursor-pointer active:scale-[0.98] ${
+                            fbCookie.trim() && !isTestingFbCookie
+                              ? "bg-zinc-900 hover:bg-zinc-800 text-white"
+                              : "bg-zinc-100 text-zinc-400 cursor-not-allowed"
+                          }`}
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isTestingFbCookie ? "animate-spin" : ""}`} />
+                          <span>{isTestingFbCookie ? "Đang xác thực Cookie..." : "Lưu & Xác Thực Cookie"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

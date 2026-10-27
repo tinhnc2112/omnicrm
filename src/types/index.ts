@@ -20,6 +20,7 @@ export interface Customer {
   carrier?: TelecomCarrier;
   avatar: string;
   fbUserPsid?: string;
+  fbGlobalUid?: string;
   fbProfileUrl?: string;
   fbThreadUrl?: string;
   zaloUserId?: string;

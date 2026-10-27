@@ -79,6 +79,13 @@ interface CrmStore {
     customerId: string,
     parsed: { detail: string; ward: string; district: string; province: string; fullText: string }
   ) => void;
+  resolveCustomerFacebookProfile: (params: {
+    customerId: string;
+    pageId?: string;
+    threadId?: string;
+    customerPsid?: string;
+    customerName?: string;
+  }) => Promise<string>;
 
   // Master Data (Warehouses & Products)
   tags: Tag[];
@@ -346,6 +353,39 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         },
       };
     });
+  },
+
+  resolveCustomerFacebookProfile: async (params) => {
+    try {
+      const res = await fetch("/api/facebook/resolve-profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json();
+      if (data.ok && data.profileUrl) {
+        set((state) => {
+          const cust = state.customers[params.customerId];
+          if (cust) {
+            cust.fbProfileUrl = data.profileUrl;
+            if (data.globalUid) cust.fbGlobalUid = data.globalUid;
+          }
+          const convs = state.conversations.map((c) =>
+            c.customerId === params.customerId
+              ? { ...c, customerFbProfileUrl: data.profileUrl }
+              : c
+          );
+          return {
+            customers: { ...state.customers },
+            conversations: convs,
+          };
+        });
+        return data.profileUrl as string;
+      }
+    } catch (e) {
+      console.error("resolveCustomerFacebookProfile error:", e);
+    }
+    return `https://www.facebook.com/search/people/?q=${encodeURIComponent(params.customerName || "Khách Hàng")}`;
   },
 
   tags: DEFAULT_TAGS,
