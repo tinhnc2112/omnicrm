@@ -54,6 +54,45 @@ export class MetaFacebookClient {
   }
 
   /**
+   * 1b. Gửi file đính kèm / hình ảnh qua Messenger
+   */
+  async sendAttachment(
+    pageAccessToken: string,
+    recipientPsid: string,
+    type: "image" | "file" | "video" | "audio",
+    url: string
+  ): Promise<MetaSendResponse> {
+    const apiUrl = `${this.baseUrl}/${this.apiVersion}/me/messages?access_token=${pageAccessToken}`;
+
+    const payload = {
+      recipient: { id: recipientPsid },
+      messaging_type: "RESPONSE",
+      message: {
+        attachment: {
+          type,
+          payload: {
+            url,
+            is_reusable: true,
+          },
+        },
+      },
+    };
+
+    const res = await fetch(apiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Lỗi gửi file đính kèm qua Meta Graph API");
+    }
+
+    return data;
+  }
+
+  /**
    * 2. Lấy thông tin Fanpage từ Page Access Token
    * GET https://graph.facebook.com/v21.0/me?fields=id,name,picture&access_token=...
    */
@@ -113,7 +152,7 @@ export class MetaFacebookClient {
   ) {
     const allConversations: any[] = [];
     const fields =
-      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments}";
+      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,mime_type,name,size,file_url,image_data,video_data},sticker}";
     const batchLimit = Math.min(maxConversations, 50);
     let nextUrl: string | null = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=${batchLimit}&access_token=${pageAccessToken}`;
 

@@ -49,16 +49,40 @@ export async function POST(req: NextRequest) {
         if (entry.messaging && Array.isArray(entry.messaging)) {
           for (const event of entry.messaging) {
             const senderPsid = event.sender?.id;
-            const messageText = event.message?.text;
+            const messageText = event.message?.text || "";
             const messageId = event.message?.mid;
+            const rawAttachments = event.message?.attachments;
+            const stickerId = event.message?.sticker_id;
             const timestamp = event.timestamp || Date.now();
 
-            if (!messageText || senderPsid === pageId) continue;
+            const webhookAttachments: any[] = [];
+            if (stickerId) {
+              webhookAttachments.push({
+                id: `sticker_${stickerId}`,
+                type: "STICKER",
+                url: `https://graph.facebook.com/${stickerId}/picture`,
+              });
+            }
+            if (Array.isArray(rawAttachments)) {
+              for (const a of rawAttachments) {
+                const payloadUrl = a.payload?.url;
+                if (payloadUrl) {
+                  const isImg = a.type === "image" || a.type === "sticker";
+                  webhookAttachments.push({
+                    id: a.payload?.sticker_id || `att_${Date.now()}`,
+                    type: isImg ? (a.payload?.sticker_id ? "STICKER" : "IMAGE") : (a.type?.toUpperCase() || "FILE"),
+                    url: payloadUrl,
+                  });
+                }
+              }
+            }
+
+            if ((!messageText && webhookAttachments.length === 0) || senderPsid === pageId) continue;
 
             console.log(`=== [TIN NHẮN REAL-TIME TỪ FACEBOOK] ===`);
             console.log(`Page ID: ${pageId}`);
             console.log(`Khách hàng (PSID): ${senderPsid}`);
-            console.log(`Nội dung: ${messageText}`);
+            console.log(`Nội dung: ${messageText} (${webhookAttachments.length} đính kèm)`);
 
             // Lưu tin nhắn và khách hàng vào kho dữ liệu thật
             try {
@@ -68,6 +92,7 @@ export async function POST(req: NextRequest) {
                 recipientId: pageId,
                 messageId,
                 text: messageText,
+                attachments: webhookAttachments.length > 0 ? webhookAttachments : undefined,
                 timestamp,
               });
             } catch (err) {

@@ -5,6 +5,7 @@ import {
   Conversation,
   Customer,
   Message,
+  MessageAttachment,
   Order,
   OrderItem,
   OrderStatus,
@@ -74,7 +75,7 @@ interface CrmStore {
 
   // Messages
   messages: Record<string, Message[]>;
-  sendMessage: (conversationId: string, content: string) => void;
+  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[]) => void;
 
   // Customers
   customers: Record<string, Customer>;
@@ -370,11 +371,17 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   messages: {},
-  sendMessage: (conversationId, content) => {
-    if (!content.trim()) return;
+  sendMessage: (conversationId, content, attachments) => {
+    if (!content.trim() && (!attachments || attachments.length === 0)) return;
 
     const phones = extractPhonesFromText(content);
     const parsedAddress = parseVietnameseAddress(content);
+
+    let snippetText = content.trim();
+    if (!snippetText && attachments && attachments.length > 0) {
+      const firstType = attachments[0].type;
+      snippetText = firstType === "STICKER" ? "[Nhãn dán]" : (firstType === "IMAGE" ? "[Hình ảnh]" : "[Tệp đính kèm]");
+    }
 
     const newMsg: Message = {
       id: `msg-${Date.now()}`,
@@ -382,6 +389,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       senderType: "AGENT",
       senderName: "Sale",
       content: content.trim(),
+      attachments: attachments && attachments.length > 0 ? attachments : undefined,
       timestamp: new Intl.DateTimeFormat("vi-VN", {
         hour: "2-digit",
         minute: "2-digit",
@@ -407,7 +415,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         c.id === conversationId
           ? {
               ...c,
-              snippet: content.trim(),
+              snippet: snippetText,
               lastMessageTime: newMsg.timestamp,
               hasPhone: c.hasPhone || phones.length > 0,
               unreadCount: 0,
@@ -436,6 +444,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           body: JSON.stringify({
             recipientPsid,
             text: content.trim(),
+            attachments: attachments && attachments.length > 0 ? attachments : undefined,
           }),
         }).catch((err) => console.error("Lỗi gửi tin nhắn trực tiếp đến Facebook:", err));
       }

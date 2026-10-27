@@ -48,9 +48,12 @@ export interface Tag {
 }
 
 export interface MessageAttachment {
-  type: "image" | "file";
+  id?: string;
+  type: "IMAGE" | "FILE" | "STICKER" | "VIDEO" | "image" | "file";
   url: string;
+  previewUrl?: string;
   name?: string;
+  size?: number;
 }
 
 export interface Message {

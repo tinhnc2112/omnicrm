@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { Conversation, Customer, Message, TelecomCarrier } from "@/types";
+import { Conversation, Customer, Message, MessageAttachment, TelecomCarrier } from "@/types";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "./vietnameseAddressParser";
 import { metaClient } from "./metaFacebookClient";
 import { getFbWebhookConfig, getAllConnectedPages } from "./webhookConfig";
@@ -47,7 +47,8 @@ export async function handleIncomingWebhookMessage(event: {
   senderPsid: string;
   recipientId: string;
   messageId: string;
-  text: string;
+  text?: string;
+  attachments?: MessageAttachment[];
   timestamp: number;
 }) {
   const store = getStoredFacebookData();
@@ -97,13 +98,13 @@ export async function handleIncomingWebhookMessage(event: {
   }
 
   // Bóc tách SĐT & Địa chỉ tự động
-  const phones = extractPhonesFromText(event.text);
+  const phones = extractPhonesFromText(event.text || "");
   if (phones.length > 0 && !customer.phone) {
     customer.phone = phones[0];
     customer.carrier = detectCarrier(phones[0]) as TelecomCarrier;
   }
 
-  const parsedAddress = parseVietnameseAddress(event.text);
+  const parsedAddress = parseVietnameseAddress(event.text || "");
   if (parsedAddress && !customer.province) {
     customer.province = parsedAddress.province;
     customer.district = parsedAddress.district;
@@ -120,13 +121,16 @@ export async function handleIncomingWebhookMessage(event: {
     minute: "2-digit",
   }).format(new Date(event.timestamp || Date.now()));
 
+  const defaultText = event.text || (event.attachments && event.attachments.length > 0 ? (event.attachments[0].type === "STICKER" ? "[Nhãn dán]" : "[Hình ảnh]") : "Tin nhắn Facebook");
+
   const newMessage: Message = {
     id: event.messageId || `msg_${Date.now()}`,
     conversationId,
     senderType: "CUSTOMER",
     senderName: customer.name,
-    content: event.text,
+    content: defaultText,
     timestamp: formattedTime,
+    attachments: event.attachments,
     detectedPhones: phones.length > 0 ? phones : undefined,
     detectedAddress: parsedAddress
       ? {
@@ -157,7 +161,7 @@ export async function handleIncomingWebhookMessage(event: {
 
   if (convIndex >= 0) {
     const [conv] = store.conversations.splice(convIndex, 1);
-    conv.snippet = event.text;
+    conv.snippet = defaultText;
     conv.lastMessageTime = formattedTime;
     conv.updatedAt = new Date().toISOString();
     conv.unreadCount = (conv.unreadCount || 0) + 1;
@@ -176,7 +180,7 @@ export async function handleIncomingWebhookMessage(event: {
       customerPhone: customer.phone,
       assignedTo: "Sale Trực Tuyến",
       status: "OPEN",
-      snippet: event.text,
+      snippet: defaultText,
       lastMessageTime: formattedTime,
       updatedAt: new Date().toISOString(),
       unreadCount: 1,
@@ -261,14 +265,73 @@ function mergeRawConversationIntoStore(
   for (const m of sortedMsgs) {
     const isFromPage = m.from?.id === page.pageId;
     const msgId = m.id;
-    const msgText = m.message || (m.attachments ? "(Tệp hoặc hình ảnh đính kèm)" : "Tin nhắn Facebook");
+
+    // Trích xuất toàn bộ file đính kèm, ảnh, video, sticker từ Meta Graph API
+    const attachments: MessageAttachment[] = [];
+    if (m.sticker) {
+      attachments.push({
+        id: `sticker_${msgId}`,
+        type: "STICKER",
+        url: m.sticker,
+      });
+    }
+
+    if (m.attachments?.data && Array.isArray(m.attachments.data)) {
+      for (const att of m.attachments.data) {
+        if (att.image_data?.url || att.mime_type?.startsWith("image/")) {
+          attachments.push({
+            id: att.id || `att_${msgId}`,
+            type: att.image_data?.render_as_sticker ? "STICKER" : "IMAGE",
+            url: att.image_data?.url || att.file_url || "",
+            previewUrl: att.image_data?.preview_url,
+            name: att.name,
+            size: att.size,
+          });
+        } else if (att.video_data?.url || att.mime_type?.startsWith("video/")) {
+          attachments.push({
+            id: att.id || `att_${msgId}`,
+            type: "VIDEO",
+            url: att.video_data?.url || att.file_url || "",
+            name: att.name,
+          });
+        } else if (att.file_url) {
+          attachments.push({
+            id: att.id || `att_${msgId}`,
+            type: "FILE",
+            url: att.file_url,
+            name: att.name || "Tệp đính kèm",
+            size: att.size,
+          });
+        }
+      }
+    }
+
+    let msgText = m.message || "";
+    if (!msgText && attachments.length > 0) {
+      const firstType = attachments[0].type;
+      if (firstType === "STICKER") msgText = "[Nhãn dán]";
+      else if (firstType === "IMAGE") msgText = "[Hình ảnh]";
+      else if (firstType === "VIDEO") msgText = "[Video]";
+      else msgText = "[Tệp đính kèm]";
+    } else if (!msgText) {
+      msgText = "Tin nhắn Facebook";
+    }
 
     const formattedTime = new Intl.DateTimeFormat("vi-VN", {
       hour: "2-digit",
       minute: "2-digit",
     }).format(new Date(m.created_time || Date.now()));
 
-    if (!store.messages[conversationId].some((existing) => existing.id === msgId)) {
+    const existingMsg = store.messages[conversationId]?.find((existing) => existing.id === msgId);
+    if (existingMsg) {
+      // Cập nhật attachments nếu trước đó chưa lưu
+      if (attachments.length > 0 && (!existingMsg.attachments || existingMsg.attachments.length === 0)) {
+        existingMsg.attachments = attachments;
+      }
+      if (existingMsg.content === "(Tệp hoặc hình ảnh đính kèm)" || existingMsg.content === "Tin nhắn Facebook") {
+        existingMsg.content = msgText;
+      }
+    } else {
       const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
       const addr = !isFromPage ? parseVietnameseAddress(msgText) : null;
 
@@ -279,6 +342,7 @@ function mergeRawConversationIntoStore(
         senderName: isFromPage ? page.pageName : store.customers[customerId].name,
         content: msgText,
         timestamp: formattedTime,
+        attachments: attachments.length > 0 ? attachments : undefined,
         detectedPhones: phones.length > 0 ? phones : undefined,
         detectedAddress: addr
           ? {
