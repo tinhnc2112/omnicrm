@@ -29,14 +29,31 @@ export function ConversationListColumn() {
   } = useCrmStore();
 
   const [syncAlert, setSyncAlert] = useState<string | null>(null);
+  const [displayCount, setDisplayCount] = useState(35);
 
   useEffect(() => {
     fetchRealFacebookConversations();
     const interval = setInterval(() => {
-      fetchRealFacebookConversations();
-    }, 6000);
+      if (typeof document !== "undefined" && !document.hidden) {
+        fetchRealFacebookConversations();
+      }
+    }, 10000);
     return () => clearInterval(interval);
   }, [fetchRealFacebookConversations]);
+
+  // Reset giới hạn hiển thị khi thay đổi bộ lọc hoặc tìm kiếm
+  useEffect(() => {
+    setDisplayCount(35);
+  }, [searchQuery, filterType, filterTagId, selectedChannelId]);
+
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const target = e.currentTarget;
+    if (target.scrollTop + target.clientHeight >= target.scrollHeight - 300) {
+      if (displayCount < filteredConversations.length) {
+        setDisplayCount((prev) => Math.min(prev + 35, filteredConversations.length));
+      }
+    }
+  };
 
   const handleSyncMeta = async () => {
     const res = await syncRealFacebookNow();
@@ -204,7 +221,7 @@ export function ConversationListColumn() {
       </div>
 
       {/* Conversations List Scroll */}
-      <div className="flex-1 overflow-y-auto divide-y divide-zinc-100">
+      <div onScroll={handleScroll} className="flex-1 overflow-y-auto divide-y divide-zinc-100">
         {filteredConversations.length === 0 ? (
           <div className="p-8 text-center text-xs text-zinc-500 space-y-2">
             <p className="font-semibold text-zinc-800">Chưa có cuộc trò chuyện nào</p>
@@ -230,7 +247,8 @@ export function ConversationListColumn() {
             </div>
           </div>
         ) : (
-          filteredConversations.map((conv) => {
+          <>
+            {filteredConversations.slice(0, displayCount).map((conv) => {
             const isSelected = conv.id === selectedConversationId;
             return (
               <div
@@ -307,8 +325,15 @@ export function ConversationListColumn() {
                 </div>
               </div>
             );
-          })
-        )}
+          })}
+
+          {displayCount < filteredConversations.length && (
+            <div className="p-3 text-center text-[11px] text-zinc-400 bg-zinc-50/50">
+              Đang hiển thị {displayCount} / {filteredConversations.length} cuộc hội thoại (cuộn xuống để xem thêm)
+            </div>
+          )}
+        </>
+      )}
       </div>
     </div>
   );
