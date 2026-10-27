@@ -192,220 +192,328 @@ export async function handleIncomingWebhookMessage(event: {
 }
 
 /**
- * Đồng bộ toàn bộ hội thoại lịch sử từ tất cả Fanpage Facebook đã kết nối về hệ thống
+ * Hỗ trợ bóc tách và hợp nhất 1 cuộc trò chuyện từ Meta Graph API vào Store
  */
-export async function syncConversationsFromMeta(maxConversationsPerSource = 100): Promise<StoredFacebookData> {
-  const config = getFbWebhookConfig();
-  const store = getStoredFacebookData();
+function mergeRawConversationIntoStore(
+  store: StoredFacebookData,
+  page: { pageId: string; pageName: string },
+  raw: any
+) {
+  const participants = raw.participants?.data || [];
+  const customerPart = participants.find((p: any) => p.id !== page.pageId) || participants[0];
 
-  const allPages = getAllConnectedPages().filter((p) => p.isActive && p.pageAccessToken && p.pageId);
-  const pagesToSync =
-    allPages.length > 0
-      ? allPages
-      : config.pageAccessToken && config.pageId
-      ? [
-          {
-            pageId: config.pageId,
-            pageName: config.pageName || "Fanpage Facebook",
-            pageAccessToken: config.pageAccessToken,
-            pageAvatar: config.pageAvatar || "",
-            isActive: true,
-          },
-        ]
-      : [];
+  const customerPsid = customerPart ? customerPart.id : raw.id;
+  const legacyConvId = `fb_conv_${customerPsid}`;
+  const newConvId = `fb_conv_${page.pageId}_${customerPsid}`;
+  // Nếu đã có theo ID cũ thì tái sử dụng ID cũ, tránh duplicate
+  const conversationId = store.conversations.some((c) => c.id === legacyConvId)
+    ? legacyConvId
+    : newConvId;
 
-  if (pagesToSync.length === 0) {
-    return store;
+  const customerId = `fb_cust_${customerPsid}`;
+  const customerName = customerPart?.name || "Khách Hàng Facebook";
+
+  // Hộp thư Fanpage (Facebook Page Inbox Thread URL) và Tìm kiếm trang cá nhân
+  const fbThreadUrl = raw.link ? `https://www.facebook.com${raw.link}` : undefined;
+  const fbProfileUrl = `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName)}`;
+  const cleanAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(customerName)}&background=0284c7&color=ffffff&size=128&bold=true`;
+
+  // Khởi tạo hoặc cập nhật Khách hàng
+  if (!store.customers[customerId]) {
+    store.customers[customerId] = {
+      id: customerId,
+      name: customerName,
+      phone: "",
+      carrier: "Khác",
+      avatar: cleanAvatar,
+      fbUserPsid: customerPsid,
+      fbProfileUrl,
+      fbThreadUrl,
+      province: "",
+      district: "",
+      ward: "",
+      detailAddress: "",
+      fullAddress: "",
+      totalOrders: 0,
+      totalSpent: 0,
+      returnRate: 0,
+      isBlacklisted: false,
+      notes: `Đồng bộ từ ${page.pageName}`,
+    };
+  } else {
+    if (customerPart?.name && store.customers[customerId].name === "Khách Hàng Facebook") {
+      store.customers[customerId].name = customerPart.name;
+    }
+    if (!store.customers[customerId].avatar || store.customers[customerId].avatar.includes("graph.facebook.com")) {
+      store.customers[customerId].avatar = cleanAvatar;
+    }
+    store.customers[customerId].fbProfileUrl = fbProfileUrl;
+    store.customers[customerId].fbThreadUrl = fbThreadUrl;
   }
 
-  try {
-    for (const page of pagesToSync) {
-      const rawConversations = await metaClient.getConversations(
-        page.pageId,
-        page.pageAccessToken,
-        maxConversationsPerSource
-      );
+  // Xử lý các tin nhắn bên trong cuộc hội thoại
+  const rawMsgs = raw.messages?.data || [];
+  if (!store.messages[conversationId]) {
+    store.messages[conversationId] = [];
+  }
 
-      for (const raw of rawConversations) {
-        const participants = raw.participants?.data || [];
-        const customerPart = participants.find((p) => p.id !== page.pageId) || participants[0];
+  const sortedMsgs = [...rawMsgs].reverse();
+  for (const m of sortedMsgs) {
+    const isFromPage = m.from?.id === page.pageId;
+    const msgId = m.id;
+    const msgText = m.message || (m.attachments ? "(Tệp hoặc hình ảnh đính kèm)" : "Tin nhắn Facebook");
 
-        const customerPsid = customerPart ? customerPart.id : raw.id;
-        const legacyConvId = `fb_conv_${customerPsid}`;
-        const newConvId = `fb_conv_${page.pageId}_${customerPsid}`;
-        // Nếu đã có theo ID cũ thì tái sử dụng ID cũ, tránh duplicate
-        const conversationId = store.conversations.some((c) => c.id === legacyConvId)
-          ? legacyConvId
-          : newConvId;
+    const formattedTime = new Intl.DateTimeFormat("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(m.created_time || Date.now()));
 
-        const customerId = `fb_cust_${customerPsid}`;
-        const customerName = customerPart?.name || "Khách Hàng Facebook";
+    if (!store.messages[conversationId].some((existing) => existing.id === msgId)) {
+      const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
+      const addr = !isFromPage ? parseVietnameseAddress(msgText) : null;
 
-        // Hộp thư Fanpage (Facebook Page Inbox Thread URL) và Tìm kiếm trang cá nhân
-        const fbThreadUrl = raw.link ? `https://www.facebook.com${raw.link}` : undefined;
-        const fbProfileUrl = `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName)}`;
-
-        const cleanAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(customerName)}&background=0284c7&color=ffffff&size=128&bold=true`;
-
-        // Khởi tạo hoặc cập nhật Khách hàng
-        if (!store.customers[customerId]) {
-          store.customers[customerId] = {
-            id: customerId,
-            name: customerName,
-            phone: "",
-            carrier: "Khác",
-            avatar: cleanAvatar,
-            fbUserPsid: customerPsid,
-            fbProfileUrl,
-            fbThreadUrl,
-            province: "",
-            district: "",
-            ward: "",
-            detailAddress: "",
-            fullAddress: "",
-            totalOrders: 0,
-            totalSpent: 0,
-            returnRate: 0,
-            isBlacklisted: false,
-            notes: `Đồng bộ từ ${page.pageName}`,
-          };
-        } else {
-          if (customerPart?.name && store.customers[customerId].name === "Khách Hàng Facebook") {
-            store.customers[customerId].name = customerPart.name;
-          }
-          if (!store.customers[customerId].avatar || store.customers[customerId].avatar.includes("graph.facebook.com")) {
-            store.customers[customerId].avatar = cleanAvatar;
-          }
-          store.customers[customerId].fbProfileUrl = fbProfileUrl;
-          store.customers[customerId].fbThreadUrl = fbThreadUrl;
-        }
-
-        // Xử lý các tin nhắn bên trong cuộc hội thoại
-        const rawMsgs = raw.messages?.data || [];
-        if (!store.messages[conversationId]) {
-          store.messages[conversationId] = [];
-        }
-
-        const sortedMsgs = [...rawMsgs].reverse();
-        for (const m of sortedMsgs) {
-          const isFromPage = m.from?.id === page.pageId;
-          const msgId = m.id;
-          const msgText = m.message || (m.attachments ? "(Tệp hoặc hình ảnh đính kèm)" : "Tin nhắn Facebook");
-
-          const formattedTime = new Intl.DateTimeFormat("vi-VN", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }).format(new Date(m.created_time || Date.now()));
-
-          if (!store.messages[conversationId].some((existing) => existing.id === msgId)) {
-            const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
-            const addr = !isFromPage ? parseVietnameseAddress(msgText) : null;
-
-            store.messages[conversationId].push({
-              id: msgId,
-              conversationId,
-              senderType: isFromPage ? "AGENT" : "CUSTOMER",
-              senderName: isFromPage ? page.pageName : store.customers[customerId].name,
-              content: msgText,
-              timestamp: formattedTime,
-              detectedPhones: phones.length > 0 ? phones : undefined,
-              detectedAddress: addr
-                ? {
-                    original: addr.original,
-                    parsed: {
-                      detail: addr.detail,
-                      ward: addr.ward,
-                      district: addr.district,
-                      province: addr.province,
-                    },
-                    fullText: addr.fullText,
-                  }
-                : undefined,
-            });
-
-            // Tự động bóc tách SĐT/Địa chỉ nếu khách gửi
-            if (!isFromPage && msgText) {
-              if (phones.length > 0 && !store.customers[customerId].phone) {
-                store.customers[customerId].phone = phones[0];
-                store.customers[customerId].carrier = detectCarrier(phones[0]) as TelecomCarrier;
-              }
-              if (addr && !store.customers[customerId].province) {
-                store.customers[customerId].province = addr.province;
-                store.customers[customerId].district = addr.district;
-                store.customers[customerId].ward = addr.ward;
-                store.customers[customerId].detailAddress = addr.detail;
-                store.customers[customerId].fullAddress = addr.fullText;
-              }
+      store.messages[conversationId].push({
+        id: msgId,
+        conversationId,
+        senderType: isFromPage ? "AGENT" : "CUSTOMER",
+        senderName: isFromPage ? page.pageName : store.customers[customerId].name,
+        content: msgText,
+        timestamp: formattedTime,
+        detectedPhones: phones.length > 0 ? phones : undefined,
+        detectedAddress: addr
+          ? {
+              original: addr.original,
+              parsed: {
+                detail: addr.detail,
+                ward: addr.ward,
+                district: addr.district,
+                province: addr.province,
+              },
+              fullText: addr.fullText,
             }
-          }
+          : undefined,
+      });
+
+      // Tự động bóc tách SĐT/Địa chỉ nếu khách gửi
+      if (!isFromPage && msgText) {
+        if (phones.length > 0 && !store.customers[customerId].phone) {
+          store.customers[customerId].phone = phones[0];
+          store.customers[customerId].carrier = detectCarrier(phones[0]) as TelecomCarrier;
         }
-
-        // Cập nhật cuộc hội thoại
-        const hasPhone = Boolean(store.customers[customerId].phone);
-        const existingConvIdx = store.conversations.findIndex((c) => c.id === conversationId);
-
-        const rawTimeStr = raw.updated_time || new Date().toISOString();
-        const dateObj = new Date(rawTimeStr);
-        const now = new Date();
-        const isToday =
-          dateObj.getDate() === now.getDate() &&
-          dateObj.getMonth() === now.getMonth() &&
-          dateObj.getFullYear() === now.getFullYear();
-        const isYesterday =
-          new Date(now.getTime() - 86400000).getDate() === dateObj.getDate() &&
-          dateObj.getMonth() === now.getMonth() &&
-          dateObj.getFullYear() === now.getFullYear();
-
-        const latestTime = isToday
-          ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(dateObj)
-          : isYesterday
-          ? "Hôm qua"
-          : new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit" }).format(dateObj);
-
-        const convObj: Conversation = {
-          id: conversationId,
-          channelId: `fb_${page.pageId}`,
-          channelName: page.pageName,
-          platform: "FACEBOOK",
-          customerId,
-          customerName: store.customers[customerId].name,
-          customerAvatar: store.customers[customerId].avatar,
-          customerPhone: store.customers[customerId].phone,
-          customerFbProfileUrl: fbProfileUrl,
-          customerFbThreadUrl: fbThreadUrl,
-          assignedTo: "Sale Trực Tuyến",
-          status: "OPEN",
-          snippet: raw.snippet || store.messages[conversationId]?.slice(-1)[0]?.content || "Hội thoại Facebook",
-          lastMessageTime: latestTime,
-          updatedAt: dateObj.toISOString(),
-          unreadCount: raw.unread_count || 0,
-          tagIds: hasPhone ? ["tag-1", "tag-2"] : ["tag-1"],
-          isAiActive: false,
-          hasPhone,
-          hasOrder: false,
-        };
-
-        if (existingConvIdx >= 0) {
-          store.conversations[existingConvIdx] = convObj;
-        } else {
-          store.conversations.push(convObj);
+        if (addr && !store.customers[customerId].province) {
+          store.customers[customerId].province = addr.province;
+          store.customers[customerId].district = addr.district;
+          store.customers[customerId].ward = addr.ward;
+          store.customers[customerId].detailAddress = addr.detail;
+          store.customers[customerId].fullAddress = addr.fullText;
         }
       }
     }
-
-    // Luôn sắp xếp cuộc trò chuyện có tin nhắn mới nhất (hôm nay) lên đầu danh sách!
-    store.conversations.sort((a, b) => {
-      const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-      const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
-      return timeB - timeA;
-    });
-
-    store.lastSyncedAt = new Date().toISOString();
-    saveStoredFacebookData(store);
-  } catch (err) {
-    console.error("Lỗi đồng bộ hội thoại từ Facebook Graph API:", err);
-    throw err;
   }
 
-  return store;
+  // Cập nhật cuộc hội thoại
+  const hasPhone = Boolean(store.customers[customerId].phone);
+  const existingConvIdx = store.conversations.findIndex((c) => c.id === conversationId);
+
+  const rawTimeStr = raw.updated_time || new Date().toISOString();
+  const dateObj = new Date(rawTimeStr);
+  const now = new Date();
+  const isToday =
+    dateObj.getDate() === now.getDate() &&
+    dateObj.getMonth() === now.getMonth() &&
+    dateObj.getFullYear() === now.getFullYear();
+  const isYesterday =
+    new Date(now.getTime() - 86400000).getDate() === dateObj.getDate() &&
+    dateObj.getMonth() === now.getMonth() &&
+    dateObj.getFullYear() === now.getFullYear();
+
+  const latestTime = isToday
+    ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(dateObj)
+    : isYesterday
+    ? "Hôm qua"
+    : new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit" }).format(dateObj);
+
+  const convObj: Conversation = {
+    id: conversationId,
+    channelId: `fb_${page.pageId}`,
+    channelName: page.pageName,
+    platform: "FACEBOOK",
+    customerId,
+    customerName: store.customers[customerId].name,
+    customerAvatar: store.customers[customerId].avatar,
+    customerPhone: store.customers[customerId].phone,
+    customerFbProfileUrl: fbProfileUrl,
+    customerFbThreadUrl: fbThreadUrl,
+    assignedTo: "Sale Trực Tuyến",
+    status: "OPEN",
+    snippet: raw.snippet || store.messages[conversationId]?.slice(-1)[0]?.content || "Hội thoại Facebook",
+    lastMessageTime: latestTime,
+    updatedAt: dateObj.toISOString(),
+    unreadCount: raw.unread_count || 0,
+    tagIds: hasPhone ? ["tag-1", "tag-2"] : ["tag-1"],
+    isAiActive: false,
+    hasPhone,
+    hasOrder: false,
+  };
+
+  if (existingConvIdx >= 0) {
+    store.conversations[existingConvIdx] = convObj;
+  } else {
+    store.conversations.push(convObj);
+  }
+}
+
+// Biến lưu promise đang chạy nhằm gom cụm (request coalescing / single-flight) tránh gọi trùng lặp
+let inFlightSyncPromise: Promise<StoredFacebookData> | null = null;
+
+/**
+ * Đồng bộ siêu tốc các tin nhắn và hội thoại mới nhất (mặc định lấy 5 hội thoại/trang song song)
+ * Tốc độ ~1 giây, dùng cho polling tự động định kỳ
+ */
+export async function fastSyncLatestConversations(limitPerSource = 5): Promise<StoredFacebookData> {
+  if (inFlightSyncPromise) {
+    return inFlightSyncPromise;
+  }
+
+  inFlightSyncPromise = (async () => {
+    const config = getFbWebhookConfig();
+    const store = getStoredFacebookData();
+
+    const allPages = getAllConnectedPages().filter((p) => p.isActive && p.pageAccessToken && p.pageId);
+    const pagesToSync =
+      allPages.length > 0
+        ? allPages
+        : config.pageAccessToken && config.pageId
+        ? [
+            {
+              pageId: config.pageId,
+              pageName: config.pageName || "Fanpage Facebook",
+              pageAccessToken: config.pageAccessToken,
+              pageAvatar: config.pageAvatar || "",
+              isActive: true,
+            },
+          ]
+        : [];
+
+    if (pagesToSync.length === 0) {
+      return store;
+    }
+
+    try {
+      // Quét song song tất cả các Fanpage để đạt tốc độ tối đa (~1 giây)
+      const results = await Promise.allSettled(
+        pagesToSync.map(async (page) => {
+          const rawConversations = await metaClient.getConversations(
+            page.pageId,
+            page.pageAccessToken,
+            limitPerSource
+          );
+          return { page, rawConversations };
+        })
+      );
+
+      for (const res of results) {
+        if (res.status === "fulfilled" && res.value) {
+          const { page, rawConversations } = res.value;
+          for (const raw of rawConversations) {
+            mergeRawConversationIntoStore(store, page, raw);
+          }
+        }
+      }
+
+      // Sắp xếp hội thoại có tin nhắn mới nhất lên đầu danh sách
+      store.conversations.sort((a, b) => {
+        const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+        const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+        return timeB - timeA;
+      });
+
+      store.lastSyncedAt = new Date().toISOString();
+      saveStoredFacebookData(store);
+    } catch (err) {
+      console.error("Lỗi fastSyncLatestConversations:", err);
+    }
+
+    return store;
+  })().finally(() => {
+    inFlightSyncPromise = null;
+  });
+
+  return inFlightSyncPromise;
+}
+
+/**
+ * Đồng bộ toàn bộ hội thoại lịch sử từ tất cả Fanpage Facebook đã kết nối về hệ thống (song song)
+ */
+export async function syncConversationsFromMeta(maxConversationsPerSource = 60): Promise<StoredFacebookData> {
+  if (inFlightSyncPromise) {
+    return inFlightSyncPromise;
+  }
+
+  inFlightSyncPromise = (async () => {
+    const config = getFbWebhookConfig();
+    const store = getStoredFacebookData();
+
+    const allPages = getAllConnectedPages().filter((p) => p.isActive && p.pageAccessToken && p.pageId);
+    const pagesToSync =
+      allPages.length > 0
+        ? allPages
+        : config.pageAccessToken && config.pageId
+        ? [
+            {
+              pageId: config.pageId,
+              pageName: config.pageName || "Fanpage Facebook",
+              pageAccessToken: config.pageAccessToken,
+              pageAvatar: config.pageAvatar || "",
+              isActive: true,
+            },
+          ]
+        : [];
+
+    if (pagesToSync.length === 0) {
+      return store;
+    }
+
+    try {
+      // Tải song song tất cả các trang
+      const results = await Promise.allSettled(
+        pagesToSync.map(async (page) => {
+          const rawConversations = await metaClient.getConversations(
+            page.pageId,
+            page.pageAccessToken,
+            maxConversationsPerSource
+          );
+          return { page, rawConversations };
+        })
+      );
+
+      for (const res of results) {
+        if (res.status === "fulfilled" && res.value) {
+          const { page, rawConversations } = res.value;
+          for (const raw of rawConversations) {
+            mergeRawConversationIntoStore(store, page, raw);
+          }
+        }
+      }
+
+      // Luôn sắp xếp cuộc trò chuyện có tin nhắn mới nhất (hôm nay) lên đầu danh sách!
+      store.conversations.sort((a, b) => {
+        const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+        const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+        return timeB - timeA;
+      });
+
+      store.lastSyncedAt = new Date().toISOString();
+      saveStoredFacebookData(store);
+    } catch (err) {
+      console.error("Lỗi đồng bộ hội thoại từ Facebook Graph API:", err);
+      throw err;
+    }
+
+    return store;
+  })().finally(() => {
+    inFlightSyncPromise = null;
+  });
+
+  return inFlightSyncPromise;
 }

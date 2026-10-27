@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getStoredFacebookData, syncConversationsFromMeta } from "@/lib/realConversationsStore";
+import {
+  getStoredFacebookData,
+  syncConversationsFromMeta,
+  fastSyncLatestConversations,
+} from "@/lib/realConversationsStore";
 import { getFbWebhookConfig, getAllConnectedPages } from "@/lib/webhookConfig";
 
 export async function GET(req: NextRequest) {
@@ -8,16 +12,18 @@ export async function GET(req: NextRequest) {
     const connectedPages = getAllConnectedPages();
     const { searchParams } = new URL(req.url);
     const forceSync = searchParams.get("sync") === "true";
+    const isAutoPoll = searchParams.get("poll") === "true";
 
     let store = getStoredFacebookData();
 
-    // Tự động kéo tin nhắn mới nhất nếu dữ liệu quá 45 giây hoặc có tham số sync=true
-    const isStale = !store.lastSyncedAt || Date.now() - new Date(store.lastSyncedAt).getTime() > 45000;
+    // Tự động kiểm tra tin nhắn mới: Nếu cách lần quét trước > 5 giây hoặc poll=true hoặc sync=true
+    const isStale = !store.lastSyncedAt || Date.now() - new Date(store.lastSyncedAt).getTime() > 5000;
     const canSync = (config.pageAccessToken && config.pageId) || connectedPages.length > 0;
 
-    if (canSync && (forceSync || isStale)) {
+    if (canSync && (forceSync || isAutoPoll || isStale)) {
       try {
-        store = await syncConversationsFromMeta(40);
+        // Quét siêu tốc 5 cuộc trò chuyện mới nhất của tất cả Fanpage trong ~1 giây (chạy song song)
+        store = await fastSyncLatestConversations(5);
       } catch (syncErr) {
         console.warn("Background fast sync failed, using cached store:", syncErr);
       }

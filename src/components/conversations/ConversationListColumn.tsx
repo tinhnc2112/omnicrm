@@ -35,9 +35,9 @@ export function ConversationListColumn() {
     fetchRealFacebookConversations();
     const interval = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) {
-        fetchRealFacebookConversations();
+        fetchRealFacebookConversations({ isBackgroundPoll: true });
       }
-    }, 10000);
+    }, 5000);
     return () => clearInterval(interval);
   }, [fetchRealFacebookConversations]);
 

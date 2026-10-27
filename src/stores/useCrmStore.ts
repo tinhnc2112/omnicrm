@@ -67,7 +67,7 @@ interface CrmStore {
   // Facebook Live Real Data
   isSyncingFacebook: boolean;
   facebookConnectedPage: { id: string; name: string; avatar: string } | null;
-  fetchRealFacebookConversations: () => Promise<void>;
+  fetchRealFacebookConversations: (options?: { isBackgroundPoll?: boolean }) => Promise<void>;
   syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string }>;
 
   // Messages
@@ -192,9 +192,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   isSyncingFacebook: false,
   facebookConnectedPage: null,
 
-  fetchRealFacebookConversations: async () => {
+  fetchRealFacebookConversations: async (options?: { isBackgroundPoll?: boolean }) => {
+    if ((globalThis as any).__isFetchingFacebookConversations) return;
+    (globalThis as any).__isFetchingFacebookConversations = true;
+
     try {
-      const res = await fetch("/api/facebook/conversations");
+      const res = await fetch("/api/facebook/conversations?poll=true");
       const result = await res.json();
       if (result.success) {
         if (result.pageInfo) {
@@ -219,71 +222,75 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             },
           }));
 
-          // Quét nền hàng loạt UID & Avatar từ Extension nếu Extension đang hoạt động
-          setTimeout(async () => {
-            try {
-              const pageId = result.pageInfo?.id || "1268198526371807";
-              const batchThreads = await batchGetGlobalIdsViaExtension({
-                pageId,
-                maxThreadCount: 60,
-                timeoutMs: 10000,
-              });
+          // Quét nền UID & Avatar từ Extension chỉ khi không phải background polling định kỳ
+          if (!options?.isBackgroundPoll) {
+            setTimeout(async () => {
+              try {
+                const pageId = result.pageInfo?.id || "1268198526371807";
+                const batchThreads = await batchGetGlobalIdsViaExtension({
+                  pageId,
+                  maxThreadCount: 60,
+                  timeoutMs: 10000,
+                });
 
-              if (Array.isArray(batchThreads) && batchThreads.length > 0) {
-                const updates = batchThreads.map((bt) => ({
-                  threadId: bt.threadId,
-                  globalId: bt.globalId,
-                }));
+                if (Array.isArray(batchThreads) && batchThreads.length > 0) {
+                  const updates = batchThreads.map((bt) => ({
+                    threadId: bt.threadId,
+                    globalId: bt.globalId,
+                  }));
 
-                // Lưu hàng loạt xuống server
-                fetch("/api/facebook/batch-save-profiles", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ updates }),
-                }).catch(() => {});
+                  // Lưu hàng loạt xuống server
+                  fetch("/api/facebook/batch-save-profiles", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ updates }),
+                  }).catch(() => {});
 
-                // Cập nhật ngay trên store
-                set((state) => {
-                  const updatedConvs = state.conversations.map((c) => {
-                    const match = batchThreads.find((bt) =>
-                      c.customerFbThreadUrl?.includes(`/inbox/${bt.threadId}`)
-                    );
-                    if (match) {
-                      return {
-                        ...c,
-                        customerFbProfileUrl: `https://facebook.com/${match.globalId}`,
-                        customerAvatar: `https://graph.facebook.com/${match.globalId}/picture?type=normal`,
-                      };
-                    }
-                    return c;
-                  });
+                  // Cập nhật ngay trên store
+                  set((state) => {
+                    const updatedConvs = state.conversations.map((c) => {
+                      const match = batchThreads.find((bt) =>
+                        c.customerFbThreadUrl?.includes(`/inbox/${bt.threadId}`)
+                      );
+                      if (match) {
+                        return {
+                          ...c,
+                          customerFbProfileUrl: `https://facebook.com/${match.globalId}`,
+                          customerAvatar: `https://graph.facebook.com/${match.globalId}/picture?type=normal`,
+                        };
+                      }
+                      return c;
+                    });
 
-                  const updatedCusts = { ...state.customers };
-                  for (const bt of batchThreads) {
-                    for (const cid in updatedCusts) {
-                      const cust = updatedCusts[cid];
-                      if (cust.fbThreadUrl?.includes(`/inbox/${bt.threadId}`)) {
-                        cust.fbGlobalUid = bt.globalId;
-                        cust.fbProfileUrl = `https://facebook.com/${bt.globalId}`;
-                        cust.avatar = `https://graph.facebook.com/${bt.globalId}/picture?type=normal`;
+                    const updatedCusts = { ...state.customers };
+                    for (const bt of batchThreads) {
+                      for (const cid in updatedCusts) {
+                        const cust = updatedCusts[cid];
+                        if (cust.fbThreadUrl?.includes(`/inbox/${bt.threadId}`)) {
+                          cust.fbGlobalUid = bt.globalId;
+                          cust.fbProfileUrl = `https://facebook.com/${bt.globalId}`;
+                          cust.avatar = `https://graph.facebook.com/${bt.globalId}/picture?type=normal`;
+                        }
                       }
                     }
-                  }
 
-                  return {
-                    conversations: updatedConvs,
-                    customers: updatedCusts,
-                  };
-                });
+                    return {
+                      conversations: updatedConvs,
+                      customers: updatedCusts,
+                    };
+                  });
+                }
+              } catch (err) {
+                // Ignore background batch error
               }
-            } catch (err) {
-              // Ignore background batch error
-            }
-          }, 1500);
+            }, 1500);
+          }
         }
       }
     } catch (e) {
       console.error("Lỗi tải hội thoại Facebook:", e);
+    } finally {
+      (globalThis as any).__isFetchingFacebookConversations = false;
     }
   },
 
