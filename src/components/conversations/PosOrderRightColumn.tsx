@@ -826,11 +826,13 @@ export function PosOrderRightColumn() {
       )}
 
       {/* Modal Chỉnh Sửa Chi Tiết Toàn Diện Đơn Hàng Chuẩn Pancake */}
-      <OrderPancakeDetailModal
-        isOpen={!!viewingOrder}
-        order={viewingOrder}
-        onClose={() => setViewingOrder(null)}
-      />
+      {viewingOrder && (
+        <OrderPancakeDetailModal
+          isOpen={!!viewingOrder}
+          order={viewingOrder}
+          onClose={() => setViewingOrder(null)}
+        />
+      )}
     </div>
   );
 }

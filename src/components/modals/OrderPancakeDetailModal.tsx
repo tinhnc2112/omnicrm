@@ -177,15 +177,6 @@ export function OrderPancakeDetailModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, items, discount, shippingFee, surcharge, transferAmount, customerName, customerPhone]);
 
-  if (!isOpen || !order) return null;
-
-  // Financial Calculations
-  const subtotal = items.reduce((acc, it) => acc + (it.unitPrice || 0) * (it.quantity || 1), 0);
-  const effectiveShipping = isFreeShipping ? 0 : shippingFee;
-  const totalAmount = Math.max(0, subtotal + effectiveShipping + surcharge - discount);
-  const codAmount = Math.max(0, totalAmount - transferAmount);
-  const remainingAmount = codAmount;
-
   // Product Matching for F9 Search
   const matchingProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
@@ -197,6 +188,13 @@ export function OrderPancakeDetailModal({
         p.variants?.some((v) => v.name.toLowerCase().includes(q) || v.sku.toLowerCase().includes(q))
     );
   }, [products, productSearch]);
+
+  // Financial Calculations
+  const subtotal = items.reduce((acc, it) => acc + (it.unitPrice || 0) * (it.quantity || 1), 0);
+  const effectiveShipping = isFreeShipping ? 0 : shippingFee;
+  const totalAmount = Math.max(0, subtotal + effectiveShipping + surcharge - discount);
+  const codAmount = Math.max(0, totalAmount - transferAmount);
+  const remainingAmount = codAmount;
 
   const handleAddProduct = (prod: Product, variant?: any) => {
     const targetName = variant ? `${prod.name} (${variant.name})` : prod.name;
@@ -252,6 +250,7 @@ export function OrderPancakeDetailModal({
   };
 
   const handleSave = async () => {
+    if (!order) return;
     setIsSaving(true);
     try {
       const fullAddr = [detailAddress, provinceDistrictWard].filter(Boolean).join(", ");
@@ -319,6 +318,8 @@ export function OrderPancakeDetailModal({
   };
 
   const carrierSimBadge = customerPhone ? detectCarrier(customerPhone) : "";
+
+  if (!isOpen || !order) return null;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-hidden animate-in fade-in duration-150 select-none">

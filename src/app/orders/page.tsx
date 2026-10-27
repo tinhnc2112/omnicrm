@@ -1038,14 +1038,16 @@ export default function OrdersPage() {
       )}
 
       {/* Modal Chỉnh Sửa Chi Tiết Toàn Diện Đơn Hàng Chuẩn Pancake */}
-      <OrderPancakeDetailModal
-        isOpen={!!selectedOrderToEdit}
-        order={selectedOrderToEdit}
-        onClose={() => setSelectedOrderToEdit(null)}
-        onSave={() => {
-          setSelectedOrderToEdit(null);
-        }}
-      />
+      {selectedOrderToEdit && (
+        <OrderPancakeDetailModal
+          isOpen={!!selectedOrderToEdit}
+          order={selectedOrderToEdit}
+          onClose={() => setSelectedOrderToEdit(null)}
+          onSave={() => {
+            setSelectedOrderToEdit(null);
+          }}
+        />
+      )}
     </div>
   );
 }
