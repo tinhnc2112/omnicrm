@@ -120,26 +120,26 @@ export function ChatMiddleColumn() {
   };
 
   return (
-    <div className="flex-1 h-full bg-white flex flex-col min-w-0 border-r border-[#e4e6eb]">
-      {/* 1. Meta Business Suite Header */}
-      <div className="h-14 px-4 border-b border-[#e4e6eb] flex items-center justify-between shrink-0 bg-white">
+    <div className="flex-1 h-full bg-white flex flex-col min-w-0 border-r border-zinc-200">
+      {/* 1. Header */}
+      <div className="h-14 px-4 border-b border-zinc-200 flex items-center justify-between shrink-0 bg-white">
         <div className="flex items-center space-x-3 min-w-0">
           {activeCustomer.avatar ? (
             <img
               src={activeCustomer.avatar}
               alt={activeCustomer.name}
-              className="w-9 h-9 rounded-full object-cover shrink-0 bg-[#e4e6eb]"
+              className="w-9 h-9 rounded-full object-cover shrink-0 bg-zinc-100"
             />
           ) : (
-            <div className="w-9 h-9 rounded-full bg-[#e4e6eb] text-[#050505] text-sm font-semibold flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-full bg-zinc-100 text-zinc-700 text-sm font-semibold flex items-center justify-center shrink-0">
               {activeCustomer.name.charAt(0).toUpperCase()}
             </div>
           )}
           <div className="min-w-0 leading-tight">
-            <h3 className="text-[14px] font-semibold text-[#050505] truncate">
+            <h3 className="text-sm font-semibold text-zinc-900 truncate">
               {activeCustomer.name}
             </h3>
-            <span className="text-[11px] text-[#65676b] block truncate mt-0.5">
+            <span className="text-xs text-zinc-500 block truncate mt-0.5">
               Chỉ định cuộc trò chuyện này • {activeConv.channelName || "Facebook Messenger"}
             </span>
           </div>
@@ -147,36 +147,34 @@ export function ChatMiddleColumn() {
 
         <div className="flex items-center space-x-2">
           {activeCustomer.phone && (
-            <span className="text-xs text-[#050505] font-medium px-2 py-0.5 bg-[#f0f2f5] rounded-full">
+            <span className="text-xs text-zinc-700 font-medium px-2.5 py-1 bg-zinc-100 rounded-md tabular-nums border border-zinc-200/60">
               {activeCustomer.phone}
             </span>
           )}
           <button
             onClick={() => setActiveRightTab("ORDER")}
-            className="px-3 py-1.5 bg-[#0084ff] hover:bg-[#0073e6] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer shadow-xs"
+            className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-xs"
           >
             Tạo đơn POS
           </button>
         </div>
       </div>
 
-      {/* 2. Messenger Context Tag (như ảnh Meta Business Suite) */}
-      <div className="px-4 py-2 bg-[#f0f2f5]/60 border-b border-[#e4e6eb] flex items-center justify-between text-xs text-[#65676b]">
+      {/* 2. Context Tag */}
+      <div className="px-4 py-2 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between text-xs text-zinc-500">
         <div className="flex items-center space-x-2 truncate">
-          <div className="w-4 h-4 rounded-full bg-[#0084ff] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-            ~
-          </div>
-          <span className="font-medium text-[#050505]">Chat trong Messenger</span>
-          <span className="truncate text-[11px] text-[#65676b]">
+          <div className="w-2 h-2 rounded-full bg-blue-600 shrink-0"></div>
+          <span className="font-medium text-zinc-800">Chat trong Messenger</span>
+          <span className="truncate text-xs text-zinc-400">
             (Kết nối trực tiếp Meta Graph API v21.0)
           </span>
         </div>
       </div>
 
-      {/* 3. Messages Stream (Facebook Messenger Bubble Styling) */}
+      {/* 3. Messages Stream */}
       <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-white">
         {conversationMessages.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-xs text-[#65676b]">
+          <div className="h-full flex items-center justify-center text-xs text-zinc-400">
             Chưa có tin nhắn trong cuộc trò chuyện này
           </div>
         ) : (
@@ -192,10 +190,10 @@ export function ChatMiddleColumn() {
                     <img
                       src={activeCustomer.avatar}
                       alt=""
-                      className="w-7 h-7 rounded-full object-cover shrink-0 bg-[#e4e6eb]"
+                      className="w-7 h-7 rounded-full object-cover shrink-0 bg-zinc-100"
                     />
                   ) : (
-                    <div className="w-7 h-7 rounded-full bg-[#e4e6eb] text-[#050505] text-xs font-semibold flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-zinc-100 text-zinc-700 text-xs font-semibold flex items-center justify-center shrink-0">
                       {activeCustomer.name.charAt(0)}
                     </div>
                   )
@@ -203,15 +201,15 @@ export function ChatMiddleColumn() {
 
                 <div className={`flex flex-col ${isAgent ? "items-end" : "items-start"} max-w-[75%]`}>
                   <div
-                    className={`px-4 py-2.5 text-[13px] leading-relaxed shadow-2xs whitespace-pre-wrap break-words ${
+                    className={`px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words ${
                       isAgent
-                        ? "bg-[#0084ff] text-white rounded-2xl rounded-br-xs font-normal"
-                        : "bg-[#f0f2f5] text-[#050505] rounded-2xl rounded-bl-xs font-normal"
+                        ? "bg-blue-600 text-white rounded-2xl rounded-br-xs font-normal"
+                        : "bg-zinc-100 text-zinc-900 rounded-2xl rounded-bl-xs font-normal"
                     }`}
                   >
                     {renderMessageContent(msg.content, isAgent)}
                   </div>
-                  <span className="text-[10px] text-[#65676b] mt-1 px-1">
+                  <span className="text-xs text-zinc-400 mt-1 px-1 tabular-nums">
                     {msg.timestamp}
                   </span>
                 </div>
@@ -223,18 +221,18 @@ export function ChatMiddleColumn() {
       </div>
 
       {/* 4. Quick Tags Bar */}
-      <div className="px-4 py-2 border-t border-[#e4e6eb] bg-white flex items-center space-x-1.5 overflow-x-auto">
-        <span className="text-[11px] font-semibold text-[#65676b] shrink-0 mr-1">Thẻ:</span>
+      <div className="px-4 py-2 border-t border-zinc-200 bg-white flex items-center space-x-1.5 overflow-x-auto">
+        <span className="text-xs font-medium text-zinc-500 shrink-0 mr-1">Thẻ:</span>
         {tags.map((tag) => {
           const isActive = activeConv.tagIds?.includes(tag.id);
           return (
             <button
               key={tag.id}
               onClick={() => toggleTagOnConversation(activeConv.id, tag.id)}
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer shrink-0 border ${
+              className={`px-2.5 py-1 rounded-md text-xs font-medium active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shrink-0 border ${
                 isActive
-                  ? "bg-[#0084ff] text-white border-[#0084ff]"
-                  : "bg-[#f0f2f5] hover:bg-[#e4e6eb] text-[#050505] border-transparent"
+                  ? "bg-zinc-900 text-white border-zinc-900"
+                  : "bg-zinc-100 hover:bg-zinc-200/70 text-zinc-700 border-transparent"
               }`}
             >
               {tag.name}
@@ -244,36 +242,36 @@ export function ChatMiddleColumn() {
       </div>
 
       {/* 5. Quick Replies Snippets */}
-      <div className="px-4 py-1.5 bg-[#fbfbfb] border-t border-[#e4e6eb] flex items-center space-x-2 overflow-x-auto">
-        <span className="text-[11px] text-[#65676b] shrink-0 font-medium">Mẫu:</span>
+      <div className="px-4 py-2 bg-zinc-50 border-t border-zinc-200 flex items-center space-x-2 overflow-x-auto">
+        <span className="text-xs text-zinc-500 shrink-0 font-medium">Mẫu:</span>
         {quickReplies.map((qr, idx) => (
           <button
             key={idx}
             onClick={() => setInputContent(qr.text)}
-            className="text-[11px] px-2.5 py-0.5 bg-white hover:bg-[#f0f2f5] border border-[#e4e6eb] rounded-full text-[#050505] transition-colors shrink-0 cursor-pointer"
+            className="text-xs px-2.5 py-1 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-md text-zinc-800 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shrink-0 cursor-pointer"
           >
             {qr.label}
           </button>
         ))}
       </div>
 
-      {/* 6. Facebook Messenger Input Bar */}
-      <div className="p-3 border-t border-[#e4e6eb] bg-white flex items-end space-x-2">
+      {/* 6. Messenger Input Bar */}
+      <div className="p-3 border-t border-zinc-200 bg-white flex items-end space-x-2">
         <textarea
           rows={2}
           value={inputContent}
           onChange={(e) => setInputContent(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Trả lời trong Messenger..."
-          className="flex-1 p-2.5 text-[13px] border border-[#ced0d4] rounded-2xl bg-[#f0f2f5] focus:bg-white focus:outline-hidden focus:border-[#0084ff] text-[#050505] placeholder-[#65676b] resize-none leading-normal transition-all"
+          placeholder="Nhập nội dung tin nhắn..."
+          className="flex-1 p-2.5 text-sm border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 placeholder-zinc-400 resize-none leading-normal transition-all"
         />
         <button
           onClick={handleSend}
           disabled={!inputContent.trim()}
-          className={`p-2.5 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+          className={`p-2.5 rounded-xl flex items-center justify-center active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shrink-0 ${
             inputContent.trim()
-              ? "bg-[#0084ff] hover:bg-[#0073e6] text-white shadow-xs"
-              : "bg-[#f0f2f5] text-[#bcc0c4] cursor-not-allowed"
+              ? "bg-zinc-900 hover:bg-zinc-800 text-white shadow-xs"
+              : "bg-zinc-100 text-zinc-400 cursor-not-allowed"
           }`}
           title="Gửi tin nhắn (Enter)"
         >

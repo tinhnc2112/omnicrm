@@ -1,6 +1,6 @@
 [
   {
-    "id": "order_1793021422025",
+    "id": "order_1793023801252",
     "orderCode": "DH-1001",
     "channelId": "fb_connected_page",
     "channelName": "Fanpage Facebook",
@@ -12,19 +12,19 @@
     "warehouseName": "Kho Tổng",
     "items": [
       {
-        "id": "item-1793021401861",
-        "productId": "prod_bot_hanh_km",
-        "productName": "Bột hành sấy lạnh nguyên chất Kinh Môn",
-        "sku": "BH-KM-100G",
+        "id": "item-1793023800397",
+        "productId": "prod_bot_hanh_var_bh_100",
+        "productName": "Bột hành sấy lạnh nguyên chất (Hộp 100g)",
+        "sku": "BH-100G",
         "quantity": 1,
         "unitPrice": 50000,
         "totalPrice": 50000
       }
     ],
-    "totalAmount": 0,
-    "shippingFee": 20000,
+    "totalAmount": 50000,
+    "shippingFee": 0,
     "discount": 0,
-    "codAmount": 20000,
+    "codAmount": 50000,
     "isPaid": false,
     "paymentMethod": "COD",
     "status": "NEW",
@@ -32,7 +32,7 @@
     "assignedSale": "Sale Trực Tuyến",
     "internalNote": "",
     "printNote": "Cho khách kiểm hàng",
-    "createdAt": "2026-10-26T13:30:22.025Z",
-    "updatedAt": "2026-10-26T13:30:22.025Z"
+    "createdAt": "2026-10-26T14:10:01.252Z",
+    "updatedAt": "2026-10-26T14:10:21.195Z"
   }
 ]

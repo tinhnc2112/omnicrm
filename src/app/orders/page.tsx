@@ -314,35 +314,64 @@ export function OrdersPage() {
   };
 
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-zinc-50 p-6 space-y-4">
+    <div className="min-h-[calc(100vh-56px)] bg-zinc-50/60 p-6 space-y-5">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-base font-semibold text-zinc-900 tracking-tight">
+          <h1 className="text-xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-zinc-950 to-zinc-600">
             Quản lý Đơn hàng
           </h1>
-          <p className="text-xs text-zinc-500">
+          <p className="text-sm text-zinc-500 mt-0.5">
             Theo dõi trạng thái giao hàng, thông tin khách, tra cứu theo thời gian và xuất file Excel
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center space-x-2.5">
           <button
             onClick={handleExportExcel}
-            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-medium flex items-center space-x-1.5 cursor-pointer shadow-xs transition-colors"
+            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-lg text-sm font-semibold flex items-center space-x-2 cursor-pointer shadow-2xs transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
             title="Xuất toàn bộ thông tin đơn hàng ra file Excel"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <FileSpreadsheet className="w-4 h-4" />
             <span>Xuất Excel ({filteredOrders.length})</span>
           </button>
 
           <button
             onClick={() => setIsModalOpen(true)}
-            className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded text-xs font-medium flex items-center space-x-1 cursor-pointer transition-colors"
+            className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-sm font-semibold flex items-center space-x-1.5 cursor-pointer shadow-2xs transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4" />
             <span>+ Tạo đơn hàng</span>
           </button>
+        </div>
+      </div>
+
+      {/* KPI Metric Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div className="p-4 bg-white rounded-xl border border-zinc-200/80 shadow-2xs">
+          <span className="text-xs text-zinc-500 font-medium">Tổng số đơn hàng</span>
+          <div className="flex items-baseline space-x-2 mt-1">
+            <span className="text-2xl font-bold text-zinc-950 tabular-nums">{summary.count}</span>
+            <span className="text-xs text-zinc-400 font-medium">đơn</span>
+          </div>
+        </div>
+        <div className="p-4 bg-white rounded-xl border border-zinc-200/80 shadow-2xs">
+          <span className="text-xs text-zinc-500 font-medium">Doanh số tiền hàng</span>
+          <div className="flex items-baseline space-x-1.5 mt-1">
+            <span className="text-2xl font-bold text-zinc-950 tabular-nums">
+              {summary.totalAmount.toLocaleString("vi-VN")}
+            </span>
+            <span className="text-xs text-zinc-500 font-medium">₫</span>
+          </div>
+        </div>
+        <div className="p-4 bg-white rounded-xl border border-zinc-200/80 shadow-2xs">
+          <span className="text-xs text-zinc-500 font-medium">Tổng tiền thu hộ (COD)</span>
+          <div className="flex items-baseline space-x-1.5 mt-1">
+            <span className="text-2xl font-bold text-emerald-600 tabular-nums">
+              {summary.totalCod.toLocaleString("vi-VN")}
+            </span>
+            <span className="text-xs text-emerald-700 font-medium">₫</span>
+          </div>
         </div>
       </div>
 
@@ -358,9 +387,9 @@ export function OrdersPage() {
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`py-2 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+              className={`py-2.5 px-3.5 border-b-2 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 isActive
-                  ? "border-zinc-900 text-zinc-900"
+                  ? "border-zinc-950 text-zinc-950"
                   : "border-transparent text-zinc-500 hover:text-zinc-800"
               }`}
             >
@@ -371,11 +400,11 @@ export function OrdersPage() {
       </div>
 
       {/* Time Range Filter Bar */}
-      <div className="bg-white p-3 rounded-lg border border-zinc-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="bg-white p-3.5 rounded-xl border border-zinc-200/80 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center flex-wrap gap-1.5">
-          <span className="text-zinc-500 font-medium mr-1 flex items-center space-x-1">
-            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Tra cứu theo thời gian:</span>
+          <span className="text-zinc-500 font-medium mr-1.5 flex items-center space-x-1.5">
+            <Calendar className="w-4 h-4 text-zinc-400" />
+            <span>Khoảng thời gian:</span>
           </span>
           {timeFilterPresets.map((preset) => {
             const isSelected = timeRange === preset.key;
@@ -383,10 +412,10 @@ export function OrdersPage() {
               <button
                 key={preset.key}
                 onClick={() => setTimeRange(preset.key)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] cursor-pointer ${
                   isSelected
-                    ? "bg-zinc-900 text-white shadow-xs"
-                    : "bg-zinc-100 hover:bg-zinc-200 text-zinc-700"
+                    ? "bg-zinc-950 text-white shadow-2xs"
+                    : "bg-zinc-100 hover:bg-zinc-200/70 text-zinc-700"
                 }`}
               >
                 {preset.label}
@@ -400,38 +429,17 @@ export function OrdersPage() {
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="px-2 py-0.5 border border-zinc-200 rounded text-xs text-zinc-800 bg-zinc-50 focus:bg-white outline-hidden"
+                className="px-2.5 py-1 border border-zinc-200 rounded-lg text-xs text-zinc-800 bg-zinc-50 focus:bg-white outline-hidden"
               />
               <span className="text-zinc-400">→</span>
               <input
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="px-2 py-0.5 border border-zinc-200 rounded text-xs text-zinc-800 bg-zinc-50 focus:bg-white outline-hidden"
+                className="px-2.5 py-1 border border-zinc-200 rounded-lg text-xs text-zinc-800 bg-zinc-50 focus:bg-white outline-hidden"
               />
             </div>
           )}
-        </div>
-
-        {/* Quick Summary */}
-        <div className="flex items-center space-x-3 text-xs">
-          <span className="text-zinc-500">
-            Tổng đơn: <strong className="text-zinc-900">{summary.count}</strong>
-          </span>
-          <span className="text-zinc-300">|</span>
-          <span className="text-zinc-500">
-            Tiền hàng:{" "}
-            <strong className="text-zinc-900">
-              {summary.totalAmount.toLocaleString("vi-VN")}₫
-            </strong>
-          </span>
-          <span className="text-zinc-300">|</span>
-          <span className="text-zinc-500">
-            Tổng COD:{" "}
-            <strong className="text-emerald-600">
-              {summary.totalCod.toLocaleString("vi-VN")}₫
-            </strong>
-          </span>
         </div>
       </div>
 

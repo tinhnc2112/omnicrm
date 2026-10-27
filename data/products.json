@@ -30,9 +30,9 @@
         "stock": 150
       }
     ],
-    "availableStock": 350,
+    "availableStock": 349,
     "physicalStock": 350,
-    "shippingStock": 0,
+    "shippingStock": 1,
     "minStockAlert": 10,
     "allowNegativeStock": false,
     "description": "Bột hành sấy lạnh 100% nguyên chất, thơm ngon chuẩn vị.",

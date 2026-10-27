@@ -218,44 +218,44 @@ export default function SettingsPage() {
 
   return (
     <>
-      <div className="min-h-[calc(100vh-56px)] bg-[#f8fafc] p-6 space-y-5">
+      <div className="min-h-[calc(100vh-56px)] bg-zinc-50/50 p-6 space-y-6 max-w-7xl mx-auto">
         {/* Page Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h1 className="text-base font-semibold text-zinc-900 tracking-tight flex items-center space-x-2">
-              <Settings className="w-4 h-4 text-zinc-700" />
+            <h1 className="text-xl font-bold tracking-tight bg-linear-to-r from-zinc-950 to-zinc-600 bg-clip-text text-transparent text-balance flex items-center space-x-2">
+              <Settings className="w-5 h-5 text-zinc-900" />
               <span>Cài Đặt Hệ Thống</span>
             </h1>
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-zinc-500 mt-1">
               Kết nối Meta Graph API v21.0, Verify Token, phân quyền và cấu hình vận chuyển
             </p>
           </div>
 
           <button
             onClick={handleSave}
-            className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded text-xs font-medium flex items-center space-x-1.5 transition-all cursor-pointer"
+            className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold flex items-center space-x-2 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-xs"
           >
-            <Save className="w-3.5 h-3.5" />
+            <Save className="w-4 h-4" />
             <span>Lưu tất cả cấu hình</span>
           </button>
         </div>
 
         {saveSuccessMsg && (
-          <div className="p-2.5 bg-zinc-900 text-white rounded text-xs font-medium flex items-center space-x-2 animate-in fade-in">
-            <CheckCircle2 className="w-4 h-4 text-zinc-300" />
+          <div className="p-3 bg-zinc-900 text-white rounded-xl text-xs font-medium flex items-center space-x-2 animate-in fade-in shadow-xs">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
             <span>Cấu hình hệ thống đã được lưu thành công!</span>
           </div>
         )}
 
         {/* Tabs Layout */}
-        <div className="bg-white rounded-lg border border-zinc-200 overflow-hidden flex flex-col md:flex-row min-h-[560px]">
+        <div className="bg-white rounded-xl border border-zinc-200/80 shadow-xs overflow-hidden flex flex-col md:flex-row min-h-[580px]">
           {/* Settings Left Navigation */}
-          <div className="w-full md:w-56 border-b md:border-b-0 md:border-r border-zinc-200 p-2 space-y-1 bg-zinc-50/50">
+          <div className="w-full md:w-60 border-b md:border-b-0 md:border-r border-zinc-200/80 p-3 space-y-1 bg-zinc-50/50">
             <button
               onClick={() => setActiveTab("META_DIRECT")}
-              className={`w-full text-left px-3 py-2 rounded text-xs font-medium flex items-center justify-between transition-all cursor-pointer ${
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center justify-between active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "META_DIRECT"
-                  ? "bg-zinc-900 text-white"
+                  ? "bg-zinc-900 text-white font-semibold"
                   : "text-zinc-700 hover:bg-zinc-100"
               }`}
             >
@@ -264,9 +264,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("PANCAKE_API")}
-              className={`w-full text-left px-3 py-2 rounded text-xs font-medium flex items-center space-x-2 transition-all cursor-pointer ${
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "PANCAKE_API"
-                  ? "bg-zinc-900 text-white"
+                  ? "bg-zinc-900 text-white font-semibold"
                   : "text-zinc-700 hover:bg-zinc-100"
               }`}
             >
@@ -275,9 +275,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("CHANNELS")}
-              className={`w-full text-left px-3 py-2 rounded text-xs font-medium flex items-center space-x-2 transition-all cursor-pointer ${
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "CHANNELS"
-                  ? "bg-zinc-900 text-white"
+                  ? "bg-zinc-900 text-white font-semibold"
                   : "text-zinc-700 hover:bg-zinc-100"
               }`}
             >
@@ -286,9 +286,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("ROUTING")}
-              className={`w-full text-left px-3 py-2 rounded text-xs font-medium flex items-center space-x-2 transition-all cursor-pointer ${
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "ROUTING"
-                  ? "bg-zinc-900 text-white"
+                  ? "bg-zinc-900 text-white font-semibold"
                   : "text-zinc-700 hover:bg-zinc-100"
               }`}
             >
@@ -297,9 +297,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("TAGS")}
-              className={`w-full text-left px-3 py-2 rounded text-xs font-medium flex items-center space-x-2 transition-all cursor-pointer ${
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "TAGS"
-                  ? "bg-zinc-900 text-white"
+                  ? "bg-zinc-900 text-white font-semibold"
                   : "text-zinc-700 hover:bg-zinc-100"
               }`}
             >
@@ -308,9 +308,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("RBAC")}
-              className={`w-full text-left px-3 py-2 rounded text-xs font-medium flex items-center space-x-2 transition-all cursor-pointer ${
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "RBAC"
-                  ? "bg-zinc-900 text-white"
+                  ? "bg-zinc-900 text-white font-semibold"
                   : "text-zinc-700 hover:bg-zinc-100"
               }`}
             >
@@ -319,9 +319,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("CARRIERS")}
-              className={`w-full text-left px-3 py-2 rounded text-xs font-medium flex items-center space-x-2 transition-all cursor-pointer ${
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "CARRIERS"
-                  ? "bg-zinc-900 text-white"
+                  ? "bg-zinc-900 text-white font-semibold"
                   : "text-zinc-700 hover:bg-zinc-100"
               }`}
             >

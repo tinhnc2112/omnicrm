@@ -652,45 +652,44 @@ export default function ProductsPage() {
   }
 
   // ==========================================
-  // VIEW MODE: PRODUCT LIST DATA GRID (CHUẨN ẢNH 4)
+  // ==========================================
+  // VIEW MODE: PRODUCT LIST DATA GRID
   // ==========================================
   return (
-    <div className="min-h-[calc(100vh-48px)] bg-[#f0f2f5] p-5 space-y-4">
+    <div className="min-h-[calc(100vh-56px)] bg-zinc-50/50 p-6 space-y-6 max-w-7xl mx-auto">
       {/* Top Banner Alert */}
       {notification && (
-        <div className="p-3 bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center space-x-2 animate-in fade-in shadow-xs">
+        <div className="p-3 bg-emerald-600 text-white rounded-xl text-xs font-semibold flex items-center space-x-2 animate-in fade-in shadow-xs">
           <Check className="w-4 h-4" />
           <span>{notification}</span>
         </div>
       )}
 
-      {/* Header Actions (Poscake Header) */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-4 rounded-xl border border-[#e4e6eb] shadow-2xs">
+      {/* Header Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-base font-bold text-[#050505] tracking-tight flex items-center space-x-2">
-            <Boxes className="w-5 h-5 text-[#0084ff]" />
-            <span>Danh Sách Sản Phẩm & Quản Lý Kho (Poscake)</span>
+          <h1 className="text-xl font-bold tracking-tight bg-linear-to-r from-zinc-950 to-zinc-600 bg-clip-text text-transparent text-balance flex items-center space-x-2">
+            <Boxes className="w-5 h-5 text-zinc-900" />
+            <span>Danh Sách Sản Phẩm & Quản Lý Kho</span>
           </h1>
-          <p className="text-xs text-[#65676b] mt-0.5">
+          <p className="text-xs text-zinc-500 mt-1">
             Quản lý tồn kho thực tế, giá vốn, giá bán và xuất nhập kho chính xác
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center space-x-2.5">
           {activeTab === "PRODUCTS" ? (
-            <>
-              <button
-                onClick={handleOpenCreate}
-                className="px-4 py-2 bg-[#0084ff] hover:bg-[#0073e6] text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-colors cursor-pointer shadow-xs"
-              >
-                <Plus className="w-4 h-4" />
-                <span>+ Thêm sản phẩm</span>
-              </button>
-            </>
+            <button
+              onClick={handleOpenCreate}
+              className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-xs"
+            >
+              <Plus className="w-4 h-4" />
+              <span>+ Thêm sản phẩm</span>
+            </button>
           ) : (
             <button
               onClick={() => setIsWarehouseModalOpen(true)}
-              className="px-4 py-2 bg-[#0084ff] hover:bg-[#0073e6] text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-colors cursor-pointer shadow-xs"
+              className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-xs"
             >
               <Plus className="w-4 h-4" />
               <span>+ Thêm kho hàng</span>
@@ -700,13 +699,13 @@ export default function ProductsPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center space-x-1 border-b border-[#ced0d4] text-xs">
+      <div className="flex items-center space-x-1 border-b border-zinc-200 text-xs">
         <button
           onClick={() => setActiveTab("PRODUCTS")}
-          className={`py-2 px-4 border-b-2 font-bold transition-colors cursor-pointer flex items-center space-x-1.5 ${
+          className={`py-2.5 px-4 border-b-2 font-semibold transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer flex items-center space-x-2 ${
             activeTab === "PRODUCTS"
-              ? "border-[#0084ff] text-[#0084ff]"
-              : "border-transparent text-[#65676b] hover:text-[#050505]"
+              ? "border-zinc-900 text-zinc-900"
+              : "border-transparent text-zinc-500 hover:text-zinc-800"
           }`}
         >
           <Package className="w-4 h-4" />
@@ -715,10 +714,10 @@ export default function ProductsPage() {
 
         <button
           onClick={() => setActiveTab("WAREHOUSES")}
-          className={`py-2 px-4 border-b-2 font-bold transition-colors cursor-pointer flex items-center space-x-1.5 ${
+          className={`py-2.5 px-4 border-b-2 font-semibold transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer flex items-center space-x-2 ${
             activeTab === "WAREHOUSES"
-              ? "border-[#0084ff] text-[#0084ff]"
-              : "border-transparent text-[#65676b] hover:text-[#050505]"
+              ? "border-zinc-900 text-zinc-900"
+              : "border-transparent text-zinc-500 hover:text-zinc-800"
           }`}
         >
           <Boxes className="w-4 h-4" />
@@ -726,20 +725,20 @@ export default function ProductsPage() {
         </button>
       </div>
 
-      {/* TAB 1: PRODUCT LIST DATA GRID (CHUẨN ẢNH 4) */}
+      {/* TAB 1: PRODUCT LIST DATA GRID */}
       {activeTab === "PRODUCTS" && (
-        <div className="bg-white rounded-xl border border-[#e4e6eb] shadow-2xs overflow-hidden flex flex-col">
+        <div className="bg-white rounded-xl border border-zinc-200/80 shadow-xs overflow-hidden flex flex-col">
           {/* Sub Filters & Search */}
-          <div className="p-3 border-b border-[#e4e6eb] flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="p-3.5 border-b border-zinc-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white">
             <div className="flex items-center space-x-2 flex-1 max-w-md">
               <div className="relative w-full">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#65676b]" />
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Tìm kiếm sản phẩm theo tên, SKU, barcode..."
-                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-[#050505] outline-hidden focus:border-[#0084ff]"
+                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-zinc-50 focus:bg-white border border-zinc-200 rounded-lg text-zinc-900 outline-hidden focus:border-zinc-400 transition-colors"
                 />
               </div>
             </div>
@@ -748,30 +747,30 @@ export default function ProductsPage() {
             <div className="flex items-center space-x-1.5 text-xs">
               <button
                 onClick={() => setFilterStockStatus("ALL")}
-                className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] tabular-nums ${
                   filterStockStatus === "ALL"
-                    ? "bg-[#e7f3ff] text-[#0084ff]"
-                    : "text-[#65676b] hover:bg-[#f0f2f5]"
+                    ? "bg-zinc-900 text-white"
+                    : "text-zinc-600 hover:bg-zinc-100"
                 }`}
               >
                 Tất cả ({products.length})
               </button>
               <button
                 onClick={() => setFilterStockStatus("LOW_STOCK")}
-                className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   filterStockStatus === "LOW_STOCK"
-                    ? "bg-amber-100 text-amber-900"
-                    : "text-[#65676b] hover:bg-[#f0f2f5]"
+                    ? "bg-amber-100 text-amber-900 font-semibold"
+                    : "text-zinc-600 hover:bg-zinc-100"
                 }`}
               >
                 Sắp hết hàng
               </button>
               <button
                 onClick={() => setFilterStockStatus("OUT_OF_STOCK")}
-                className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   filterStockStatus === "OUT_OF_STOCK"
-                    ? "bg-rose-100 text-rose-900"
-                    : "text-[#65676b] hover:bg-[#f0f2f5]"
+                    ? "bg-rose-100 text-rose-900 font-semibold"
+                    : "text-zinc-600 hover:bg-zinc-100"
                 }`}
               >
                 Hết hàng
@@ -780,17 +779,17 @@ export default function ProductsPage() {
           </div>
 
           {filteredProducts.length === 0 ? (
-            <div className="p-16 text-center text-xs text-[#65676b] space-y-3">
-              <div className="w-12 h-12 rounded-full bg-[#f0f2f5] flex items-center justify-center mx-auto text-[#65676b]">
+            <div className="p-16 text-center text-xs text-zinc-500 space-y-3">
+              <div className="w-12 h-12 rounded-xl bg-zinc-100 flex items-center justify-center mx-auto text-zinc-500">
                 <Package className="w-6 h-6" />
               </div>
-              <p className="font-bold text-[#050505] text-sm">Chưa có sản phẩm nào trong kho</p>
-              <p className="text-[11px] max-w-sm mx-auto">
+              <p className="font-semibold text-zinc-900 text-sm">Chưa có sản phẩm nào trong kho</p>
+              <p className="text-xs text-zinc-500 max-w-sm mx-auto">
                 Bấm vào nút bên dưới để tạo sản phẩm đầu tiên với đầy đủ giá bán, giá vốn và phân loại phiên bản.
               </p>
               <button
                 onClick={handleOpenCreate}
-                className="px-4 py-2 bg-[#0084ff] hover:bg-[#0073e6] text-white rounded-lg text-xs font-bold cursor-pointer inline-flex items-center space-x-1.5 shadow-xs"
+                className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center space-x-1.5 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-xs"
               >
                 <Plus className="w-4 h-4" />
                 <span>+ Thêm sản phẩm mới</span>
@@ -799,9 +798,9 @@ export default function ProductsPage() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#f0f2f5] text-[11px] font-bold text-[#65676b] uppercase border-b border-[#e4e6eb]">
+                <thead className="bg-zinc-50/80 text-xs font-medium text-zinc-500 border-b border-zinc-200/80">
                   <tr>
-                    <th className="py-2.5 px-4 w-10">
+                    <th className="py-3 px-4 w-10">
                       <input
                         type="checkbox"
                         checked={
@@ -813,27 +812,27 @@ export default function ProductsPage() {
                             e.target.checked ? filteredProducts.map((p) => p.id) : []
                           )
                         }
-                        className="rounded text-[#0084ff] cursor-pointer"
+                        className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                       />
                     </th>
-                    <th className="py-2.5 px-4">Sản phẩm</th>
-                    <th className="py-2.5 px-4">Mã SKU / Barcode</th>
-                    <th className="py-2.5 px-4">Danh mục</th>
-                    <th className="py-2.5 px-4 text-right">Giá bán</th>
-                    <th className="py-2.5 px-4 text-right">Giá vốn</th>
-                    <th className="py-2.5 px-4 text-center">Tồn vật lý</th>
-                    <th className="py-2.5 px-4 text-center">Có thể bán</th>
-                    <th className="py-2.5 px-4 text-center">Đang giao</th>
-                    <th className="py-2.5 px-4">Kho hàng</th>
-                    <th className="py-2.5 px-4 text-right">Thao tác</th>
+                    <th className="py-3 px-4">Sản phẩm</th>
+                    <th className="py-3 px-4">Mã SKU / Barcode</th>
+                    <th className="py-3 px-4">Danh mục</th>
+                    <th className="py-3 px-4 text-right">Giá bán</th>
+                    <th className="py-3 px-4 text-right">Giá vốn</th>
+                    <th className="py-3 px-4 text-center">Tồn vật lý</th>
+                    <th className="py-3 px-4 text-center">Có thể bán</th>
+                    <th className="py-3 px-4 text-center">Đang giao</th>
+                    <th className="py-3 px-4">Kho hàng</th>
+                    <th className="py-3 px-4 text-right">Thao tác</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#e4e6eb]">
+                <tbody className="divide-y divide-zinc-100">
                   {filteredProducts.map((p) => {
                     const isChecked = selectedProductIds.includes(p.id);
                     return (
-                      <tr key={p.id} className="hover:bg-[#f0f2f5]/50 transition-colors">
-                        <td className="py-3 px-4">
+                      <tr key={p.id} className="hover:bg-zinc-50/60 transition-colors">
+                        <td className="py-3.5 px-4">
                           <input
                             type="checkbox"
                             checked={isChecked}
@@ -842,49 +841,49 @@ export default function ProductsPage() {
                                 prev.includes(p.id) ? prev.filter((i) => i !== p.id) : [...prev, p.id]
                               )
                             }
-                            className="rounded text-[#0084ff] cursor-pointer"
+                            className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                           />
                         </td>
-                        <td className="py-3 px-4 font-semibold text-[#050505]">
-                          <div className="flex items-center space-x-2.5">
+                        <td className="py-3.5 px-4 font-semibold text-zinc-900">
+                          <div className="flex items-center space-x-3">
                             {p.image ? (
                               <img
                                 src={p.image}
                                 alt={p.name}
-                                className="w-9 h-9 rounded-lg object-cover border border-[#ced0d4] shrink-0"
+                                className="w-9 h-9 rounded-lg object-cover border border-zinc-200 shrink-0"
                               />
                             ) : (
-                              <div className="w-9 h-9 rounded-lg bg-[#e7f3ff] text-[#0084ff] font-bold text-xs flex items-center justify-center shrink-0">
+                              <div className="w-9 h-9 rounded-lg bg-zinc-100 text-zinc-700 font-bold text-xs flex items-center justify-center shrink-0">
                                 🛍️
                               </div>
                             )}
                             <div>
                               <p className="truncate max-w-xs">{p.name}</p>
                               {p.variants && p.variants.length > 0 && (
-                                <span className="text-[10px] text-[#0084ff] font-semibold">
+                                <span className="text-xs text-blue-600 font-medium">
                                   {p.variants.length} phiên bản
                                 </span>
                               )}
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-4 font-mono text-[11px] text-[#050505]">
+                        <td className="py-3.5 px-4 font-mono text-xs text-zinc-800 tabular-nums">
                           <div>{p.sku}</div>
-                          {p.barcode && <div className="text-[10px] text-[#65676b]">{p.barcode}</div>}
+                          {p.barcode && <div className="text-xs text-zinc-400">{p.barcode}</div>}
                         </td>
-                        <td className="py-3 px-4 text-[#65676b]">{p.category || "Gia vị sấy lạnh"}</td>
-                        <td className="py-3 px-4 text-right font-bold text-[#050505]">
+                        <td className="py-3.5 px-4 text-zinc-600 font-medium">{p.category || "Gia vị sấy lạnh"}</td>
+                        <td className="py-3.5 px-4 text-right font-semibold text-zinc-900 tabular-nums">
                           {p.basePrice.toLocaleString("vi-VN")}₫
                         </td>
-                        <td className="py-3 px-4 text-right text-[#65676b]">
+                        <td className="py-3.5 px-4 text-right text-zinc-500 tabular-nums">
                           {(p.costPrice || 0).toLocaleString("vi-VN")}₫
                         </td>
-                        <td className="py-3 px-4 text-center font-bold text-[#050505]">
+                        <td className="py-3.5 px-4 text-center font-medium text-zinc-900 tabular-nums">
                           {p.physicalStock} {p.unit}
                         </td>
-                        <td className="py-3 px-4 text-center">
+                        <td className="py-3.5 px-4 text-center tabular-nums">
                           <span
-                            className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${
+                            className={`px-2.5 py-0.5 rounded-full font-semibold text-xs ${
                               p.availableStock <= 0
                                 ? "bg-rose-100 text-rose-800"
                                 : p.availableStock <= (p.minStockAlert || 5)
@@ -895,17 +894,17 @@ export default function ProductsPage() {
                             {p.availableStock}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-center text-[#65676b]">
+                        <td className="py-3.5 px-4 text-center text-zinc-500 tabular-nums">
                           {p.shippingStock || 0}
                         </td>
-                        <td className="py-3 px-4 text-[#050505]">
+                        <td className="py-3.5 px-4 text-zinc-800 font-medium">
                           {p.warehouseName || "Kho Tổng"}
                         </td>
-                        <td className="py-3 px-4 text-right">
-                          <div className="flex items-center justify-end space-x-1">
+                        <td className="py-3.5 px-4 text-right">
+                          <div className="flex items-center justify-end space-x-1.5">
                             <button
                               onClick={() => handleOpenEdit(p)}
-                              className="p-1.5 text-[#65676b] hover:text-[#0084ff] hover:bg-[#e7f3ff] rounded-lg transition-colors cursor-pointer"
+                              className="p-1.5 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 active:scale-[0.98] rounded-lg transition-colors cursor-pointer"
                               title="Chỉnh sửa sản phẩm"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
@@ -916,7 +915,7 @@ export default function ProductsPage() {
                                   deleteProduct(p.id);
                                 }
                               }}
-                              className="p-1.5 text-[#65676b] hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              className="p-1.5 text-zinc-500 hover:text-rose-600 hover:bg-rose-50 active:scale-[0.98] rounded-lg transition-colors cursor-pointer"
                               title="Xóa sản phẩm"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -935,16 +934,16 @@ export default function ProductsPage() {
 
       {/* TAB 2: WAREHOUSE SYSTEM */}
       {activeTab === "WAREHOUSES" && (
-        <div className="bg-white rounded-xl border border-[#e4e6eb] shadow-2xs overflow-hidden">
+        <div className="bg-white rounded-xl border border-zinc-200/80 shadow-xs overflow-hidden">
           {warehouses.length === 0 ? (
-            <div className="p-12 text-center text-xs text-[#65676b] space-y-2">
-              <p className="font-bold text-[#050505]">Chưa có kho hàng nào</p>
-              <p className="text-[11px]">
+            <div className="p-12 text-center text-xs text-zinc-500 space-y-2">
+              <p className="font-semibold text-zinc-900 text-sm">Chưa có kho hàng nào</p>
+              <p className="text-xs text-zinc-400">
                 Tạo kho hàng để gán sản phẩm và xuất đơn hàng chính xác.
               </p>
               <button
                 onClick={() => setIsWarehouseModalOpen(true)}
-                className="mt-2 px-4 py-2 bg-[#0084ff] hover:bg-[#0073e6] text-white rounded-lg text-xs font-bold cursor-pointer"
+                className="mt-3 px-4 py-2 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-xs"
               >
                 + Thêm kho hàng đầu tiên
               </button>
