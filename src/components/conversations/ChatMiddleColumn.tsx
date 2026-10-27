@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Send, Phone, ExternalLink } from "lucide-react";
+import { Send, Phone, ExternalLink, Mail, CheckCheck } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { VIETNAMESE_PHONE_REGEX } from "@/lib/vietnameseAddressParser";
 import { CustomerAvatar } from "./CustomerAvatar";
@@ -16,6 +16,7 @@ export function ChatMiddleColumn() {
     tags,
     sendMessage,
     toggleTagOnConversation,
+    toggleConversationReadStatus,
     applyDetectedPhoneToCustomer,
     setActiveRightTab,
   } = useCrmStore();
@@ -161,6 +162,15 @@ export function ChatMiddleColumn() {
           )}
 
           <button
+            onClick={() => toggleConversationReadStatus(activeConv.id, false)}
+            className="px-2.5 py-1.5 text-xs text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 border border-zinc-200 rounded-lg flex items-center space-x-1.5 cursor-pointer transition-all active:scale-[0.98]"
+            title="Đánh dấu cuộc trò chuyện này là Chưa đọc để theo dõi sau"
+          >
+            <Mail className="w-3.5 h-3.5 text-zinc-500" />
+            <span>Đánh dấu chưa đọc</span>
+          </button>
+
+          <button
             onClick={() => setActiveRightTab("ORDER")}
             className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-xs"
           >
@@ -216,9 +226,14 @@ export function ChatMiddleColumn() {
                   >
                     {renderMessageContent(msg.content, isAgent)}
                   </div>
-                  <span className="text-xs text-zinc-400 mt-1 px-1 tabular-nums">
-                    {msg.timestamp}
-                  </span>
+                  <div className="flex items-center space-x-1 mt-1 px-1 text-xs text-zinc-400 tabular-nums">
+                    <span>{msg.timestamp}</span>
+                    {isAgent && (
+                      <span className="inline-flex items-center text-blue-500 font-medium" title="Đã chuyển đến khách hàng">
+                        <CheckCheck className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             );

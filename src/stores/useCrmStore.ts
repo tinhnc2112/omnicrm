@@ -61,6 +61,8 @@ interface CrmStore {
   setFilterTagId: (tagId: string | null) => void;
   setFilterType: (type: "ALL" | "UNREAD" | "HAS_PHONE" | "HAS_ORDER") => void;
   selectConversation: (id: string) => void;
+  toggleConversationReadStatus: (id: string, targetStatus?: boolean) => void;
+  markAllConversationsAsRead: (channelId?: string) => Promise<void>;
   toggleTagOnConversation: (conversationId: string, tagId: string) => void;
   toggleAiAgent: (conversationId: string) => void;
 
@@ -145,6 +147,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       ),
     }));
 
+    // Ghi nhận trạng thái đã đọc xuống server
+    fetch("/api/facebook/conversations/read-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId: id, isRead: true }),
+    }).catch(() => {});
+
     // Tự động phân giải UID & tải Avatar thật khi người dùng bấm xem cuộc hội thoại
     setTimeout(() => {
       const conv = get().conversations.find((c) => c.id === id);
@@ -166,6 +175,50 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         }
       }
     }, 100);
+  },
+
+  toggleConversationReadStatus: (id, targetStatus) => {
+    let isNowRead = false;
+    set((state) => {
+      const conv = state.conversations.find((c) => c.id === id);
+      if (!conv) return state;
+      isNowRead = typeof targetStatus === "boolean" ? targetStatus : conv.unreadCount > 0;
+      return {
+        conversations: state.conversations.map((c) =>
+          c.id === id ? { ...c, unreadCount: isNowRead ? 0 : 1 } : c
+        ),
+      };
+    });
+
+    fetch("/api/facebook/conversations/read-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversationId: id,
+        isRead: isNowRead,
+        unreadCount: isNowRead ? 0 : 1,
+      }),
+    }).catch(() => {});
+  },
+
+  markAllConversationsAsRead: async (channelId) => {
+    set((state) => ({
+      conversations: state.conversations.map((c) =>
+        !channelId || channelId === "ALL" || c.channelId === channelId
+          ? { ...c, unreadCount: 0 }
+          : c
+      ),
+    }));
+
+    try {
+      await fetch("/api/facebook/conversations/read-status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "MARK_ALL_READ", channelId }),
+      });
+    } catch (e) {
+      console.error("Lỗi đánh dấu tất cả đã đọc:", e);
+    }
   },
 
   toggleTagOnConversation: (conversationId, tagId) => {
@@ -205,13 +258,17 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         }
         const realData = result.data;
         if (realData && realData.conversations) {
+          const currentActiveId = get().selectedConversationId;
+          const safeConversations = realData.conversations.map((c: any) =>
+            c.id === currentActiveId ? { ...c, unreadCount: 0 } : c
+          );
           set((state) => ({
-            conversations: realData.conversations,
+            conversations: safeConversations,
             selectedConversationId:
               state.selectedConversationId &&
-              realData.conversations.some((c: any) => c.id === state.selectedConversationId)
+              safeConversations.some((c: any) => c.id === state.selectedConversationId)
                 ? state.selectedConversationId
-                : realData.conversations[0]?.id || "",
+                : safeConversations[0]?.id || "",
             customers: {
               ...state.customers,
               ...realData.customers,
@@ -353,6 +410,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               snippet: content.trim(),
               lastMessageTime: newMsg.timestamp,
               hasPhone: c.hasPhone || phones.length > 0,
+              unreadCount: 0,
             }
           : c
       );

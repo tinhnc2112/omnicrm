@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState, useEffect } from "react";
 import Link from "next/link";
-import { Search, RefreshCw } from "lucide-react";
+import { Search, RefreshCw, CheckCheck, Mail } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { Tag } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
@@ -12,6 +12,8 @@ export function ConversationListColumn() {
     conversations,
     selectedConversationId,
     selectConversation,
+    toggleConversationReadStatus,
+    markAllConversationsAsRead,
     searchQuery,
     setSearchQuery,
     filterType,
@@ -100,6 +102,10 @@ export function ConversationListColumn() {
     return map;
   }, [tags]);
 
+  const totalUnreadCount = useMemo(() => {
+    return conversations.filter((c) => (c.unreadCount || 0) > 0).length;
+  }, [conversations]);
+
   return (
     <div className="w-[28%] min-w-[280px] max-w-[340px] h-full bg-white border-r border-zinc-200 flex flex-col select-none">
       {/* Top Header & Page Sync */}
@@ -182,47 +188,77 @@ export function ConversationListColumn() {
         </div>
 
         {/* Filter Quick Pills */}
-        <div className="flex items-center space-x-1 text-xs overflow-x-auto pb-0.5">
-          <button
-            onClick={() => setFilterType("ALL")}
-            className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer tabular-nums ${
-              filterType === "ALL"
-                ? "bg-zinc-900 text-white font-medium"
-                : "text-zinc-600 hover:bg-zinc-100 font-normal"
-            }`}
-          >
-            Tất cả ({conversations.length})
-          </button>
-          <button
-            onClick={() => setFilterType("UNREAD")}
-            className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
-              filterType === "UNREAD"
-                ? "bg-zinc-900 text-white font-medium"
-                : "text-zinc-600 hover:bg-zinc-100 font-normal"
-            }`}
-          >
-            Chưa đọc
-          </button>
-          <button
-            onClick={() => setFilterType("HAS_PHONE")}
-            className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
-              filterType === "HAS_PHONE"
-                ? "bg-zinc-900 text-white font-medium"
-                : "text-zinc-600 hover:bg-zinc-100 font-normal"
-            }`}
-          >
-            Có SĐT
-          </button>
-          <button
-            onClick={() => setFilterType("HAS_ORDER")}
-            className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
-              filterType === "HAS_ORDER"
-                ? "bg-zinc-900 text-white font-medium"
-                : "text-zinc-600 hover:bg-zinc-100 font-normal"
-            }`}
-          >
-            Đã tạo đơn
-          </button>
+        <div className="space-y-1.5">
+          <div className="flex items-center space-x-1 text-xs overflow-x-auto pb-0.5 scrollbar-none">
+            <button
+              onClick={() => setFilterType("ALL")}
+              className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer tabular-nums ${
+                filterType === "ALL"
+                  ? "bg-zinc-900 text-white font-medium"
+                  : "text-zinc-600 hover:bg-zinc-100 font-normal"
+              }`}
+            >
+              Tất cả ({conversations.length})
+            </button>
+
+            <button
+              onClick={() => setFilterType("UNREAD")}
+              className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer flex items-center space-x-1.5 ${
+                filterType === "UNREAD"
+                  ? "bg-zinc-900 text-white font-medium"
+                  : "text-zinc-600 hover:bg-zinc-100 font-normal"
+              }`}
+            >
+              <span>Chưa đọc</span>
+              {totalUnreadCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                    filterType === "UNREAD" ? "bg-blue-500 text-white" : "bg-blue-600 text-white"
+                  }`}
+                >
+                  {totalUnreadCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setFilterType("HAS_PHONE")}
+              className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+                filterType === "HAS_PHONE"
+                  ? "bg-zinc-900 text-white font-medium"
+                  : "text-zinc-600 hover:bg-zinc-100 font-normal"
+              }`}
+            >
+              Có SĐT
+            </button>
+
+            <button
+              onClick={() => setFilterType("HAS_ORDER")}
+              className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+                filterType === "HAS_ORDER"
+                  ? "bg-zinc-900 text-white font-medium"
+                  : "text-zinc-600 hover:bg-zinc-100 font-normal"
+              }`}
+            >
+              Đã tạo đơn
+            </button>
+          </div>
+
+          {totalUnreadCount > 0 && (
+            <div className="flex items-center justify-between text-[11px] text-zinc-500 px-0.5">
+              <span>
+                Có <strong className="text-blue-600 font-semibold">{totalUnreadCount}</strong> hội thoại chưa đọc
+              </span>
+              <button
+                onClick={() => markAllConversationsAsRead(selectedChannelId)}
+                className="text-blue-600 hover:text-blue-700 hover:underline active:scale-[0.98] transition-all flex items-center space-x-1 cursor-pointer font-medium"
+                title="Đánh dấu tất cả là đã đọc"
+              >
+                <CheckCheck className="w-3.5 h-3.5" />
+                <span>Đã đọc tất cả</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -255,83 +291,125 @@ export function ConversationListColumn() {
         ) : (
           <>
             {filteredConversations.slice(0, displayCount).map((conv) => {
-            const isSelected = conv.id === selectedConversationId;
-            return (
-              <div
-                key={conv.id}
-                onClick={() => selectConversation(conv.id)}
-                className={`p-3 transition-colors cursor-pointer ${
-                  isSelected
-                    ? "bg-blue-50/70 border-l-2 border-l-blue-600"
-                    : "hover:bg-zinc-50"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center space-x-2.5 min-w-0">
-                    <CustomerAvatar
-                      name={conv.customerName}
-                      avatar={conv.customerAvatar}
-                      customerId={conv.customerId}
-                      fbProfileUrl={conv.customerFbProfileUrl}
-                      fbThreadUrl={conv.customerFbThreadUrl}
-                      channelId={conv.channelId}
-                      sizeClassName="w-10 h-10"
-                      iconSizeClassName="w-3.5 h-3.5"
-                      showBadge={true}
-                      clickable={true}
-                    />
+              const isSelected = conv.id === selectedConversationId;
+              const isUnread = (conv.unreadCount || 0) > 0;
 
-                    <div className="min-w-0 leading-tight">
-                      <h4
-                        className={`text-sm truncate ${
-                          conv.unreadCount > 0 ? "font-semibold text-zinc-900" : "font-medium text-zinc-800"
+              return (
+                <div
+                  key={conv.id}
+                  onClick={() => selectConversation(conv.id)}
+                  className={`group relative p-3 transition-colors cursor-pointer border-l-4 ${
+                    isSelected
+                      ? "bg-blue-50/70 border-l-blue-600"
+                      : isUnread
+                      ? "bg-blue-50/25 hover:bg-blue-50/60 border-l-blue-500"
+                      : "bg-white hover:bg-zinc-50 border-l-transparent"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center space-x-2.5 min-w-0">
+                      <div className="relative shrink-0">
+                        <CustomerAvatar
+                          name={conv.customerName}
+                          avatar={conv.customerAvatar}
+                          customerId={conv.customerId}
+                          fbProfileUrl={conv.customerFbProfileUrl}
+                          fbThreadUrl={conv.customerFbThreadUrl}
+                          channelId={conv.channelId}
+                          sizeClassName="w-10 h-10"
+                          iconSizeClassName="w-3.5 h-3.5"
+                          showBadge={true}
+                          clickable={true}
+                        />
+                        {isUnread && (
+                          <span
+                            className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-blue-600 rounded-full ring-2 ring-white shrink-0"
+                            title="Tin nhắn mới chưa đọc"
+                          />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 leading-tight">
+                        <h4
+                          className={`text-sm truncate ${
+                            isUnread ? "font-bold text-zinc-950" : "font-medium text-zinc-700"
+                          }`}
+                        >
+                          {conv.customerName || "Khách Facebook"}
+                        </h4>
+                        <p
+                          className={`text-xs truncate mt-0.5 ${
+                            isUnread ? "font-semibold text-zinc-900" : "text-zinc-500 font-normal"
+                          }`}
+                        >
+                          {conv.snippet || "(Chưa có tin nhắn)"}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Right column: Time, Unread pill badge, & Hover Action */}
+                    <div className="flex flex-col items-end shrink-0 pt-0.5 space-y-1">
+                      <span
+                        className={`text-xs tabular-nums ${
+                          isUnread ? "font-semibold text-blue-600" : "text-zinc-400 font-normal"
                         }`}
                       >
-                        {conv.customerName || "Khách Facebook"}
-                      </h4>
-                      <p
-                        className={`text-xs truncate mt-0.5 ${
-                          conv.unreadCount > 0 ? "font-medium text-zinc-900" : "text-zinc-500"
-                        }`}
-                      >
-                        {conv.snippet || "(Chưa có tin nhắn)"}
-                      </p>
+                        {conv.lastMessageTime || ""}
+                      </span>
+
+                      <div className="flex items-center space-x-1 min-h-[20px]">
+                        {isUnread && (
+                          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white font-bold text-[10px] flex items-center justify-center shrink-0 shadow-2xs tabular-nums">
+                            {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
+                          </span>
+                        )}
+
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleConversationReadStatus(conv.id);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-1 hover:bg-zinc-200/80 text-zinc-400 hover:text-zinc-700 rounded-md transition-all cursor-pointer"
+                          title={isUnread ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"}
+                        >
+                          {isUnread ? (
+                            <CheckCheck className="w-3.5 h-3.5 text-blue-600" />
+                          ) : (
+                            <Mail className="w-3.5 h-3.5 text-zinc-500" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  <span className="text-xs text-zinc-400 shrink-0 pt-0.5 tabular-nums">
-                    {conv.lastMessageTime || ""}
-                  </span>
-                </div>
-
-                {/* Badges / Tags */}
-                <div className="flex items-center space-x-1.5 mt-1.5 pl-12">
-                  {conv.customerPhone && (
-                    <span className="text-xs px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 font-medium tabular-nums border border-zinc-200/60">
-                      {conv.customerPhone}
-                    </span>
-                  )}
-                  {conv.hasOrder && (
-                    <span className="text-xs px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-medium border border-emerald-200">
-                      Đã tạo đơn
-                    </span>
-                  )}
-                  {conv.tagIds?.map((tId) => {
-                    const tag = tagMap.get(tId);
-                    if (!tag) return null;
-                    return (
-                      <span
-                        key={tag.id}
-                        className="text-xs px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-600"
-                      >
-                        {tag.name}
+                  {/* Badges / Tags */}
+                  <div className="flex items-center space-x-1.5 mt-1.5 pl-12">
+                    {conv.customerPhone && (
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 font-medium tabular-nums border border-zinc-200/60">
+                        {conv.customerPhone}
                       </span>
-                    );
-                  })}
+                    )}
+                    {conv.hasOrder && (
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-medium border border-emerald-200">
+                        Đã tạo đơn
+                      </span>
+                    )}
+                    {conv.tagIds?.map((tId) => {
+                      const tag = tagMap.get(tId);
+                      if (!tag) return null;
+                      return (
+                        <span
+                          key={tag.id}
+                          className="text-xs px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-600"
+                        >
+                          {tag.name}
+                        </span>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
 
           {displayCount < filteredConversations.length && (
             <div className="p-3 text-center text-[11px] text-zinc-400 bg-zinc-50/50">

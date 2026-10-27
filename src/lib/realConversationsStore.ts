@@ -333,6 +333,24 @@ function mergeRawConversationIntoStore(
     ? "Hôm qua"
     : new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit" }).format(dateObj);
 
+  const existingConv = existingConvIdx >= 0 ? store.conversations[existingConvIdx] : null;
+
+  // Quyết định số lượng tin chưa đọc:
+  // Nếu cuộc hội thoại đã tồn tại và không có tin nhắn mới (snippet & time không đổi), giữ nguyên trạng thái đã đọc của người dùng
+  let calculatedUnreadCount = raw.unread_count || 0;
+  if (existingConv) {
+    const isNewMessage =
+      existingConv.snippet !== (raw.snippet || "") &&
+      existingConv.updatedAt !== dateObj.toISOString();
+    if (!isNewMessage) {
+      // Giữ nguyên trạng thái đã đọc / chưa đọc người dùng đã thiết lập
+      calculatedUnreadCount = existingConv.unreadCount;
+    } else {
+      // Có tin nhắn mới từ khách hàng
+      calculatedUnreadCount = raw.unread_count > 0 ? raw.unread_count : (existingConv.unreadCount || 0) + 1;
+    }
+  }
+
   const convObj: Conversation = {
     id: conversationId,
     channelId: `fb_${page.pageId}`,
@@ -349,7 +367,7 @@ function mergeRawConversationIntoStore(
     snippet: raw.snippet || store.messages[conversationId]?.slice(-1)[0]?.content || "Hội thoại Facebook",
     lastMessageTime: latestTime,
     updatedAt: dateObj.toISOString(),
-    unreadCount: raw.unread_count || 0,
+    unreadCount: calculatedUnreadCount,
     tagIds: hasPhone ? ["tag-1", "tag-2"] : ["tag-1"],
     isAiActive: false,
     hasPhone,
@@ -516,4 +534,47 @@ export async function syncConversationsFromMeta(maxConversationsPerSource = 60):
   });
 
   return inFlightSyncPromise;
+}
+
+/**
+ * Cập nhật trạng thái Đã đọc / Chưa đọc cho một cuộc trò chuyện
+ */
+export function setConversationReadStatus(
+  conversationId: string,
+  isRead: boolean,
+  unreadCount = 1
+): { success: boolean; conversation?: Conversation } {
+  const store = getStoredFacebookData();
+  const conv = store.conversations.find((c) => c.id === conversationId);
+  if (!conv) {
+    return { success: false };
+  }
+
+  conv.unreadCount = isRead ? 0 : Math.max(unreadCount, 1);
+  saveStoredFacebookData(store);
+  return { success: true, conversation: conv };
+}
+
+/**
+ * Đánh dấu toàn bộ các cuộc hội thoại là Đã đọc
+ */
+export function markAllConversationsAsRead(channelId?: string): {
+  success: boolean;
+  count: number;
+} {
+  const store = getStoredFacebookData();
+  let count = 0;
+  for (const conv of store.conversations) {
+    if (!channelId || channelId === "ALL" || conv.channelId === channelId) {
+      if (conv.unreadCount > 0) {
+        conv.unreadCount = 0;
+        count++;
+      }
+    }
+  }
+
+  if (count > 0) {
+    saveStoredFacebookData(store);
+  }
+  return { success: true, count };
 }
