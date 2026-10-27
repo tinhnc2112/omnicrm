@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { ExternalLink } from "lucide-react";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 import { useCrmStore } from "@/stores/useCrmStore";
@@ -19,6 +19,39 @@ interface CustomerAvatarProps {
   clickable?: boolean;
 }
 
+// Bảng màu gradient hiện đại cho avatar khách hàng theo phong cách Pancake / Slack
+const AVATAR_GRADIENTS = [
+  "from-blue-500 to-indigo-600",
+  "from-emerald-500 to-teal-600",
+  "from-violet-500 to-purple-600",
+  "from-rose-500 to-pink-600",
+  "from-amber-500 to-orange-600",
+  "from-cyan-500 to-blue-600",
+  "from-fuchsia-500 to-pink-600",
+  "from-teal-500 to-emerald-600",
+];
+
+function getInitials(name: string): string {
+  if (!name) return "KH";
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 1) {
+    return parts[0].substring(0, 2).toUpperCase();
+  }
+  const first = parts[0][0];
+  const last = parts[parts.length - 1][0];
+  return (first + last).toUpperCase();
+}
+
+function getGradientForName(name: string): string {
+  if (!name) return AVATAR_GRADIENTS[0];
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const index = Math.abs(hash) % AVATAR_GRADIENTS.length;
+  return AVATAR_GRADIENTS[index];
+}
+
 export function CustomerAvatar({
   name,
   avatar,
@@ -32,43 +65,23 @@ export function CustomerAvatar({
   badgeContent = "~",
   clickable = true,
 }: CustomerAvatarProps) {
-  const cleanName = name || "Khách Hàng";
-  const defaultFallbackUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-    cleanName
-  )}&background=0284c7&color=ffffff&size=128&bold=true`;
+  const cleanName = name || "Khách Hàng Facebook";
+  const initials = useMemo(() => getInitials(cleanName), [cleanName]);
+  const gradientClass = useMemo(() => getGradientForName(cleanName), [cleanName]);
 
-  const getResolvedAvatarUrl = (): string => {
-    // 1. Nếu có link Facebook cá nhân chứa Global UID thực (1000...)
-    if (fbProfileUrl) {
-      const match = fbProfileUrl.match(/facebook\.com\/(?:profile\.php\?id=)?(\d{8,})/);
-      if (match && match[1]) {
-        return `https://graph.facebook.com/${match[1]}/picture?type=normal`;
-      }
-    }
+  // Kiểm tra xem avatar có phải là ảnh thực từ Facebook CDN (fbcdn / scontent) không
+  const isRealPhoto = Boolean(
+    avatar &&
+      (avatar.includes("fbcdn.net") || avatar.includes("scontent")) &&
+      !avatar.includes("ui-avatars.com") &&
+      !avatar.includes("84628273_176159830277856") // Loại bỏ ảnh bóng xám mặc định
+  );
 
-    // 2. Nếu có avatar thực tế (từ Facebook CDN hoặc nguồn khác, không phải ảnh chữ cái ui-avatars)
-    if (avatar && !avatar.includes("ui-avatars.com")) {
-      return avatar;
-    }
-
-    // 3. Fallback về ảnh chữ cái mặc định
-    return defaultFallbackUrl;
-  };
-
-  const [imageSrc, setImageSrc] = useState<string>(getResolvedAvatarUrl);
-  const [hasError, setHasError] = useState(false);
+  const [imageError, setImageError] = useState(false);
 
   useEffect(() => {
-    setImageSrc(getResolvedAvatarUrl());
-    setHasError(false);
-  }, [avatar, fbProfileUrl, defaultFallbackUrl]);
-
-  const handleImageError = () => {
-    if (!hasError) {
-      setHasError(true);
-      setImageSrc(defaultFallbackUrl);
-    }
-  };
+    setImageError(false);
+  }, [avatar]);
 
   const handleClick = async (e: React.MouseEvent) => {
     if (!clickable) return;
@@ -121,7 +134,7 @@ export function CustomerAvatar({
       onClick={handleClick}
       title={
         clickable
-          ? `Bấm vào avatar để mở trang cá nhân Facebook của ${cleanName}`
+          ? `Bấm vào avatar để mở trang Facebook của ${cleanName}`
           : cleanName
       }
       className={`relative shrink-0 group select-none ${
@@ -129,14 +142,22 @@ export function CustomerAvatar({
       }`}
     >
       <div
-        className={`${sizeClassName} rounded-full overflow-hidden bg-zinc-100 ring-1 ring-zinc-200/80 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:ring-2 group-hover:ring-blue-500/80 group-hover:scale-105`}
+        className={`${sizeClassName} rounded-full overflow-hidden ring-1 ring-zinc-200/80 shadow-xs flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:ring-2 group-hover:ring-blue-500/80 group-hover:scale-105`}
       >
-        <img
-          src={imageSrc}
-          alt={cleanName}
-          onError={handleImageError}
-          className="w-full h-full object-cover"
-        />
+        {isRealPhoto && !imageError ? (
+          <img
+            src={avatar}
+            alt={cleanName}
+            onError={() => setImageError(true)}
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div
+            className={`w-full h-full bg-gradient-to-tr ${gradientClass} flex items-center justify-center text-white font-semibold text-xs tracking-wider select-none`}
+          >
+            {initials}
+          </div>
+        )}
 
         {/* Hover Icon overlay */}
         {clickable && (
