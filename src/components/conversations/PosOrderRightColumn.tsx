@@ -32,97 +32,21 @@ export function PosOrderRightColumn() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResolvingProfile, setIsResolvingProfile] = useState(false);
 
-  const activeConv =
-    conversations.find((c) => c.id === selectedConversationId) || conversations[0];
-  const customer = activeConv
-    ? customers[activeConv.customerId] || {
-        id: activeConv.customerId,
-        name: activeConv.customerName || "Khách Hàng Facebook",
-        phone: activeConv.customerPhone || "",
-        carrier: "Khác" as const,
-        avatar: activeConv.customerAvatar || "",
-        province: "",
-        district: "",
-        ward: "",
-        detailAddress: "",
-        fullAddress: "",
-        totalOrders: 0,
-        totalSpent: 0,
-        returnRate: 0,
-        isBlacklisted: false,
-      }
-    : null;
-
-  const profileSearchUrl = getFacebookProfileOrSearchUrl(
-    customer?.fbProfileUrl || activeConv?.customerFbProfileUrl,
-    customer?.name
-  );
-
-  const handleOpenProfile = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    if (!customer) return;
-
-    if (
-      customer.fbProfileUrl &&
-      !customer.fbProfileUrl.includes("search/people") &&
-      !isPureNumericPsid(customer.fbProfileUrl)
-    ) {
-      window.open(customer.fbProfileUrl, "_blank", "noopener,noreferrer");
-      return;
-    }
-
-    const newTab = window.open("about:blank", "_blank");
-    setIsResolvingProfile(true);
-
-    try {
-      const threadMatch = activeConv?.customerFbThreadUrl?.match(/\/inbox\/(\d+)/);
-      const threadId = threadMatch ? threadMatch[1] : undefined;
-      const pageId = activeConv?.channelId ? activeConv.channelId.replace(/^fb_/, "") : undefined;
-
-      const resolvedUrl = await resolveCustomerFacebookProfile({
-        customerId: customer.id,
-        pageId,
-        threadId,
-        customerPsid: customer.fbUserPsid,
-        customerName: customer.name,
-      });
-
-      if (newTab) {
-        newTab.location.href = resolvedUrl;
-      } else {
-        window.open(resolvedUrl, "_blank", "noopener,noreferrer");
-      }
-    } catch {
-      if (newTab) newTab.location.href = profileSearchUrl;
-      else window.open(profileSearchUrl, "_blank", "noopener,noreferrer");
-    } finally {
-      setIsResolvingProfile(false);
-    }
-  };
-
-  if (!activeConv || !customer) {
-    return (
-      <div className="w-[30%] min-w-[320px] max-w-[380px] h-full bg-white flex items-center justify-center text-xs text-zinc-400">
-        Chưa chọn khách hàng
-      </div>
-    );
-  }
-
-  interface SearchItemResult {
-    product: Product;
-    variant?: ProductVariant;
-    key: string;
-    sku: string;
-    displayName: string;
-    subText: string;
-    price: number;
-    stock?: number;
-    score: number;
-  }
-
   const matchingItems = useMemo(() => {
     const query = productSearch.trim().toLowerCase();
     if (!query) return [];
+
+    interface SearchItemResult {
+      product: Product;
+      variant?: ProductVariant;
+      key: string;
+      sku: string;
+      displayName: string;
+      subText: string;
+      price: number;
+      stock?: number;
+      score: number;
+    }
 
     const items: SearchItemResult[] = [];
 
@@ -198,6 +122,82 @@ export function PosOrderRightColumn() {
       setProductSearch("");
     }
   };
+
+  const activeConv =
+    conversations.find((c) => c.id === selectedConversationId) || conversations[0];
+  const customer = activeConv
+    ? customers[activeConv.customerId] || {
+        id: activeConv.customerId,
+        name: activeConv.customerName || "Khách Hàng Facebook",
+        phone: activeConv.customerPhone || "",
+        carrier: "Khác" as const,
+        avatar: activeConv.customerAvatar || "",
+        province: "",
+        district: "",
+        ward: "",
+        detailAddress: "",
+        fullAddress: "",
+        totalOrders: 0,
+        totalSpent: 0,
+        returnRate: 0,
+        isBlacklisted: false,
+      }
+    : null;
+
+  const profileSearchUrl = getFacebookProfileOrSearchUrl(
+    customer?.fbProfileUrl || activeConv?.customerFbProfileUrl,
+    customer?.name
+  );
+
+  const handleOpenProfile = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (!customer) return;
+
+    if (
+      customer.fbProfileUrl &&
+      !customer.fbProfileUrl.includes("search/people") &&
+      !isPureNumericPsid(customer.fbProfileUrl)
+    ) {
+      window.open(customer.fbProfileUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    const newTab = window.open("about:blank", "_blank");
+    setIsResolvingProfile(true);
+
+    try {
+      const threadMatch = activeConv?.customerFbThreadUrl?.match(/\/inbox\/(\d+)/);
+      const threadId = threadMatch ? threadMatch[1] : undefined;
+      const pageId = activeConv?.channelId ? activeConv.channelId.replace(/^fb_/, "") : undefined;
+
+      const resolvedUrl = await resolveCustomerFacebookProfile({
+        customerId: customer.id,
+        pageId,
+        threadId,
+        customerPsid: customer.fbUserPsid,
+        customerName: customer.name,
+      });
+
+      if (newTab) {
+        newTab.location.href = resolvedUrl;
+      } else {
+        window.open(resolvedUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      if (newTab) newTab.location.href = profileSearchUrl;
+      else window.open(profileSearchUrl, "_blank", "noopener,noreferrer");
+    } finally {
+      setIsResolvingProfile(false);
+    }
+  };
+
+  if (!activeConv || !customer) {
+    return (
+      <div className="w-[30%] min-w-[320px] max-w-[380px] h-full bg-white flex items-center justify-center text-xs text-zinc-400">
+        Chưa chọn khách hàng
+      </div>
+    );
+  }
 
   const subtotal = draftOrder.items.reduce((acc, item) => acc + item.totalPrice, 0);
   const effectiveShipping = draftOrder.isFreeShipping ? 0 : draftOrder.shippingFee;
