@@ -43,7 +43,8 @@ interface CrmStore {
   selectedChannelId: string;
   setSelectedChannelId: (id: string) => void;
   isLoadingInitialData: boolean;
-  loadAllInitialData: () => Promise<void>;
+  hasLoadedInitialData: boolean;
+  loadAllInitialData: (force?: boolean) => Promise<void>;
 
   // Channels Management
   fetchChannels: () => Promise<void>;
@@ -125,6 +126,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   selectedChannelId: "ALL",
   setSelectedChannelId: (id) => set({ selectedChannelId: id }),
   isLoadingInitialData: false,
+  hasLoadedInitialData: false,
 
   conversations: [],
   selectedConversationId: "",
@@ -474,7 +476,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             pageId,
             threadId,
             customerName: params.customerName || currentCust?.name,
-            timeoutMs: 4000,
+            timeoutMs: 12000,
           });
 
           if (extRes.success && extRes.profileUrl) {
@@ -553,15 +555,20 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         return data.profileUrl as string;
       }
 
-      // 3. Nếu chưa có UID, mở trực tiếp cuộc hội thoại trên Meta Business Suite
+      // 3. Nếu chưa giải mã được nhưng khách có Global UID lưu trước đó
+      if (currentCust?.fbGlobalUid) {
+        return `https://facebook.com/${currentCust.fbGlobalUid}`;
+      }
+
+      // 4. Fallback cuối cùng: Mở cuộc hội thoại trên Hộp thư Fanpage
       if (threadId) {
-        return `https://business.facebook.com/latest/inbox/all?asset_id=${pageId}&selected_item_id=${threadId}`;
+        return `https://www.facebook.com/${pageId}/inbox/${threadId}/?section=messages`;
       }
     } catch (e) {
       console.error("resolveCustomerFacebookProfile error:", e);
     }
     const pageId = params.pageId || "1268198526371807";
-    return `https://business.facebook.com/latest/inbox/all?asset_id=${pageId}`;
+    return `https://www.facebook.com/${pageId}/inbox/`;
   },
 
   tags: DEFAULT_TAGS,
@@ -713,7 +720,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
   },
 
-  loadAllInitialData: async () => {
+  loadAllInitialData: async (force = false) => {
+    // Nếu đã tải dữ liệu rồi và không ép buộc làm mới -> Chuyển tab lập tức (0ms delay)
+    if (!force && get().hasLoadedInitialData) {
+      return;
+    }
+
     set({ isLoadingInitialData: true });
     try {
       await Promise.allSettled([
@@ -723,6 +735,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         get().fetchOrders(),
         get().fetchRealFacebookConversations(),
       ]);
+      set({ hasLoadedInitialData: true });
     } finally {
       set({ isLoadingInitialData: false });
     }

@@ -76,7 +76,8 @@ export function AppNavbar() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`px-3 py-1.5 rounded-lg text-xs transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] ${
+                prefetch={true}
+                className={`px-3 py-1.5 rounded-lg text-xs transition-all duration-200 active:scale-[0.98] ${
                   isActive
                     ? "bg-zinc-900 text-white font-semibold shadow-2xs"
                     : "text-zinc-600 hover:text-zinc-900 hover:bg-white/80 font-medium"

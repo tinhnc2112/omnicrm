@@ -102,14 +102,16 @@ if (typeof window !== "undefined") {
     }
   });
 
-  // Gửi tín hiệu kiểm tra xem Extension có đang chạy không
+  // Gửi tín hiệu kiểm tra & làm ấm trước kết nối Facebook (Preload Doc IDs)
   setTimeout(() => {
     try {
       window.postMessage({ type: "CHECK_EXTENSION_VERSION" }, "*");
+      window.postMessage({ type: "PRELOAD_DOC_IDS", pageId: "1268198526371807" }, "*");
+      window.postMessage({ type: "PREINITIALIZE_PAGES", pages: ["1268198526371807"] }, "*");
     } catch {
       // Ignore
     }
-  }, 1000);
+  }, 500);
 }
 
 export function isHelperExtensionActive(): boolean {
