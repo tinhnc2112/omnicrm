@@ -116,10 +116,18 @@ export interface ProductVariant {
   id: string;
   name: string;
   sku: string;
+  barcode?: string;
   price: number;
   costPrice?: number;
   weightGrams: number;
   stock: number;
+  availableStock?: number;
+  totalImport?: number;
+  incomingStock?: number;
+  returningStock?: number;
+  dimensions?: string;
+  attributes?: string;
+  active?: boolean;
 }
 
 export interface Product {
@@ -128,6 +136,18 @@ export interface Product {
   sku: string;
   barcode?: string;
   category: string;
+  keyword?: string;
+  productType?: string;
+  material?: string;
+  tags?: string[];
+  supplier?: string;
+  importUrl?: string;
+  bonusProduct?: string;
+  internalNote?: string;
+  pricingByWeight?: boolean;
+  printStockOnBill?: boolean;
+  hideOnBill?: boolean;
+  stockAlert?: boolean;
   basePrice: number;
   costPrice?: number;
   unit: string;

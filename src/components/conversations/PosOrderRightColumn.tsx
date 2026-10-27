@@ -108,79 +108,93 @@ export function PosOrderRightColumn() {
     );
   }
 
-  const searchLower = productSearch.toLowerCase().trim();
-  const filteredProducts = products.filter((p) => {
-    if (!searchLower) return true;
-    const matchName = p.name.toLowerCase().includes(searchLower);
-    const matchSku = p.sku.toLowerCase().includes(searchLower);
-    const matchVariant = (p.variants || []).some(
-      (v) =>
-        v.name.toLowerCase().includes(searchLower) ||
-        v.sku.toLowerCase().includes(searchLower)
-    );
-    return matchName || matchSku || matchVariant;
-  });
+  interface SearchItemResult {
+    product: Product;
+    variant?: ProductVariant;
+    key: string;
+    sku: string;
+    displayName: string;
+    subText: string;
+    price: number;
+    stock?: number;
+    score: number;
+  }
+
+  const matchingItems = useMemo(() => {
+    const query = productSearch.trim().toLowerCase();
+    if (!query) return [];
+
+    const items: SearchItemResult[] = [];
+
+    products.forEach((p) => {
+      if (p.variants && p.variants.length > 0) {
+        p.variants.forEach((v) => {
+          const vSku = (v.sku || "").trim().toLowerCase();
+          const vName = (v.name || "").trim().toLowerCase();
+          const pName = (p.name || "").trim().toLowerCase();
+          const pSku = (p.sku || "").trim().toLowerCase();
+
+          let score = 0;
+          if (vSku === query) score = 100;
+          else if (vSku.startsWith(query)) score = 90;
+          else if (vName === query) score = 85;
+          else if (vSku.includes(query)) score = 70;
+          else if (vName.includes(query)) score = 60;
+          else if (pSku === query) score = 50;
+          else if (pName.includes(query)) {
+            score = 30;
+          }
+
+          if (score > 0) {
+            items.push({
+              product: p,
+              variant: v,
+              key: `${p.id}_${v.id}`,
+              sku: v.sku,
+              displayName: `${p.name} - ${v.name}`,
+              subText: `Mã mẫu: ${v.sku}${v.barcode ? ` | Vạch: ${v.barcode}` : ""}`,
+              price: v.price || p.basePrice || 0,
+              stock: v.availableStock ?? v.stock ?? p.availableStock,
+              score,
+            });
+          }
+        });
+      } else {
+        const pSku = (p.sku || "").trim().toLowerCase();
+        const pName = (p.name || "").trim().toLowerCase();
+
+        let score = 0;
+        if (pSku === query) score = 100;
+        else if (pSku.startsWith(query)) score = 90;
+        else if (pName === query) score = 85;
+        else if (pSku.includes(query)) score = 70;
+        else if (pName.includes(query)) score = 40;
+
+        if (score > 0) {
+          items.push({
+            product: p,
+            variant: undefined,
+            key: p.id,
+            sku: p.sku,
+            displayName: p.name,
+            subText: `Mã: ${p.sku}${p.barcode ? ` | Vạch: ${p.barcode}` : ""}`,
+            price: p.basePrice || 0,
+            stock: p.availableStock,
+            score,
+          });
+        }
+      }
+    });
+
+    return items.sort((a, b) => b.score - a.score);
+  }, [products, productSearch]);
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
-    const query = productSearch.trim().toLowerCase();
-    if (!query) return;
-
-    // 1. Khớp chính xác mã SKU của biến thể (VD: BH-100G, BT-200G, BO-100G, v.v.)
-    for (const p of products) {
-      if (p.variants && p.variants.length > 0) {
-        const matchedVariant = p.variants.find(
-          (v) => v.sku.toLowerCase() === query || v.name.toLowerCase() === query
-        );
-        if (matchedVariant) {
-          addOrderItem(p, 1, matchedVariant);
-          setProductSearch("");
-          return;
-        }
-      }
-      if (p.sku.toLowerCase() === query) {
-        addOrderItem(p, 1, p.variants?.[0]);
-        setProductSearch("");
-        return;
-      }
-    }
-
-    // 2. Khớp theo từ khóa chứa mã hoặc tên (VD: gõ 'BH' -> Bột hành 100g)
-    for (const p of products) {
-      if (p.variants && p.variants.length > 0) {
-        const matchedVariant = p.variants.find(
-          (v) =>
-            v.sku.toLowerCase().includes(query) ||
-            `${p.name} ${v.name}`.toLowerCase().includes(query)
-        );
-        if (matchedVariant) {
-          addOrderItem(p, 1, matchedVariant);
-          setProductSearch("");
-          return;
-        }
-      }
-      if (p.sku.toLowerCase().includes(query) || p.name.toLowerCase().includes(query)) {
-        addOrderItem(p, 1, p.variants?.[0]);
-        setProductSearch("");
-        return;
-      }
-    }
-
-    // 3. Fallback: Chọn mục đầu tiên trong danh sách đang lọc
-    if (filteredProducts.length > 0) {
-      const topP = filteredProducts[0];
-      if (topP.variants && topP.variants.length > 0) {
-        const v =
-          topP.variants.find(
-            (varItem) =>
-              varItem.sku.toLowerCase().includes(query) ||
-              varItem.name.toLowerCase().includes(query)
-          ) || topP.variants[0];
-        addOrderItem(topP, 1, v);
-      } else {
-        addOrderItem(topP, 1);
-      }
+    if (matchingItems.length > 0) {
+      const top = matchingItems[0];
+      addOrderItem(top.product, 1, top.variant);
       setProductSearch("");
     }
   };
@@ -443,56 +457,48 @@ export function PosOrderRightColumn() {
                     className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-zinc-50 focus:bg-white focus:border-zinc-400 outline-hidden font-medium transition-colors"
                   />
                   {productSearch && (
-                    <div className="max-h-48 overflow-y-auto border border-zinc-200 rounded-lg bg-white divide-y divide-zinc-100 shadow-sm">
-                      {filteredProducts.length === 0 ? (
-                        <p className="p-2.5 text-zinc-400 text-center text-xs">
-                          Không tìm thấy sản phẩm
+                    <div className="max-h-56 overflow-y-auto border border-zinc-200 rounded-lg bg-white divide-y divide-zinc-100 shadow-md">
+                      {matchingItems.length === 0 ? (
+                        <p className="p-3 text-zinc-400 text-center text-xs">
+                          Không tìm thấy mẫu mã &quot;{productSearch}&quot;
                         </p>
                       ) : (
-                        filteredProducts.map((p) => {
-                          if (p.variants && p.variants.length > 0) {
-                            return p.variants.map((v) => (
-                              <div
-                                key={`${p.id}_${v.id}`}
-                                onClick={() => {
-                                  addOrderItem(p, 1, v);
-                                  setProductSearch("");
-                                }}
-                                className="p-2.5 hover:bg-zinc-50 cursor-pointer flex justify-between items-center transition-colors"
-                              >
-                                <div>
-                                  <p className="font-medium text-zinc-900 text-xs">
-                                    {p.name}{" "}
-                                    <span className="text-blue-600 font-semibold">({v.name})</span>
-                                  </p>
-                                  <span className="text-xs text-zinc-400 font-mono">SKU: {v.sku}</span>
-                                </div>
-                                <span className="font-semibold text-zinc-900 text-xs tabular-nums">
-                                  {Number(v.price).toLocaleString("vi-VN")}₫
+                        matchingItems.map((item, idx) => (
+                          <div
+                            key={item.key}
+                            onClick={() => {
+                              addOrderItem(item.product, 1, item.variant);
+                              setProductSearch("");
+                            }}
+                            className={`p-2.5 hover:bg-blue-50 cursor-pointer flex justify-between items-center transition-colors ${
+                              idx === 0 ? "bg-zinc-50/80" : ""
+                            }`}
+                          >
+                            <div className="min-w-0 pr-2">
+                              <p className="font-semibold text-zinc-900 text-xs truncate">
+                                {item.displayName}
+                              </p>
+                              <div className="flex items-center space-x-2 mt-0.5 text-[11px] text-zinc-500">
+                                <span className="font-mono bg-zinc-100 px-1 py-0.2 rounded text-zinc-700">
+                                  {item.sku}
                                 </span>
+                                {item.stock !== undefined && (
+                                  <span>Tồn: <strong className="text-zinc-700">{item.stock}</strong></span>
+                                )}
                               </div>
-                            ));
-                          }
-
-                          return (
-                            <div
-                              key={p.id}
-                              onClick={() => {
-                                addOrderItem(p);
-                                setProductSearch("");
-                              }}
-                              className="p-2.5 hover:bg-zinc-50 cursor-pointer flex justify-between items-center transition-colors"
-                            >
-                              <div>
-                                <p className="font-medium text-zinc-900 text-xs">{p.name}</p>
-                                <span className="text-xs text-zinc-400 font-mono">SKU: {p.sku}</span>
-                              </div>
-                              <span className="font-semibold text-zinc-900 text-xs tabular-nums">
-                                {p.basePrice.toLocaleString("vi-VN")}₫
-                              </span>
                             </div>
-                          );
-                        })
+                            <div className="text-right shrink-0">
+                              <span className="font-bold text-zinc-900 text-xs tabular-nums block">
+                                {Number(item.price).toLocaleString("vi-VN")}₫
+                              </span>
+                              {idx === 0 && (
+                                <span className="text-[10px] text-blue-600 bg-blue-100/60 px-1.5 py-0.5 rounded font-medium">
+                                  Enter để chọn
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))
                       )}
                     </div>
                   )}

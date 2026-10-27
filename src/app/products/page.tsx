@@ -13,12 +13,52 @@ import {
   Check,
   AlertTriangle,
   ChevronRight,
+  ChevronDown,
   Sparkles,
   Download,
   Filter,
+  RotateCw,
+  ArrowLeftRight,
+  Settings,
+  HelpCircle,
+  Pencil,
+  Image as ImageIcon,
+  X,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { Product, ProductVariant, Warehouse } from "@/types";
+
+function ToggleSwitch({
+  checked,
+  onChange,
+  label,
+  extra,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  extra?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center space-x-2 select-none">
+      <div
+        onClick={() => onChange(!checked)}
+        className={`w-8 h-4 flex items-center rounded-full p-0.5 cursor-pointer transition-colors duration-200 ${
+          checked ? "bg-blue-600 justify-end" : "bg-zinc-300 justify-start"
+        }`}
+      >
+        <div className="w-3 h-3 rounded-full bg-white shadow-xs" />
+      </div>
+      <span
+        onClick={() => onChange(!checked)}
+        className="text-xs text-zinc-700 font-normal cursor-pointer"
+      >
+        {label}
+      </span>
+      {extra}
+    </div>
+  );
+}
 
 export default function ProductsPage() {
   const {
@@ -36,33 +76,77 @@ export default function ProductsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
 
-  // Mode: "LIST" (Bảng danh sách) hoặc "CREATE" (Màn hình Thêm sản phẩm chi tiết Poscake)
+  // Mode: "LIST" hoặc "CREATE"
   const [viewMode, setViewMode] = useState<"LIST" | "CREATE">("LIST");
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
 
-  // Form State: Màn hình Thêm Sản Phẩm Mới (Y hệt ảnh 5 đáy cột giữa)
+  // Form State: Màn hình Thêm Sản Phẩm / Chỉnh sửa sản phẩm
   const [form, setForm] = useState({
-    name: "",
-    sku: "",
+    name: "Rieng",
+    sku: "RIENG",
+    keyword: "",
+    productType: "Sản phẩm",
     barcode: "",
     category: "Gia vị sấy lạnh",
+    tags: [] as string[],
+    warehouseIds: ["Kho gia vị 1"],
+    supplier: "",
+    importUrl: "",
+    bonusProduct: "",
+    internalNote: "",
+    material: "",
+    pricingByWeight: false,
+    allowNegativeStock: true,
+    printStockOnBill: false,
+    hideOnBill: false,
+    stockAlert: true,
+    description: "",
     unit: "hộp",
     weightGrams: 100,
-    basePrice: 0,
-    costPrice: 0,
-    warehouseId: "",
-    initialStock: 0,
-    minStockAlert: 5,
-    allowNegativeStock: false,
-    description: "",
+    basePrice: 55000,
+    costPrice: 10000,
+    initialStock: 843,
+    minStockAlert: 10,
     image: "",
-    hasVariants: false,
-    variants: [] as ProductVariant[],
+    hasVariants: true,
+    variants: [
+      {
+        id: "var_r1",
+        name: "R1",
+        sku: "R1",
+        barcode: "2-1",
+        costPrice: 10000,
+        price: 55000,
+        weightGrams: 100,
+        totalImport: 1000,
+        availableStock: 843,
+        stock: 843,
+        incomingStock: 0,
+        returningStock: 0,
+        dimensions: "0 x 0 x 0",
+        active: true,
+      },
+      {
+        id: "var_r2",
+        name: "R2",
+        sku: "R2",
+        barcode: "2-2",
+        costPrice: 20000,
+        price: 66000,
+        weightGrams: 200,
+        totalImport: 1000,
+        availableStock: 951,
+        stock: 951,
+        incomingStock: 0,
+        returningStock: 0,
+        dimensions: "0 x 0 x 0",
+        active: true,
+      },
+    ] as ProductVariant[],
   });
 
-  // Variant helper state
-  const [variantInputName, setVariantInputName] = useState("Khối lượng");
-  const [variantInputValue, setVariantInputValue] = useState("");
+  const [autoGenSku, setAutoGenSku] = useState(true);
+  const [variantSearch, setVariantSearch] = useState("");
 
   // Warehouse Modal State
   const [isWarehouseModalOpen, setIsWarehouseModalOpen] = useState(false);
@@ -80,70 +164,147 @@ export default function ProductsPage() {
     setForm({
       name: "",
       sku: "",
+      keyword: "",
+      productType: "Sản phẩm",
       barcode: "",
       category: "Gia vị sấy lạnh",
+      tags: [],
+      warehouseIds: [warehouses[0]?.name || "Kho gia vị 1"],
+      supplier: "",
+      importUrl: "",
+      bonusProduct: "",
+      internalNote: "",
+      material: "",
+      pricingByWeight: false,
+      allowNegativeStock: true,
+      printStockOnBill: false,
+      hideOnBill: false,
+      stockAlert: true,
+      description: "",
       unit: "hộp",
       weightGrams: 100,
       basePrice: 0,
       costPrice: 0,
-      warehouseId: warehouses[0]?.id || "",
       initialStock: 0,
       minStockAlert: 5,
-      allowNegativeStock: false,
-      description: "",
       image: "",
-      hasVariants: false,
+      hasVariants: true,
       variants: [],
     });
     setEditingProductId(null);
   };
 
   const handleOpenCreate = () => {
-    resetForm();
+    setEditingProductId(null);
+    setForm({
+      name: "",
+      sku: "",
+      keyword: "",
+      productType: "Sản phẩm",
+      barcode: "",
+      category: "",
+      tags: [],
+      warehouseIds: [warehouses[0]?.name || "Kho gia vị 1"],
+      supplier: "",
+      importUrl: "",
+      bonusProduct: "",
+      internalNote: "",
+      material: "",
+      pricingByWeight: false,
+      allowNegativeStock: true,
+      printStockOnBill: false,
+      hideOnBill: false,
+      stockAlert: true,
+      description: "",
+      unit: "hộp",
+      weightGrams: 100,
+      basePrice: 0,
+      costPrice: 0,
+      initialStock: 0,
+      minStockAlert: 5,
+      image: "",
+      hasVariants: true,
+      variants: [],
+    });
     setViewMode("CREATE");
   };
 
   const handleOpenEdit = (p: Product) => {
     setEditingProductId(p.id);
+    const existingWarehouseName =
+      p.warehouseName ||
+      warehouses.find((w) => w.id === p.warehouseId)?.name ||
+      "Kho gia vị 1";
+
     setForm({
-      name: p.name,
-      sku: p.sku,
+      name: p.name || "",
+      sku: p.sku || "",
+      keyword: p.keyword || "",
+      productType: p.productType || "Sản phẩm",
       barcode: p.barcode || "",
-      category: p.category || "Gia vị sấy lạnh",
+      category: p.category || "",
+      tags: p.tags || [],
+      warehouseIds: [existingWarehouseName],
+      supplier: p.supplier || "",
+      importUrl: p.importUrl || "",
+      bonusProduct: p.bonusProduct || "",
+      internalNote: p.internalNote || "",
+      material: p.material || "",
+      pricingByWeight: Boolean(p.pricingByWeight),
+      allowNegativeStock: p.allowNegativeStock !== undefined ? Boolean(p.allowNegativeStock) : true,
+      printStockOnBill: Boolean(p.printStockOnBill),
+      hideOnBill: Boolean(p.hideOnBill),
+      stockAlert: p.stockAlert !== undefined ? Boolean(p.stockAlert) : true,
+      description: p.description || "",
       unit: p.unit || "hộp",
       weightGrams: p.weightGrams || 100,
       basePrice: p.basePrice || 0,
       costPrice: p.costPrice || 0,
-      warehouseId: p.warehouseId || warehouses[0]?.id || "",
       initialStock: p.availableStock || 0,
       minStockAlert: p.minStockAlert || 5,
-      allowNegativeStock: Boolean(p.allowNegativeStock),
-      description: p.description || "",
       image: p.image || "",
       hasVariants: (p.variants && p.variants.length > 0) || false,
-      variants: p.variants || [],
+      variants:
+        p.variants && p.variants.length > 0
+          ? p.variants.map((v) => ({
+              ...v,
+              costPrice: v.costPrice ?? p.costPrice ?? 0,
+              price: v.price ?? p.basePrice ?? 0,
+              weightGrams: v.weightGrams ?? p.weightGrams ?? 100,
+              totalImport: v.totalImport ?? 1000,
+              availableStock: v.availableStock ?? v.stock ?? 0,
+              stock: v.stock ?? 0,
+              incomingStock: v.incomingStock ?? 0,
+              returningStock: v.returningStock ?? 0,
+              dimensions: v.dimensions || "0 x 0 x 0",
+              active: v.active !== undefined ? v.active : true,
+            }))
+          : [],
     });
     setViewMode("CREATE");
   };
 
-  const handleAddVariant = () => {
-    if (!variantInputValue.trim()) return;
-    const variantName = variantInputValue.trim();
+  const handleAddNewVariantRow = () => {
+    const nextIdx = form.variants.length + 1;
+    const parentCode = form.sku ? form.sku.trim().slice(0, 1).toUpperCase() : "R";
+    const newSku = autoGenSku ? `${parentCode}${nextIdx}` : "";
     const newVar: ProductVariant = {
-      id: `var_${Date.now()}_${Math.random()}`,
-      name: variantName,
-      sku: `${form.sku || "SKU"}-${variantName.replace(/\s+/g, "").toUpperCase()}`,
-      price: form.basePrice || 0,
-      costPrice: form.costPrice || 0,
+      id: `var_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      name: newSku || `Mẫu ${nextIdx}`,
+      sku: newSku || `M-${nextIdx}`,
+      barcode: `2-${nextIdx}`,
+      costPrice: form.costPrice || 10000,
+      price: form.basePrice || 55000,
       weightGrams: form.weightGrams || 100,
-      stock: form.initialStock || 0,
+      totalImport: 1000,
+      availableStock: 100,
+      stock: 100,
+      incomingStock: 0,
+      returningStock: 0,
+      dimensions: "0 x 0 x 0",
+      active: true,
     };
-    setForm({ ...form, variants: [...form.variants, newVar] });
-    setVariantInputValue("");
-  };
-
-  const handleRemoveVariant = (id: string) => {
-    setForm({ ...form, variants: form.variants.filter((v) => v.id !== id) });
+    setForm((prev) => ({ ...prev, variants: [...prev.variants, newVar] }));
   };
 
   const handleSaveProduct = async (continueCreating: boolean = false) => {
@@ -153,22 +314,40 @@ export default function ProductsPage() {
     }
 
     try {
+      const targetWarehouse =
+        warehouses.find((w) => form.warehouseIds.includes(w.name)) || warehouses[0];
+
       const payload = {
         name: form.name.trim(),
         sku: form.sku.trim() || `SKU-${Date.now().toString().slice(-6)}`,
+        keyword: form.keyword,
+        productType: form.productType,
         barcode: form.barcode.trim(),
-        category: form.category,
-        basePrice: Number(form.basePrice) || 0,
-        costPrice: Number(form.costPrice) || 0,
-        unit: form.unit,
-        stock: Number(form.initialStock) || 0,
-        weightGrams: Number(form.weightGrams) || 100,
-        image: form.image,
-        variants: form.hasVariants ? form.variants : [],
-        warehouseId: form.warehouseId || warehouses[0]?.id,
-        minStockAlert: Number(form.minStockAlert) || 5,
+        category: form.category || "Gia vị sấy lạnh",
+        tags: form.tags,
+        warehouseId: targetWarehouse?.id || "wh_default",
+        warehouseName: targetWarehouse?.name || form.warehouseIds[0] || "Kho gia vị 1",
+        supplier: form.supplier,
+        importUrl: form.importUrl,
+        bonusProduct: form.bonusProduct,
+        internalNote: form.internalNote,
+        material: form.material,
+        pricingByWeight: form.pricingByWeight,
         allowNegativeStock: form.allowNegativeStock,
+        printStockOnBill: form.printStockOnBill,
+        hideOnBill: form.hideOnBill,
+        stockAlert: form.stockAlert,
         description: form.description,
+        unit: form.unit,
+        weightGrams: Number(form.weightGrams) || 100,
+        basePrice: form.variants[0]?.price || Number(form.basePrice) || 0,
+        costPrice: form.variants[0]?.costPrice || Number(form.costPrice) || 0,
+        image: form.image,
+        variants: form.variants,
+        stock:
+          form.variants.length > 0
+            ? form.variants.reduce((acc, v) => acc + (v.stock || 0), 0)
+            : Number(form.initialStock) || 0,
       };
 
       if (editingProductId) {
@@ -179,7 +358,7 @@ export default function ProductsPage() {
         });
         setNotification(`Đã cập nhật sản phẩm "${form.name}"`);
       } else {
-        await createProduct(payload);
+        await createProduct(payload as any);
         setNotification(`Đã tạo thành công sản phẩm "${form.name}"`);
       }
 
@@ -187,10 +366,9 @@ export default function ProductsPage() {
       setTimeout(() => setNotification(null), 3500);
 
       if (continueCreating) {
-        resetForm();
+        handleOpenCreate();
       } else {
         setViewMode("LIST");
-        resetForm();
       }
     } catch (e: any) {
       alert("Lỗi khi lưu sản phẩm: " + e.message);
@@ -229,429 +407,601 @@ export default function ProductsPage() {
     return true;
   });
 
-  const profitMargin =
-    form.basePrice > 0 && form.costPrice > 0
-      ? (((form.basePrice - form.costPrice) / form.basePrice) * 100).toFixed(1)
-      : "0";
+  const displayedVariants = form.variants.filter((v) => {
+    if (!variantSearch.trim()) return true;
+    const q = variantSearch.toLowerCase().trim();
+    return (
+      (v.sku && v.sku.toLowerCase().includes(q)) ||
+      (v.name && v.name.toLowerCase().includes(q)) ||
+      (v.barcode && v.barcode.toLowerCase().includes(q))
+    );
+  });
 
   // ==========================================
-  // VIEW MODE: CREATE / EDIT PRODUCT (ẢNH 5 ĐÁY CỘT GIỮA)
+  // VIEW MODE: CREATE / EDIT PRODUCT (CHUẨN PANCAKE / POSCAKE)
   // ==========================================
   if (viewMode === "CREATE") {
     return (
-      <div className="min-h-[calc(100vh-48px)] bg-[#f0f2f5] p-5 space-y-4">
+      <div className="min-h-screen bg-[#f4f6f8] p-4 text-zinc-800 text-[13px] space-y-4">
         {/* Top Header Bar */}
-        <div className="flex items-center justify-between bg-white px-5 py-3 rounded-xl border border-[#e4e6eb] shadow-2xs">
+        <div className="flex items-center justify-between bg-white px-4 py-2.5 rounded-lg border border-zinc-200/90 shadow-2xs">
           <div className="flex items-center space-x-3">
             <button
               onClick={() => setViewMode("LIST")}
-              className="p-1.5 hover:bg-[#f0f2f5] rounded-full text-[#65676b] hover:text-[#050505] transition-colors cursor-pointer"
+              className="flex items-center space-x-1.5 text-zinc-600 hover:text-zinc-900 text-xs font-medium cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
+              <span>Quay lại</span>
             </button>
-            <div>
-              <h1 className="text-sm font-bold text-[#050505]">
-                {editingProductId ? "Chỉnh sửa sản phẩm" : "Thêm sản phẩm mới"}
-              </h1>
-              <p className="text-[11px] text-[#65676b]">
-                Poscake Inventory • Cập nhật thông tin, phiên bản và quản lý tồn kho
-              </p>
-            </div>
+            <span className="text-zinc-300">|</span>
+            <h1 className="text-sm font-bold text-zinc-900">
+              {editingProductId ? "Chỉnh sửa sản phẩm" : "Thêm sản phẩm"}
+            </h1>
           </div>
 
           <div className="flex items-center space-x-2">
             <button
               onClick={() => setViewMode("LIST")}
-              className="px-3.5 py-1.5 text-xs font-semibold text-[#65676b] hover:bg-[#f0f2f5] rounded-lg border border-[#ced0d4] transition-colors cursor-pointer"
+              className="px-4 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 rounded-md border border-zinc-300 transition-colors cursor-pointer"
             >
               Hủy
             </button>
             <button
-              onClick={() => handleSaveProduct(true)}
-              className="px-3.5 py-1.5 text-xs font-semibold text-[#0084ff] hover:bg-[#e7f3ff] rounded-lg border border-[#0084ff] transition-colors cursor-pointer"
-            >
-              Lưu & Thêm tiếp
-            </button>
-            <button
               onClick={() => handleSaveProduct(false)}
-              className="px-5 py-1.5 text-xs font-bold text-white bg-[#0084ff] hover:bg-[#0073e6] rounded-lg transition-colors cursor-pointer shadow-xs"
+              className="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors cursor-pointer shadow-xs"
             >
-              Lưu sản phẩm
+              Lưu sản phẩm (F9)
             </button>
           </div>
         </div>
 
-        {/* Form Body: 2 Columns Layout (Chuẩn Ảnh 5) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* CỘT TRÁI (7 cols): THÔNG TIN CHUNG, ẢNH, BIẾN THỂ */}
-          <div className="lg:col-span-8 space-y-4">
-            {/* Card 1: Thông tin chung */}
-            <div className="bg-white p-5 rounded-xl border border-[#e4e6eb] shadow-2xs space-y-4 text-xs">
-              <h2 className="text-xs font-bold text-[#050505] border-b border-[#e4e6eb] pb-2">
-                Thông tin sản phẩm
-              </h2>
+        {/* 2 Top Boxes Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Top Left Box: THÔNG TIN CƠ BẢN */}
+          <div className="bg-white p-4 rounded-lg border border-zinc-200/90 shadow-2xs space-y-3.5">
+            {/* Row 1: Mã sản phẩm * & Keyword */}
+            <div className="grid grid-cols-12 gap-3">
+              <div className="col-span-5">
+                <label className="text-xs text-zinc-700 block mb-1">
+                  Mã sản phẩm <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={form.sku}
+                  onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })}
+                  placeholder="Mã sản phẩm"
+                  className="w-full p-2 border border-zinc-300 rounded-md text-xs font-medium text-zinc-900 focus:outline-hidden focus:border-blue-500"
+                />
+              </div>
+              <div className="col-span-7">
+                <label className="text-xs text-zinc-700 block mb-1">Keyword</label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={form.keyword}
+                    onChange={(e) => setForm({ ...form, keyword: e.target.value })}
+                    placeholder="Keyword"
+                    className="w-full p-2 pr-7 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500"
+                  />
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+            </div>
 
-              <div>
-                <label className="font-semibold text-[#050505] block mb-1">
+            {/* Row 2: Tên sản phẩm * & Loại hình sản phẩm */}
+            <div className="grid grid-cols-12 gap-3">
+              <div className="col-span-9">
+                <label className="text-xs text-zinc-700 block mb-1">
                   Tên sản phẩm <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
-                  required
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="VD: Bột hành sấy lạnh nguyên chất 100g..."
-                  className="w-full p-2.5 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs font-medium text-[#050505] outline-hidden focus:border-[#0084ff]"
+                  placeholder="Tên sản phẩm"
+                  className="w-full p-2 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500"
+                />
+              </div>
+              <div className="col-span-3">
+                <label className="text-xs text-zinc-700 block mb-1">Loại hình sản phẩm</label>
+                <div className="relative">
+                  <select
+                    value={form.productType}
+                    onChange={(e) => setForm({ ...form, productType: e.target.value })}
+                    className="w-full p-2 pr-7 border border-zinc-300 rounded-md text-xs text-zinc-900 bg-white appearance-none focus:outline-hidden focus:border-blue-500"
+                  >
+                    <option value="Sản phẩm">Sản phẩm</option>
+                    <option value="Combo">Combo</option>
+                    <option value="Dịch vụ">Dịch vụ</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+            </div>
+
+            {/* Row 3: Mô tả */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs text-zinc-700">Mô tả</label>
+                <button
+                  type="button"
+                  className="text-xs text-blue-600 hover:underline flex items-center space-x-0.5 cursor-pointer"
+                >
+                  <span>Sửa</span>
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+              </div>
+              <textarea
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                rows={3}
+                placeholder="Nhập mô tả"
+                className="w-full p-2 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 resize-y"
+              />
+            </div>
+
+            {/* Row 4: Ghi chú nội bộ */}
+            <div>
+              <label className="text-xs text-zinc-700 block mb-1">Ghi chú nội bộ</label>
+              <textarea
+                value={form.internalNote}
+                onChange={(e) => setForm({ ...form, internalNote: e.target.value })}
+                rows={2}
+                placeholder="Nhập ghi chú"
+                className="w-full p-2 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 resize-y"
+              />
+            </div>
+
+            {/* Row 5: Chất liệu */}
+            <div>
+              <label className="text-xs text-zinc-700 block mb-1">Chất liệu</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={form.material}
+                  onChange={(e) => setForm({ ...form, material: e.target.value })}
+                  placeholder="Chất liệu sản phẩm"
+                  className="w-full p-2 pr-7 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500"
+                />
+                <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Row 6: Toggles (2 columns) */}
+            <div className="pt-2 grid grid-cols-2 gap-y-3 gap-x-4 border-t border-zinc-100">
+              {/* Left Column Toggles */}
+              <div className="space-y-2.5">
+                <ToggleSwitch
+                  checked={form.pricingByWeight}
+                  onChange={(v) => setForm({ ...form, pricingByWeight: v })}
+                  label="Tính tiền theo cân nặng"
+                />
+                <ToggleSwitch
+                  checked={form.printStockOnBill}
+                  onChange={(v) => setForm({ ...form, printStockOnBill: v })}
+                  label="Cho tồn sản phẩm khi in"
+                />
+                <ToggleSwitch
+                  checked={form.stockAlert}
+                  onChange={(v) => setForm({ ...form, stockAlert: v })}
+                  label="Cảnh báo hết hàng theo sản phẩm"
+                  extra={
+                    <div className="inline-flex items-center space-x-1 ml-1 text-zinc-400">
+                      <HelpCircle className="w-3.5 h-3.5 text-amber-500 cursor-pointer" />
+                      <Pencil className="w-3 h-3 text-blue-500 cursor-pointer" />
+                    </div>
+                  }
                 />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="font-semibold text-[#050505] block mb-1">Mã sản phẩm (SKU)</label>
-                  <input
-                    type="text"
-                    value={form.sku}
-                    onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })}
-                    placeholder="VD: BH-100G"
-                    className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs font-mono font-medium text-[#050505] outline-hidden focus:border-[#0084ff]"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-semibold text-[#050505] block mb-1">Mã vạch (Barcode)</label>
-                  <input
-                    type="text"
-                    value={form.barcode}
-                    onChange={(e) => setForm({ ...form, barcode: e.target.value })}
-                    placeholder="VD: 893601234567"
-                    className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs font-mono text-[#050505] outline-hidden focus:border-[#0084ff]"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-semibold text-[#050505] block mb-1">Đơn vị tính</label>
-                  <input
-                    type="text"
-                    value={form.unit}
-                    onChange={(e) => setForm({ ...form, unit: e.target.value })}
-                    placeholder="hộp, gói, chai, cái..."
-                    className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs text-[#050505] outline-hidden focus:border-[#0084ff]"
-                  />
-                </div>
+              {/* Right Column Toggles */}
+              <div className="space-y-2.5">
+                <ToggleSwitch
+                  checked={form.allowNegativeStock}
+                  onChange={(v) => setForm({ ...form, allowNegativeStock: v })}
+                  label="Cho phép bán tồn kho âm"
+                />
+                <ToggleSwitch
+                  checked={form.hideOnBill}
+                  onChange={(v) => setForm({ ...form, hideOnBill: v })}
+                  label="Ẩn sản phẩm khi in đơn"
+                />
               </div>
+            </div>
+          </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-semibold text-[#050505] block mb-1">
-                    Khối lượng vận chuyển (gram)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={form.weightGrams}
-                    onChange={(e) => setForm({ ...form, weightGrams: Number(e.target.value) })}
-                    placeholder="100"
-                    className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs text-[#050505] outline-hidden focus:border-[#0084ff]"
-                  />
-                  <span className="text-[10px] text-[#65676b]">Dùng để tính phí giao hàng GHN/GHTK tự động</span>
-                </div>
-
-                <div>
-                  <label className="font-semibold text-[#050505] block mb-1">Danh mục sản phẩm</label>
+          {/* Top Right Box: PHÂN LOẠI & THÔNG TIN BỔ SUNG */}
+          <div className="bg-white p-4 rounded-lg border border-zinc-200/90 shadow-2xs space-y-3.5 flex flex-col justify-between">
+            <div className="space-y-3.5">
+              {/* Field 1: Danh mục */}
+              <div>
+                <label className="text-xs text-zinc-700 block mb-1">Danh mục</label>
+                <div className="relative">
                   <select
                     value={form.category}
                     onChange={(e) => setForm({ ...form, category: e.target.value })}
-                    className="w-full p-2 bg-white border border-[#ced0d4] rounded-lg text-xs font-medium text-[#050505] outline-hidden focus:border-[#0084ff]"
+                    className="w-full p-2 pr-7 border border-zinc-300 rounded-md text-xs text-zinc-900 bg-white appearance-none focus:outline-hidden focus:border-blue-500"
                   >
-                    <option value="Gia vị sấy lạnh">Gia vị sấy lạnh (Bột hành, tỏi...)</option>
+                    <option value="">Chọn danh mục sản phẩm</option>
+                    <option value="Gia vị sấy lạnh">Gia vị sấy lạnh</option>
                     <option value="Nông sản Kinh Môn">Nông sản Kinh Môn</option>
                     <option value="Combo tiết kiệm">Combo tiết kiệm</option>
                     <option value="Hàng mẫu / Quà tặng">Hàng mẫu / Quà tặng</option>
                   </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
 
+              {/* Field 2: Thẻ */}
               <div>
-                <label className="font-semibold text-[#050505] block mb-1">Mô tả sản phẩm</label>
-                <textarea
-                  rows={3}
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  placeholder="Mô tả thành phần, hạn sử dụng, hướng dẫn bảo quản..."
-                  className="w-full p-2.5 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs text-[#050505] outline-hidden focus:border-[#0084ff]"
-                />
-              </div>
-            </div>
-
-            {/* Card 2: Hình ảnh sản phẩm */}
-            <div className="bg-white p-5 rounded-xl border border-[#e4e6eb] shadow-2xs space-y-3 text-xs">
-              <h2 className="text-xs font-bold text-[#050505] border-b border-[#e4e6eb] pb-2">
-                Ảnh sản phẩm
-              </h2>
-
-              <div className="flex items-center space-x-4">
-                {form.image ? (
-                  <div className="relative group w-24 h-24 rounded-lg overflow-hidden border border-[#ced0d4]">
-                    <img src={form.image} alt="Preview" className="w-full h-full object-cover" />
-                    <button
-                      type="button"
-                      onClick={() => setForm({ ...form, image: "" })}
-                      className="absolute top-1 right-1 p-1 bg-black/60 hover:bg-black text-white rounded-full text-[10px]"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ) : (
-                  <div className="w-24 h-24 rounded-lg border-2 border-dashed border-[#ced0d4] flex flex-col items-center justify-center text-[#65676b] bg-[#f0f2f5]">
-                    <Upload className="w-5 h-5 mb-1" />
-                    <span className="text-[10px]">Chưa có ảnh</span>
-                  </div>
-                )}
-
-                <div className="flex-1 space-y-1">
-                  <label className="font-semibold text-[#050505] block">Đường dẫn ảnh trực tiếp (URL)</label>
+                <label className="text-xs text-zinc-700 block mb-1">Thẻ</label>
+                <div className="relative">
                   <input
                     type="text"
-                    value={form.image}
-                    onChange={(e) => setForm({ ...form, image: e.target.value })}
-                    placeholder="https://example.com/anh-san-pham.jpg"
-                    className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs text-[#050505] outline-hidden focus:border-[#0084ff]"
+                    placeholder="Thẻ"
+                    className="w-full p-2 pr-7 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500"
                   />
-                  <span className="text-[10px] text-[#65676b]">
-                    Ảnh sẽ hiển thị trên danh sách sản phẩm và phiếu gửi hàng
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Card 3: Thuộc tính & Biến thể (Variants - Chuẩn Poscake) */}
-            <div className="bg-white p-5 rounded-xl border border-[#e4e6eb] shadow-2xs space-y-3.5 text-xs">
-              <div className="flex items-center justify-between border-b border-[#e4e6eb] pb-2">
-                <div className="flex items-center space-x-2">
-                  <input
-                    type="checkbox"
-                    id="hasVariantsCheckbox"
-                    checked={form.hasVariants}
-                    onChange={(e) => setForm({ ...form, hasVariants: e.target.checked })}
-                    className="w-4 h-4 rounded text-[#0084ff] cursor-pointer"
-                  />
-                  <label htmlFor="hasVariantsCheckbox" className="font-bold text-[#050505] cursor-pointer">
-                    Sản phẩm có nhiều phiên bản (Ví dụ: Khối lượng 100g, 200g, Hương vị...)
-                  </label>
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
 
-              {form.hasVariants && (
-                <div className="space-y-3 pt-1">
-                  <div className="flex items-center space-x-2">
-                    <input
-                      type="text"
-                      value={variantInputValue}
-                      onChange={(e) => setVariantInputValue(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleAddVariant())}
-                      placeholder="Nhập tên phiên bản (VD: Hộp 100g, Hộp 200g, Hũ 500g)..."
-                      className="flex-1 p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs text-[#050505] outline-hidden focus:border-[#0084ff]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddVariant}
-                      className="px-3.5 py-2 bg-[#0084ff] hover:bg-[#0073e6] text-white rounded-lg text-xs font-semibold cursor-pointer"
+              {/* Field 3: Kho thao tác */}
+              <div>
+                <label className="text-xs text-zinc-700 block mb-1">Kho thao tác</label>
+                <div className="relative flex items-center flex-wrap gap-1.5 p-1.5 border border-zinc-300 rounded-md min-h-[38px] bg-white">
+                  {form.warehouseIds.map((whName, i) => (
+                    <span
+                      key={i}
+                      className="inline-flex items-center px-2 py-0.5 rounded text-xs bg-zinc-100 text-zinc-700 border border-zinc-200"
                     >
-                      + Thêm phiên bản
-                    </button>
-                  </div>
-
-                  {form.variants.length > 0 && (
-                    <div className="border border-[#e4e6eb] rounded-lg overflow-hidden">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-[#f0f2f5] text-[#65676b] font-semibold border-b border-[#e4e6eb]">
-                          <tr>
-                            <th className="py-2 px-3">Tên phiên bản</th>
-                            <th className="py-2 px-3">Mã SKU riêng</th>
-                            <th className="py-2 px-3">Giá bán (₫)</th>
-                            <th className="py-2 px-3">Giá vốn (₫)</th>
-                            <th className="py-2 px-3">Tồn kho</th>
-                            <th className="py-2 px-3 text-right">Xóa</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#f0f2f5]">
-                          {form.variants.map((v, idx) => (
-                            <tr key={v.id} className="hover:bg-[#fbfbfb]">
-                              <td className="py-2 px-3 font-semibold text-[#050505]">{v.name}</td>
-                              <td className="py-2 px-3">
-                                <input
-                                  type="text"
-                                  value={v.sku}
-                                  onChange={(e) => {
-                                    const updated = [...form.variants];
-                                    updated[idx].sku = e.target.value;
-                                    setForm({ ...form, variants: updated });
-                                  }}
-                                  className="w-24 p-1 border border-[#ced0d4] rounded text-xs font-mono bg-white"
-                                />
-                              </td>
-                              <td className="py-2 px-3">
-                                <input
-                                  type="number"
-                                  value={v.price}
-                                  onChange={(e) => {
-                                    const updated = [...form.variants];
-                                    updated[idx].price = Number(e.target.value) || 0;
-                                    setForm({ ...form, variants: updated });
-                                  }}
-                                  className="w-24 p-1 border border-[#ced0d4] rounded text-xs text-right bg-white"
-                                />
-                              </td>
-                              <td className="py-2 px-3">
-                                <input
-                                  type="number"
-                                  value={v.costPrice || 0}
-                                  onChange={(e) => {
-                                    const updated = [...form.variants];
-                                    updated[idx].costPrice = Number(e.target.value) || 0;
-                                    setForm({ ...form, variants: updated });
-                                  }}
-                                  className="w-20 p-1 border border-[#ced0d4] rounded text-xs text-right bg-white"
-                                />
-                              </td>
-                              <td className="py-2 px-3">
-                                <input
-                                  type="number"
-                                  value={v.stock}
-                                  onChange={(e) => {
-                                    const updated = [...form.variants];
-                                    updated[idx].stock = Number(e.target.value) || 0;
-                                    setForm({ ...form, variants: updated });
-                                  }}
-                                  className="w-16 p-1 border border-[#ced0d4] rounded text-xs text-right bg-white"
-                                />
-                              </td>
-                              <td className="py-2 px-3 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveVariant(v.id)}
-                                  className="text-[#65676b] hover:text-rose-600 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* CỘT PHẢI (4 cols): GIÁ CẢ, TỒN KHO, KHO HÀNG */}
-          <div className="lg:col-span-4 space-y-4">
-            {/* Card 1: Giá sản phẩm */}
-            <div className="bg-white p-5 rounded-xl border border-[#e4e6eb] shadow-2xs space-y-3.5 text-xs">
-              <h2 className="text-xs font-bold text-[#050505] border-b border-[#e4e6eb] pb-2">
-                Giá bán & Giá vốn
-              </h2>
-
-              <div>
-                <label className="font-semibold text-[#050505] block mb-1">
-                  Giá bán lẻ (VNĐ) <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={form.basePrice || ""}
-                  onChange={(e) => setForm({ ...form, basePrice: Number(e.target.value) })}
-                  placeholder="50000"
-                  className="w-full p-2.5 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-sm font-bold text-[#050505] outline-hidden focus:border-[#0084ff]"
-                />
-              </div>
-
-              <div>
-                <label className="font-semibold text-[#050505] block mb-1">Giá vốn nhập hàng (VNĐ)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={form.costPrice || ""}
-                  onChange={(e) => setForm({ ...form, costPrice: Number(e.target.value) })}
-                  placeholder="30000"
-                  className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs font-semibold text-[#050505] outline-hidden focus:border-[#0084ff]"
-                />
-              </div>
-
-              <div className="p-3 bg-[#e7f3ff]/60 border border-[#0084ff]/20 rounded-lg flex items-center justify-between">
-                <span className="text-[#65676b]">Tỷ suất lợi nhuận:</span>
-                <span className="font-bold text-[#0084ff] text-sm">{profitMargin}%</span>
-              </div>
-            </div>
-
-            {/* Card 2: Quản lý tồn kho & Kho hàng */}
-            <div className="bg-white p-5 rounded-xl border border-[#e4e6eb] shadow-2xs space-y-3.5 text-xs">
-              <h2 className="text-xs font-bold text-[#050505] border-b border-[#e4e6eb] pb-2">
-                Kho hàng & Tồn kho
-              </h2>
-
-              <div>
-                <label className="font-semibold text-[#050505] block mb-1">Kho xuất hàng</label>
-                <select
-                  value={form.warehouseId}
-                  onChange={(e) => setForm({ ...form, warehouseId: e.target.value })}
-                  className="w-full p-2 bg-white border border-[#ced0d4] rounded-lg text-xs font-medium text-[#050505] outline-hidden focus:border-[#0084ff]"
-                >
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} {w.isDefault ? "(Mặc định)" : ""}
-                    </option>
+                      {whName}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForm({
+                            ...form,
+                            warehouseIds: form.warehouseIds.filter((_, idx) => idx !== i),
+                          });
+                        }}
+                        className="ml-1 text-zinc-400 hover:text-zinc-700 font-bold"
+                      >
+                        ×
+                      </button>
+                    </span>
                   ))}
-                </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 ml-auto mr-1 pointer-events-none" />
+                </div>
               </div>
 
+              {/* Field 4: Nhà cung cấp */}
               <div>
-                <label className="font-semibold text-[#050505] block mb-1">Tồn kho ban đầu</label>
+                <label className="text-xs text-zinc-700 block mb-1">Nhà cung cấp</label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={form.supplier}
+                    onChange={(e) => setForm({ ...form, supplier: e.target.value })}
+                    placeholder="Chọn nhà cung cấp sản phẩm"
+                    className="w-full p-2 pr-7 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500"
+                  />
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3.5 pt-2 border-t border-zinc-100">
+              {/* Field 5: Link nhập hàng */}
+              <div className="flex items-center justify-between gap-3">
+                <label className="text-xs text-zinc-700 shrink-0 w-32">Link nhập hàng</label>
                 <input
-                  type="number"
-                  min={0}
-                  value={form.initialStock || ""}
-                  onChange={(e) => setForm({ ...form, initialStock: Number(e.target.value) })}
-                  placeholder="100"
-                  className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs font-semibold text-[#050505] outline-hidden focus:border-[#0084ff]"
+                  type="text"
+                  value={form.importUrl}
+                  onChange={(e) => setForm({ ...form, importUrl: e.target.value })}
+                  placeholder="Enter để thêm link sản phẩm"
+                  className="flex-1 p-2 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500"
                 />
               </div>
 
-              <div>
-                <label className="font-semibold text-[#050505] block mb-1">Cảnh báo tồn tối thiểu</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={form.minStockAlert}
-                  onChange={(e) => setForm({ ...form, minStockAlert: Number(e.target.value) })}
-                  className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs text-[#050505] outline-hidden focus:border-[#0084ff]"
-                />
-                <span className="text-[10px] text-[#65676b]">Hệ thống cảnh báo khi số lượng dưới mức này</span>
+              {/* Field 6: Thuộc tính sản phẩm */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-zinc-700 font-normal">Thuộc tính sản phẩm</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const attr = prompt("Nhập tên thuộc tính (VD: Màu sắc, Kích thước, Khối lượng):");
+                    if (attr) alert(`Đã thêm thuộc tính: ${attr}`);
+                  }}
+                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium flex items-center space-x-1 cursor-pointer shadow-2xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Thêm thuộc tính</span>
+                </button>
               </div>
 
-              <div className="flex items-center space-x-2 pt-2 border-t border-[#e4e6eb]">
-                <input
-                  type="checkbox"
-                  id="allowNegative"
-                  checked={form.allowNegativeStock}
-                  onChange={(e) => setForm({ ...form, allowNegativeStock: e.target.checked })}
-                  className="w-4 h-4 rounded text-[#0084ff] cursor-pointer"
-                />
-                <label htmlFor="allowNegative" className="text-[#050505] cursor-pointer font-medium">
-                  Cho phép bán khi hết hàng (Bán âm)
-                </label>
+              {/* Field 7: SP tặng kèm */}
+              <div className="flex items-center justify-between gap-3">
+                <label className="text-xs text-zinc-700 shrink-0 w-32">SP tặng kèm</label>
+                <div className="relative flex-1">
+                  <input
+                    type="text"
+                    value={form.bonusProduct}
+                    onChange={(e) => setForm({ ...form, bonusProduct: e.target.value })}
+                    placeholder="Tìm sản phẩm"
+                    className="w-full p-2 pr-8 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500"
+                  />
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
               </div>
             </div>
           </div>
         </div>
+
+        {/* Bottom Box: MẪU MÃ (VARIANTS TABLE) */}
+        <div className="bg-white rounded-lg border border-zinc-200/90 shadow-2xs p-4 space-y-3">
+          {/* Variants Toolbar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center space-x-2 flex-wrap gap-y-2">
+              <div className="relative w-48">
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={variantSearch}
+                  onChange={(e) => setVariantSearch(e.target.value)}
+                  placeholder="Tìm mẫu mã"
+                  className="w-full pl-8 pr-2.5 py-1.5 border border-zinc-300 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setNotification("Đã đồng bộ mẫu mã sản phẩm");
+                  setTimeout(() => setNotification(null), 2500);
+                }}
+                className="px-3 py-1.5 border border-zinc-300 hover:bg-zinc-50 rounded-md text-xs text-zinc-700 font-medium flex items-center space-x-1 cursor-pointer"
+              >
+                <RotateCw className="w-3 h-3 text-zinc-500" />
+                <span>Đồng bộ</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  alert("Chức năng chuyển kho cho các mẫu mã được chọn");
+                }}
+                className="px-3 py-1.5 border border-zinc-300 hover:bg-zinc-50 rounded-md text-xs text-zinc-700 font-medium flex items-center space-x-1 cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3 h-3 text-zinc-500" />
+                <span>Chuyển kho</span>
+              </button>
+
+              <label className="flex items-center space-x-1.5 text-xs text-zinc-700 cursor-pointer select-none ml-2">
+                <input
+                  type="checkbox"
+                  checked={autoGenSku}
+                  onChange={(e) => setAutoGenSku(e.target.checked)}
+                  className="w-4 h-4 rounded text-blue-600 border-zinc-300 cursor-pointer"
+                />
+                <span>Tự động tạo mã mẫu</span>
+              </label>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={handleAddNewVariantRow}
+                className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-semibold flex items-center space-x-1 cursor-pointer shadow-2xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Thêm mẫu mã</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Variants Table */}
+          <div className="overflow-x-auto border border-zinc-200 rounded-md">
+            <table className="w-full text-left text-xs whitespace-nowrap">
+              <thead className="bg-[#f0f4f9] text-zinc-700 font-medium border-b border-zinc-200">
+                <tr>
+                  <th className="py-2.5 px-3 w-10 text-center"></th>
+                  <th className="py-2.5 px-3">Hình ảnh</th>
+                  <th className="py-2.5 px-3">Mã mẫu</th>
+                  <th className="py-2.5 px-3">Mã vạch</th>
+                  <th className="py-2.5 px-3 text-right">Giá nhập cuối</th>
+                  <th className="py-2.5 px-3 text-right">Giá bán</th>
+                  <th className="py-2.5 px-3">Thuộc tính</th>
+                  <th className="py-2.5 px-3 text-right">Trọng lượng (g)</th>
+                  <th className="py-2.5 px-3 text-right">Tổng nhập</th>
+                  <th className="py-2.5 px-3 text-right">Có thể bán</th>
+                  <th className="py-2.5 px-3 text-right">Tồn kho</th>
+                  <th className="py-2.5 px-3 text-right">Sắp về</th>
+                  <th className="py-2.5 px-3 text-right">Đang hoàn</th>
+                  <th className="py-2.5 px-3 text-center">D x R x C</th>
+                  <th className="py-2.5 px-3 w-10 text-center"></th>
+                  <th className="py-2.5 px-3 w-10 text-center">
+                    <Settings className="w-3.5 h-3.5 text-blue-600 mx-auto" />
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-200 bg-white">
+                {displayedVariants.map((v, idx) => {
+                  return (
+                    <tr key={v.id} className="hover:bg-zinc-50/70 transition-colors">
+                      {/* 1. Toggle */}
+                      <td className="py-2 px-3 text-center">
+                        <div
+                          onClick={() => {
+                            const updated = [...form.variants];
+                            updated[idx].active = updated[idx].active === undefined ? false : !updated[idx].active;
+                            setForm({ ...form, variants: updated });
+                          }}
+                          className={`w-7 h-4 flex items-center rounded-full p-0.5 cursor-pointer mx-auto transition-colors ${
+                            v.active !== false ? "bg-blue-600 justify-end" : "bg-zinc-300 justify-start"
+                          }`}
+                        >
+                          <div className="w-3 h-3 rounded-full bg-white shadow-xs" />
+                        </div>
+                      </td>
+
+                      {/* 2. Hình ảnh */}
+                      <td className="py-2 px-3">
+                        <div className="w-7 h-7 rounded border border-zinc-200 bg-zinc-50 flex items-center justify-center text-zinc-400 hover:text-zinc-600 cursor-pointer">
+                          <ImageIcon className="w-3.5 h-3.5" />
+                        </div>
+                      </td>
+
+                      {/* 3. Mã mẫu */}
+                      <td className="py-2 px-3 font-medium text-zinc-900">
+                        <input
+                          type="text"
+                          value={v.sku}
+                          onChange={(e) => {
+                            const updated = [...form.variants];
+                            updated[idx].sku = e.target.value.toUpperCase();
+                            updated[idx].name = e.target.value.toUpperCase();
+                            setForm({ ...form, variants: updated });
+                          }}
+                          className="w-16 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs font-semibold text-zinc-900 bg-transparent focus:bg-white"
+                        />
+                      </td>
+
+                      {/* 4. Mã vạch */}
+                      <td className="py-2 px-3">
+                        <input
+                          type="text"
+                          value={v.barcode || ""}
+                          onChange={(e) => {
+                            const updated = [...form.variants];
+                            updated[idx].barcode = e.target.value;
+                            setForm({ ...form, variants: updated });
+                          }}
+                          className="w-16 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs text-zinc-700 bg-transparent focus:bg-white"
+                        />
+                      </td>
+
+                      {/* 5. Giá nhập cuối */}
+                      <td className="py-2 px-3 text-right">
+                        <input
+                          type="text"
+                          value={Number(v.costPrice || 0).toLocaleString("vi-VN") + " đ"}
+                          onChange={(e) => {
+                            const num = Number(e.target.value.replace(/\D/g, "")) || 0;
+                            const updated = [...form.variants];
+                            updated[idx].costPrice = num;
+                            setForm({ ...form, variants: updated });
+                          }}
+                          className="w-24 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs text-right text-zinc-800 bg-transparent focus:bg-white tabular-nums"
+                        />
+                      </td>
+
+                      {/* 6. Giá bán */}
+                      <td className="py-2 px-3 text-right">
+                        <input
+                          type="text"
+                          value={Number(v.price || 0).toLocaleString("vi-VN") + " đ"}
+                          onChange={(e) => {
+                            const num = Number(e.target.value.replace(/\D/g, "")) || 0;
+                            const updated = [...form.variants];
+                            updated[idx].price = num;
+                            setForm({ ...form, variants: updated });
+                          }}
+                          className="w-24 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs text-right font-medium text-zinc-900 bg-transparent focus:bg-white tabular-nums"
+                        />
+                      </td>
+
+                      {/* 7. Thuộc tính */}
+                      <td className="py-2 px-3 text-zinc-400">
+                        {v.attributes || "-"}
+                      </td>
+
+                      {/* 8. Trọng lượng (g) */}
+                      <td className="py-2 px-3 text-right">
+                        <input
+                          type="number"
+                          value={v.weightGrams || 100}
+                          onChange={(e) => {
+                            const updated = [...form.variants];
+                            updated[idx].weightGrams = Number(e.target.value) || 0;
+                            setForm({ ...form, variants: updated });
+                          }}
+                          className="w-16 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs text-right text-zinc-800 bg-transparent focus:bg-white tabular-nums"
+                        />
+                      </td>
+
+                      {/* 9. Tổng nhập */}
+                      <td className="py-2 px-3 text-right tabular-nums text-zinc-700">
+                        {Number(v.totalImport || 1000).toLocaleString("vi-VN")}
+                      </td>
+
+                      {/* 10. Có thể bán */}
+                      <td className="py-2 px-3 text-right tabular-nums text-zinc-800">
+                        <span className="inline-flex items-center space-x-1">
+                          <span>{Number(v.availableStock ?? v.stock ?? 0).toLocaleString("vi-VN")}</span>
+                          <Pencil
+                            onClick={() => {
+                              const val = prompt("Nhập số lượng có thể bán:", String(v.availableStock ?? v.stock ?? 0));
+                              if (val !== null) {
+                                const num = Number(val) || 0;
+                                const updated = [...form.variants];
+                                updated[idx].availableStock = num;
+                                updated[idx].stock = num;
+                                setForm({ ...form, variants: updated });
+                              }
+                            }}
+                            className="w-3 h-3 text-blue-500 hover:text-blue-700 cursor-pointer"
+                          />
+                        </span>
+                      </td>
+
+                      {/* 11. Tồn kho */}
+                      <td className="py-2 px-3 text-right tabular-nums text-zinc-700">
+                        {Number(v.stock || 0).toLocaleString("vi-VN")}
+                      </td>
+
+                      {/* 12. Sắp về */}
+                      <td className="py-2 px-3 text-right tabular-nums text-zinc-500">
+                        {v.incomingStock || 0}
+                      </td>
+
+                      {/* 13. Đang hoàn */}
+                      <td className="py-2 px-3 text-right tabular-nums text-zinc-500">
+                        {v.returningStock || 0}
+                      </td>
+
+                      {/* 14. D x R x C */}
+                      <td className="py-2 px-3 text-center text-zinc-500">
+                        {v.dimensions || "0 x 0 x 0"}
+                      </td>
+
+                      {/* 15. Xóa */}
+                      <td className="py-2 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForm({
+                              ...form,
+                              variants: form.variants.filter((item) => item.id !== v.id),
+                            });
+                          }}
+                          className="text-rose-500 hover:text-rose-700 cursor-pointer p-1"
+                          title="Xóa mẫu mã"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+
+                      {/* 16. Setting empty cell */}
+                      <td className="py-2 px-3"></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     );
-  }
-
-  // ==========================================
+  }// ==========================================
   // ==========================================
   // VIEW MODE: PRODUCT LIST DATA GRID
   // ==========================================
