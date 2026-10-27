@@ -36,7 +36,23 @@ export async function POST(req: Request) {
       );
     }
 
-    const cleanCookie = cookie.trim();
+    let cleanCookie = cookie.trim();
+
+    // 1. Tự động chuyển đổi nếu người dùng dán JSON từ Cookie-Editor hoặc J2TEAM Security
+    if (cleanCookie.startsWith("[") && cleanCookie.endsWith("]")) {
+      try {
+        const parsed = JSON.parse(cleanCookie);
+        if (Array.isArray(parsed)) {
+          cleanCookie = parsed
+            .filter((c: any) => c.name && c.value)
+            .map((c: any) => `${c.name}=${c.value}`)
+            .join("; ");
+        }
+      } catch (e) {}
+    }
+
+    // 2. Chuẩn hóa xuống dòng thành dấu chấm phẩy
+    cleanCookie = cleanCookie.replace(/[\r\n]+/g, "; ");
 
     // Kiểm tra các trường cơ bản của Facebook cookie
     const hasCUser = /c_user=(\d+)/.test(cleanCookie);
@@ -47,7 +63,7 @@ export async function POST(req: Request) {
         {
           ok: false,
           error:
-            "Cookie thiếu trường c_user hoặc xs. Vui lòng copy đầy đủ chuỗi Cookie từ trình duyệt.",
+            "Cookie thiếu trường c_user hoặc xs (Do Facebook đánh dấu c_user và xs là HttpOnly nên lệnh console không đọc được). Vui lòng copy dòng 'Cookie:' trong tab Network (F12 -> Network -> F5 -> bấm request đầu tiên -> Request Headers -> Cookie).",
         },
         { status: 400 }
       );

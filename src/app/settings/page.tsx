@@ -824,14 +824,22 @@ export default function SettingsPage() {
                         </button>
                       </div>
 
-                      <div className="p-2.5 bg-blue-50/70 border border-blue-200/80 rounded-lg text-xs text-blue-900 space-y-1">
-                        <p className="font-semibold text-blue-900">💡 Hướng dẫn lấy Cookie trên máy tính (chỉ mất 10 giây):</p>
-                        <ol className="list-decimal list-inside text-blue-800 space-y-0.5 pl-1">
-                          <li>Mở tab Facebook trên trình duyệt máy tính của anh.</li>
-                          <li>Bấm phím <strong>F12</strong> (hoặc chuột phải chọn <em>Kiểm tra / Inspect</em>) → bấm vào tab <strong>Console</strong>.</li>
-                          <li>Gõ lệnh: <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">document.cookie</code> và nhấn <strong>Enter</strong>.</li>
-                          <li>Copy chuỗi kết quả và dán vào ô bên trên rồi bấm nút bên dưới.</li>
+                      <div className="p-3 bg-blue-50/70 border border-blue-200/80 rounded-xl text-xs text-blue-900 space-y-2">
+                        <p className="font-semibold text-blue-900 flex items-center space-x-1.5">
+                          <span>💡 Hướng dẫn lấy Cookie chuẩn 100% (Tab Network):</span>
+                        </p>
+                        <p className="text-zinc-600 leading-relaxed text-[11px]">
+                          <em>Lưu ý: Do Facebook đặt c_user và xs ở chế độ bảo mật cao (HttpOnly), lệnh Console sẽ bị Facebook ẩn đi. Anh lấy qua tab Network cực kỳ nhanh theo 4 bước sau:</em>
+                        </p>
+                        <ol className="list-decimal list-inside text-blue-800 space-y-1 pl-1 leading-relaxed">
+                          <li>Mở tab Facebook (<code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">facebook.com</code>) trên trình duyệt.</li>
+                          <li>Bấm phím <strong>F12</strong> (hoặc chuột phải chọn <em>Kiểm tra / Inspect</em>) → bấm vào tab <strong>Network</strong> (Mạng).</li>
+                          <li>Bấm <strong>F5</strong> để tải lại trang Facebook một lần.</li>
+                          <li>Bấm vào dòng đầu tiên (tên là <code className="bg-white/80 px-1 py-0.5 rounded font-mono text-[11px]">www.facebook.com</code>) → ở khung bên phải chọn tab <strong>Headers</strong> → cuộn xuống mục <strong>Request Headers</strong> → tìm dòng <strong>Cookie:</strong> → chuột phải chọn <strong>Copy value</strong> (hoặc bôi đen toàn bộ).</li>
                         </ol>
+                        <p className="text-zinc-500 text-[11px] pt-1 border-t border-blue-200/60">
+                          (Hệ thống cũng tự động hỗ trợ nếu anh dán mã JSON export từ tiện ích Cookie-Editor / J2TEAM Security).
+                        </p>
                       </div>
 
                       {fbCookieMsg && (
