@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Send, Phone } from "lucide-react";
+import { Send, Phone, ExternalLink } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { VIETNAMESE_PHONE_REGEX } from "@/lib/vietnameseAddressParser";
+import { CustomerAvatar } from "./CustomerAvatar";
 
 export function ChatMiddleColumn() {
   const {
@@ -30,6 +31,7 @@ export function ChatMiddleColumn() {
         phone: activeConv.customerPhone || "",
         carrier: "Khác" as const,
         avatar: activeConv.customerAvatar || "",
+        fbProfileUrl: activeConv.customerFbProfileUrl,
         province: "",
         district: "",
         ward: "",
@@ -42,6 +44,15 @@ export function ChatMiddleColumn() {
       }
     : null;
   const conversationMessages = activeConv ? messages[activeConv.id] || [] : [];
+
+  const customerFbProfileUrl =
+    activeConv?.customerFbProfileUrl ||
+    activeCustomer?.fbProfileUrl ||
+    (activeCustomer?.fbUserPsid
+      ? `https://www.facebook.com/${activeCustomer.fbUserPsid}`
+      : activeCustomer?.id
+      ? `https://www.facebook.com/${activeCustomer.id.replace("fb_cust_", "")}`
+      : undefined);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -124,21 +135,32 @@ export function ChatMiddleColumn() {
       {/* 1. Header */}
       <div className="h-14 px-4 border-b border-zinc-200 flex items-center justify-between shrink-0 bg-white">
         <div className="flex items-center space-x-3 min-w-0">
-          {activeCustomer.avatar ? (
-            <img
-              src={activeCustomer.avatar}
-              alt={activeCustomer.name}
-              className="w-9 h-9 rounded-full object-cover shrink-0 bg-zinc-100"
-            />
-          ) : (
-            <div className="w-9 h-9 rounded-full bg-zinc-100 text-zinc-700 text-sm font-semibold flex items-center justify-center shrink-0">
-              {activeCustomer.name.charAt(0).toUpperCase()}
-            </div>
-          )}
+          <CustomerAvatar
+            name={activeCustomer.name}
+            avatar={activeCustomer.avatar}
+            fbProfileUrl={customerFbProfileUrl}
+            sizeClassName="w-9 h-9"
+            iconSizeClassName="w-3 h-3"
+            showBadge={true}
+            clickable={true}
+          />
           <div className="min-w-0 leading-tight">
-            <h3 className="text-sm font-semibold text-zinc-900 truncate">
-              {activeCustomer.name}
-            </h3>
+            <div className="flex items-center space-x-1.5">
+              <h3 className="text-sm font-semibold text-zinc-900 truncate">
+                {activeCustomer.name}
+              </h3>
+              {customerFbProfileUrl && (
+                <a
+                  href={customerFbProfileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Mở trang cá nhân Facebook"
+                  className="text-zinc-400 hover:text-blue-600 transition-colors p-0.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+            </div>
             <span className="text-xs text-zinc-500 block truncate mt-0.5">
               Chỉ định cuộc trò chuyện này • {activeConv.channelName || "Facebook Messenger"}
             </span>
@@ -150,6 +172,17 @@ export function ChatMiddleColumn() {
             <span className="text-xs text-zinc-700 font-medium px-2.5 py-1 bg-zinc-100 rounded-md tabular-nums border border-zinc-200/60">
               {activeCustomer.phone}
             </span>
+          )}
+          {customerFbProfileUrl && (
+            <a
+              href={customerFbProfileUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs text-blue-600 hover:text-blue-700 bg-blue-50/70 hover:bg-blue-100/70 rounded-lg font-medium transition-colors"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Facebook</span>
+            </a>
           )}
           <button
             onClick={() => setActiveRightTab("ORDER")}
@@ -186,17 +219,14 @@ export function ChatMiddleColumn() {
                 className={`flex items-end gap-2 ${isAgent ? "justify-end" : "justify-start"}`}
               >
                 {!isAgent && (
-                  activeCustomer.avatar ? (
-                    <img
-                      src={activeCustomer.avatar}
-                      alt=""
-                      className="w-7 h-7 rounded-full object-cover shrink-0 bg-zinc-100"
-                    />
-                  ) : (
-                    <div className="w-7 h-7 rounded-full bg-zinc-100 text-zinc-700 text-xs font-semibold flex items-center justify-center shrink-0">
-                      {activeCustomer.name.charAt(0)}
-                    </div>
-                  )
+                  <CustomerAvatar
+                    name={activeCustomer.name}
+                    avatar={activeCustomer.avatar}
+                    fbProfileUrl={customerFbProfileUrl}
+                    sizeClassName="w-7 h-7"
+                    showBadge={false}
+                    clickable={true}
+                  />
                 )}
 
                 <div className={`flex flex-col ${isAgent ? "items-end" : "items-start"} max-w-[75%]`}>

@@ -20,6 +20,8 @@ export interface Customer {
   carrier?: TelecomCarrier;
   avatar: string;
   fbUserPsid?: string;
+  fbProfileUrl?: string;
+  fbThreadUrl?: string;
   zaloUserId?: string;
   province: string;
   district: string;
@@ -78,6 +80,8 @@ export interface Conversation {
   customerName: string;
   customerAvatar: string;
   customerPhone?: string;
+  customerFbProfileUrl?: string;
+  customerFbThreadUrl?: string;
   assignedTo: string;
   status: "OPEN" | "RESOLVED" | "SNOOZED";
   snippet: string;

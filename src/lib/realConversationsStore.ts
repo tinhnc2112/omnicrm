@@ -60,13 +60,15 @@ export async function handleIncomingWebhookMessage(event: {
   let customer = store.customers[customerId];
   if (!customer) {
     let customerName = `Khách Facebook (${event.senderPsid.slice(-4)})`;
-    let customerAvatar = `https://graph.facebook.com/${event.senderPsid}/picture?type=large`;
+    let customerAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(customerName)}&background=0284c7&color=ffffff&size=128&bold=true`;
 
     if (config.pageAccessToken) {
       try {
         const profile = await metaClient.getUserProfile(event.senderPsid, config.pageAccessToken);
-        if (profile?.name) customerName = profile.name;
-        if (profile?.profile_pic) customerAvatar = profile.profile_pic;
+        if (profile?.name) {
+          customerName = profile.name;
+          customerAvatar = profile.profile_pic || `https://ui-avatars.com/api/?name=${encodeURIComponent(customerName)}&background=0284c7&color=ffffff&size=128&bold=true`;
+        }
       } catch (e) {
         // Facebook fallback
       }
@@ -79,6 +81,7 @@ export async function handleIncomingWebhookMessage(event: {
       carrier: "Khác",
       avatar: customerAvatar,
       fbUserPsid: event.senderPsid,
+      fbProfileUrl: `https://www.facebook.com/${event.senderPsid}`,
       province: "",
       district: "",
       ward: "",
@@ -232,16 +235,27 @@ export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
           : newConvId;
 
         const customerId = `fb_cust_${customerPsid}`;
+        const customerName = customerPart?.name || "Khách Hàng Facebook";
+
+        // Trích xuất Facebook ID từ link inbox Facebook hoặc dùng PSID
+        const linkMatch = raw.link ? raw.link.match(/\/inbox\/(\d+)/) : null;
+        const customerFbId = linkMatch ? linkMatch[1] : customerPsid;
+        const fbProfileUrl = `https://www.facebook.com/${customerFbId}`;
+        const fbThreadUrl = raw.link ? `https://www.facebook.com${raw.link}` : undefined;
+
+        const cleanAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(customerName)}&background=0284c7&color=ffffff&size=128&bold=true`;
 
         // Khởi tạo hoặc cập nhật Khách hàng
         if (!store.customers[customerId]) {
           store.customers[customerId] = {
             id: customerId,
-            name: customerPart?.name || "Khách Hàng Facebook",
+            name: customerName,
             phone: "",
             carrier: "Khác",
-            avatar: `https://graph.facebook.com/${customerPsid}/picture?type=large`,
+            avatar: cleanAvatar,
             fbUserPsid: customerPsid,
+            fbProfileUrl,
+            fbThreadUrl,
             province: "",
             district: "",
             ward: "",
@@ -253,8 +267,15 @@ export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
             isBlacklisted: false,
             notes: `Đồng bộ từ ${page.pageName}`,
           };
-        } else if (customerPart?.name && store.customers[customerId].name === "Khách Hàng Facebook") {
-          store.customers[customerId].name = customerPart.name;
+        } else {
+          if (customerPart?.name && store.customers[customerId].name === "Khách Hàng Facebook") {
+            store.customers[customerId].name = customerPart.name;
+          }
+          if (!store.customers[customerId].avatar || store.customers[customerId].avatar.includes("graph.facebook.com")) {
+            store.customers[customerId].avatar = cleanAvatar;
+          }
+          store.customers[customerId].fbProfileUrl = fbProfileUrl;
+          store.customers[customerId].fbThreadUrl = fbThreadUrl;
         }
 
         // Xử lý các tin nhắn bên trong cuộc hội thoại
@@ -336,6 +357,8 @@ export async function syncConversationsFromMeta(): Promise<StoredFacebookData> {
           customerName: store.customers[customerId].name,
           customerAvatar: store.customers[customerId].avatar,
           customerPhone: store.customers[customerId].phone,
+          customerFbProfileUrl: fbProfileUrl,
+          customerFbThreadUrl: fbThreadUrl,
           assignedTo: "Sale Trực Tuyến",
           status: "OPEN",
           snippet: raw.snippet || store.messages[conversationId].slice(-1)[0]?.content || "Hội thoại Facebook",

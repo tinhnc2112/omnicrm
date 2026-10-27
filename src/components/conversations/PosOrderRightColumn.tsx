@@ -2,9 +2,10 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Plus, Minus, Trash2 } from "lucide-react";
+import { Plus, Minus, Trash2, ExternalLink } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider } from "@/types";
+import { CustomerAvatar } from "./CustomerAvatar";
 
 export function PosOrderRightColumn() {
   const {
@@ -48,6 +49,15 @@ export function PosOrderRightColumn() {
         isBlacklisted: false,
       }
     : null;
+
+  const customerFbProfileUrl =
+    activeConv?.customerFbProfileUrl ||
+    customer?.fbProfileUrl ||
+    (customer?.fbUserPsid
+      ? `https://www.facebook.com/${customer.fbUserPsid}`
+      : customer?.id
+      ? `https://www.facebook.com/${customer.id.replace("fb_cust_", "")}`
+      : undefined);
 
   if (!activeConv || !customer) {
     return (
@@ -197,6 +207,35 @@ export function PosOrderRightColumn() {
         {activeRightTab === "INFO" ? (
           /* TAB 1: THÔNG TIN KHÁCH */
           <div className="space-y-3.5 text-xs">
+            {/* Customer Avatar & Profile Link Card */}
+            <div className="p-3 bg-zinc-50 border border-zinc-200/80 rounded-xl flex items-center space-x-3">
+              <CustomerAvatar
+                name={customer.name}
+                avatar={customer.avatar}
+                fbProfileUrl={customerFbProfileUrl}
+                sizeClassName="w-12 h-12"
+                iconSizeClassName="w-3.5 h-3.5"
+                showBadge={true}
+                clickable={true}
+              />
+              <div className="min-w-0 flex-1 leading-tight">
+                <h4 className="font-semibold text-zinc-900 truncate text-sm">
+                  {customer.name}
+                </h4>
+                {customerFbProfileUrl && (
+                  <a
+                    href={customerFbProfileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 hover:underline mt-1 font-medium"
+                  >
+                    <span>Mở trang cá nhân Facebook</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </div>
+
             <div>
               <label className="text-zinc-500 text-xs block mb-1">Tên khách hàng</label>
               <input
@@ -256,12 +295,36 @@ export function PosOrderRightColumn() {
           /* TAB 2: TẠO ĐƠN HÀNG */
           <div className="space-y-4 text-xs">
             {/* Customer Brief */}
-            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-lg space-y-1 text-xs">
-              <div className="flex justify-between">
-                <span className="font-semibold text-zinc-900">{customer.name}</span>
-                <span className="text-zinc-600 font-medium tabular-nums">{customer.phone || "(Chưa có SĐT)"}</span>
+            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-lg space-y-1.5 text-xs">
+              <div className="flex items-center space-x-2.5">
+                <CustomerAvatar
+                  name={customer.name}
+                  avatar={customer.avatar}
+                  fbProfileUrl={customerFbProfileUrl}
+                  sizeClassName="w-8 h-8"
+                  iconSizeClassName="w-2.5 h-2.5"
+                  showBadge={true}
+                  clickable={true}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex justify-between items-center">
+                    <span className="font-semibold text-zinc-900 truncate">{customer.name}</span>
+                    <span className="text-zinc-600 font-medium tabular-nums">{customer.phone || "(Chưa có SĐT)"}</span>
+                  </div>
+                  {customerFbProfileUrl && (
+                    <a
+                      href={customerFbProfileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center space-x-1 text-[11px] text-blue-600 hover:underline"
+                    >
+                      <span>Mở Facebook</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                  )}
+                </div>
               </div>
-              <p className="text-xs text-zinc-500 truncate">
+              <p className="text-xs text-zinc-500 truncate pt-1 border-t border-zinc-200/60">
                 {customer.fullAddress || customer.detailAddress || "(Chưa có địa chỉ)"}
               </p>
             </div>

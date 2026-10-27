@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Search, RefreshCw } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { Tag } from "@/types";
+import { CustomerAvatar } from "./CustomerAvatar";
 
 export function ConversationListColumn() {
   const {
@@ -243,23 +244,20 @@ export function ConversationListColumn() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center space-x-2.5 min-w-0">
-                    <div className="relative shrink-0">
-                      {conv.customerAvatar ? (
-                        <img
-                          src={conv.customerAvatar}
-                          alt={conv.customerName}
-                          className="w-10 h-10 rounded-full object-cover bg-zinc-100"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-full bg-zinc-100 text-zinc-700 text-xs font-semibold flex items-center justify-center">
-                          {conv.customerName ? conv.customerName.charAt(0).toUpperCase() : "K"}
-                        </div>
-                      )}
-                      {/* Source badge */}
-                      <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold border-2 border-white">
-                        ~
-                      </span>
-                    </div>
+                    <CustomerAvatar
+                      name={conv.customerName}
+                      avatar={conv.customerAvatar}
+                      fbProfileUrl={
+                        conv.customerFbProfileUrl ||
+                        (conv.customerId
+                          ? `https://www.facebook.com/${conv.customerId.replace("fb_cust_", "")}`
+                          : undefined)
+                      }
+                      sizeClassName="w-10 h-10"
+                      iconSizeClassName="w-3.5 h-3.5"
+                      showBadge={true}
+                      clickable={true}
+                    />
 
                     <div className="min-w-0 leading-tight">
                       <h4
