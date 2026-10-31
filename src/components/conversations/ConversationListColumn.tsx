@@ -192,10 +192,10 @@ export function ConversationListColumn() {
           <div className="flex items-center space-x-1 text-xs overflow-x-auto pb-0.5 scrollbar-none">
             <button
               onClick={() => setFilterType("ALL")}
-              className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer tabular-nums ${
+              className={`px-2.5 py-1 rounded-lg whitespace-nowrap active:scale-[0.98] transition-all duration-200 cursor-pointer tabular-nums ${
                 filterType === "ALL"
-                  ? "bg-zinc-900 text-white font-medium"
-                  : "text-zinc-600 hover:bg-zinc-100 font-normal"
+                  ? "bg-blue-600 text-white font-semibold shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100 font-medium"
               }`}
             >
               Tất cả ({conversations.length})
@@ -203,17 +203,17 @@ export function ConversationListColumn() {
 
             <button
               onClick={() => setFilterType("UNREAD")}
-              className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer flex items-center space-x-1.5 ${
+              className={`px-2.5 py-1 rounded-lg whitespace-nowrap active:scale-[0.98] transition-all duration-200 cursor-pointer flex items-center space-x-1.5 ${
                 filterType === "UNREAD"
-                  ? "bg-zinc-900 text-white font-medium"
-                  : "text-zinc-600 hover:bg-zinc-100 font-normal"
+                  ? "bg-blue-600 text-white font-semibold shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100 font-medium"
               }`}
             >
               <span>Chưa đọc</span>
               {totalUnreadCount > 0 && (
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
-                    filterType === "UNREAD" ? "bg-blue-500 text-white" : "bg-blue-600 text-white"
+                    filterType === "UNREAD" ? "bg-white text-blue-600" : "bg-blue-600 text-white"
                   }`}
                 >
                   {totalUnreadCount}
@@ -223,10 +223,10 @@ export function ConversationListColumn() {
 
             <button
               onClick={() => setFilterType("HAS_PHONE")}
-              className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg whitespace-nowrap active:scale-[0.98] transition-all duration-200 cursor-pointer ${
                 filterType === "HAS_PHONE"
-                  ? "bg-zinc-900 text-white font-medium"
-                  : "text-zinc-600 hover:bg-zinc-100 font-normal"
+                  ? "bg-blue-600 text-white font-semibold shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100 font-medium"
               }`}
             >
               Có SĐT
@@ -234,10 +234,10 @@ export function ConversationListColumn() {
 
             <button
               onClick={() => setFilterType("HAS_ORDER")}
-              className={`px-2.5 py-1 rounded-md whitespace-nowrap active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg whitespace-nowrap active:scale-[0.98] transition-all duration-200 cursor-pointer ${
                 filterType === "HAS_ORDER"
-                  ? "bg-zinc-900 text-white font-medium"
-                  : "text-zinc-600 hover:bg-zinc-100 font-normal"
+                  ? "bg-blue-600 text-white font-semibold shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100 font-medium"
               }`}
             >
               Đã tạo đơn
