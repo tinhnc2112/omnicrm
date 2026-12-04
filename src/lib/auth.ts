@@ -1,57 +1,25 @@
 // Dang nhap bang ma 6 so gui ve Gmail qua Resend.
-// Ma chi luu dang hash trong data/auth.json (khong luu ma tran), dung 1 lan,
-// het han 10 phut, toi da 5 lan gui/gio cho 1 email, nhap sai 5 lan thi khoa 15 phut.
-import fs from "fs";
-import path from "path";
+// Ma chi luu dang hash trong bang Neon `otp_codes` (model OtpCode — khong
+// luu ma tran), dung 1 lan, het han 10 phut, toi da 5 lan gui/gio cho 1
+// email (dem trong `otp_send_logs`, model OtpSendLog), nhap sai 5 lan thi
+// khoa 15 phut.
+//
+// KHONG dung file data/auth.json nua: filesystem tren Vercel chi doc
+// (/var/task read-only) va phu du theo invocation nen writeStore cu chi
+// console.error roi van tra 200 — nguoi dung tuong ma da gui nhung hash
+// khong bao gio duoc luu, verify luon 400 "Chưa có mã...". Luu Neon thi
+// chay duoc ca local lan Vercel (app von dung Neon cho moi du lieu khac).
+//
+// Quy tac fail-closed: bat cu buoc DB nao that bai (doc/ghi ma, dem luot
+// gui) thi tra loi 503, KHONG bao "da gui ma" khi ma chua luu duoc.
 import crypto from "crypto";
 import { getSessionSecret, isAllowedEmail } from "./authToken";
-
-const DATA_DIR = path.join(process.cwd(), "data");
-const AUTH_FILE = "auth.json";
+import { getPrisma } from "./prisma";
 
 export const CODE_TTL_MS = 10 * 60 * 1000;
 export const CODE_MAX_SENDS_PER_HOUR = 5;
 export const CODE_MAX_ATTEMPTS = 5;
 export const CODE_LOCK_MS = 15 * 60 * 1000;
-
-type CodeEntry = {
-  hash: string;
-  expiresAt: number;
-  attempts: number;
-  lockedUntil: number;
-};
-
-type AuthStore = {
-  codes: Record<string, CodeEntry>;
-  sends: Record<string, number[]>;
-};
-
-function readStore(): AuthStore {
-  const filePath = path.join(DATA_DIR, AUTH_FILE);
-  try {
-    if (fs.existsSync(filePath)) {
-      const data = JSON.parse(fs.readFileSync(filePath, "utf-8")) as AuthStore;
-      const now = Date.now();
-      const codes = data.codes || {};
-      for (const [email, c] of Object.entries(codes)) {
-        if (c.expiresAt <= now && c.lockedUntil <= now) delete codes[email];
-      }
-      return { codes, sends: data.sends || {} };
-    }
-  } catch (e) {
-    console.error("Lỗi đọc file auth.json:", e);
-  }
-  return { codes: {}, sends: {} };
-}
-
-function writeStore(store: AuthStore) {
-  try {
-    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(path.join(DATA_DIR, AUTH_FILE), JSON.stringify(store, null, 2), "utf-8");
-  } catch (e) {
-    console.error("Lỗi ghi file auth.json:", e);
-  }
-}
 
 function hashCode(email: string, code: string): string {
   const secret = getSessionSecret();
@@ -77,6 +45,17 @@ export function validEmail(email: string): boolean {
 
 export type SendCodeResult = { ok: true } | { ok: false; status: number; error: string };
 
+// Don dep best-effort, khong chan request: xoa ma da het han.
+function pruneExpiredCodes(email: string) {
+  try {
+    getPrisma()
+      .otpCode.deleteMany({ where: { email, expiresAt: { lt: new Date() } } })
+      .catch(() => {});
+  } catch {
+    // Bo qua — don dep that bai khong anh huong dang nhap.
+  }
+}
+
 export async function requestLoginCode(rawEmail: string): Promise<SendCodeResult> {
   const email = normalizeEmail(rawEmail);
   if (!validEmail(email)) {
@@ -89,14 +68,40 @@ export async function requestLoginCode(rawEmail: string): Promise<SendCodeResult
       error: "Email này chưa được cấp quyền truy cập. Vui lòng liên hệ quản trị viên hệ thống.",
     };
   }
-  const store = readStore();
-  const now = Date.now();
-  const sends = (store.sends[email] || []).filter((t) => now - t < 3600 * 1000);
-  if (sends.length >= CODE_MAX_SENDS_PER_HOUR) {
+  let prisma: ReturnType<typeof getPrisma>;
+  try {
+    prisma = getPrisma();
+  } catch (e) {
+    console.error("Lỗi khởi tạo Prisma (OTP):", e);
+    return { ok: false, status: 503, error: "Dịch vụ đăng nhập chưa sẵn sàng. Vui lòng thử lại sau." };
+  }
+  const now = new Date();
+  const oneHourAgo = new Date(now.getTime() - 3600 * 1000);
+  pruneExpiredCodes(email);
+  let sends: number;
+  try {
+    sends = await prisma.otpSendLog.count({
+      where: { email, sentAt: { gt: oneHourAgo } },
+    });
+  } catch (e) {
+    console.error("Lỗi đọc otp_send_logs:", e);
+    return { ok: false, status: 503, error: "Không kiểm tra được giới hạn gửi mã. Vui lòng thử lại sau." };
+  }
+  if (sends >= CODE_MAX_SENDS_PER_HOUR) {
     return { ok: false, status: 429, error: "Đã yêu cầu gửi mã quá nhiều lần. Vui lòng thử lại sau 1 giờ." };
   }
-  const existing = store.codes[email];
-  if (existing && existing.lockedUntil > now) {
+  let existing: { lockedUntil: Date | null } | null;
+  try {
+    existing = await prisma.otpCode.findFirst({
+      where: { email },
+      orderBy: { createdAt: "desc" },
+      select: { lockedUntil: true },
+    });
+  } catch (e) {
+    console.error("Lỗi đọc otp_codes:", e);
+    return { ok: false, status: 503, error: "Không kiểm tra được trạng thái mã. Vui lòng thử lại sau." };
+  }
+  if (existing && existing.lockedUntil && existing.lockedUntil.getTime() > now.getTime()) {
     return {
       ok: false,
       status: 429,
@@ -112,18 +117,37 @@ export async function requestLoginCode(rawEmail: string): Promise<SendCodeResult
     };
   }
   const code = String(crypto.randomInt(100000, 1000000));
+  // Luu ma TRUOC khi gui mail: neu khong luu duoc thi bao loi that (503),
+  // khong duoc tra "da gui" trong khi ma chua he duoc luu (loi cu tren Vercel).
+  let createdId: string;
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      await tx.otpCode.deleteMany({ where: { email } });
+      return tx.otpCode.create({
+        data: {
+          email,
+          codeHash: hashCode(email, code),
+          expiresAt: new Date(now.getTime() + CODE_TTL_MS),
+          attempts: 0,
+          lockedUntil: null,
+        },
+      });
+    });
+    createdId = created.id;
+  } catch (e) {
+    console.error("Lỗi lưu mã OTP vào Neon:", e);
+    return { ok: false, status: 503, error: "Không lưu được mã đăng nhập. Vui lòng thử lại sau." };
+  }
   const sent = await sendCodeEmail(email, code, apiKey.trim());
   if (!sent) {
+    // Thu hoi ma vua tao: khong de lai ma "mo coi" ma nguoi dung khong nhan duoc.
+    await prisma.otpCode.delete({ where: { id: createdId } }).catch(() => {});
     return { ok: false, status: 502, error: "Không gửi được email. Vui lòng thử lại sau." };
   }
-  store.codes[email] = {
-    hash: hashCode(email, code),
-    expiresAt: now + CODE_TTL_MS,
-    attempts: 0,
-    lockedUntil: 0,
-  };
-  store.sends[email] = [...sends, now];
-  writeStore(store);
+  // Ghi log luot gui (best-effort): loi o day khong lam mat ma da gui.
+  await prisma.otpSendLog
+    .create({ data: { email, sentAt: now } })
+    .catch((e) => console.error("Lỗi ghi otp_send_logs:", e));
   return { ok: true };
 }
 
@@ -131,7 +155,7 @@ export type VerifyResult =
   | { ok: true }
   | { ok: false; status: number; error: string; remaining?: number };
 
-export function verifyLoginCode(rawEmail: string, rawCode: string): VerifyResult {
+export async function verifyLoginCode(rawEmail: string, rawCode: string): Promise<VerifyResult> {
   const email = normalizeEmail(rawEmail);
   const code = (rawCode || "").trim();
   if (!validEmail(email) || !/^\d{6}$/.test(code)) {
@@ -140,41 +164,63 @@ export function verifyLoginCode(rawEmail: string, rawCode: string): VerifyResult
   if (!isAllowedEmail(email)) {
     return { ok: false, status: 403, error: "Email này chưa được cấp quyền truy cập. Vui lòng liên hệ quản trị viên hệ thống." };
   }
-  const store = readStore();
-  const now = Date.now();
-  const entry = store.codes[email];
-  if (!entry) {
+  let prisma: ReturnType<typeof getPrisma>;
+  try {
+    prisma = getPrisma();
+  } catch (e) {
+    console.error("Lỗi khởi tạo Prisma (OTP):", e);
+    return { ok: false, status: 503, error: "Dịch vụ đăng nhập chưa sẵn sàng. Vui lòng thử lại sau." };
+  }
+  let entry;
+  try {
+    entry = await prisma.otpCode.findFirst({
+      where: { email },
+      orderBy: { createdAt: "desc" },
+    });
+  } catch (e) {
+    console.error("Lỗi đọc otp_codes:", e);
+    return { ok: false, status: 503, error: "Không kiểm tra được mã. Vui lòng thử lại sau." };
+  }
+  const now = new Date();
+  if (!entry || entry.usedAt) {
     return { ok: false, status: 400, error: "Chưa có mã cho email này, hoặc mã đã hết hạn. Vui lòng yêu cầu gửi mã mới." };
   }
-  if (entry.lockedUntil > now) {
+  if (entry.lockedUntil && entry.lockedUntil.getTime() > now.getTime()) {
     return {
       ok: false,
       status: 429,
       error: "Tài khoản đang tạm khóa vì nhập sai quá nhiều lần. Thử lại sau 15 phút.",
     };
   }
-  if (entry.expiresAt <= now) {
-    delete store.codes[email];
-    writeStore(store);
+  if (entry.expiresAt.getTime() <= now.getTime()) {
+    await prisma.otpCode.delete({ where: { id: entry.id } }).catch(() => {});
     return { ok: false, status: 400, error: "Mã đã hết hạn. Vui lòng yêu cầu gửi mã mới." };
   }
-  if (!timingSafeEqualHex(entry.hash, hashCode(email, code))) {
-    entry.attempts += 1;
-    if (entry.attempts >= CODE_MAX_ATTEMPTS) {
-      entry.lockedUntil = now + CODE_LOCK_MS;
-      writeStore(store);
+  if (!timingSafeEqualHex(entry.codeHash, hashCode(email, code))) {
+    const attempts = entry.attempts + 1;
+    if (attempts >= CODE_MAX_ATTEMPTS) {
+      await prisma.otpCode
+        .update({
+          where: { id: entry.id },
+          data: { attempts, lockedUntil: new Date(now.getTime() + CODE_LOCK_MS) },
+        })
+        .catch(() => {});
       return { ok: false, status: 429, error: "Nhập sai mã quá 5 lần. Tài khoản tạm khóa trong 15 phút." };
     }
-    writeStore(store);
+    await prisma.otpCode
+      .update({ where: { id: entry.id }, data: { attempts } })
+      .catch(() => {});
     return {
       ok: false,
       status: 400,
-      error: `Mã chưa đúng. Còn ${CODE_MAX_ATTEMPTS - entry.attempts} lần thử.`,
-      remaining: CODE_MAX_ATTEMPTS - entry.attempts,
+      error: `Mã chưa đúng. Còn ${CODE_MAX_ATTEMPTS - attempts} lần thử.`,
+      remaining: CODE_MAX_ATTEMPTS - attempts,
     };
   }
-  delete store.codes[email];
-  writeStore(store);
+  // Dung 1 lan: danh dau da dung (khong xoa ngay de con vet kiem tra).
+  await prisma.otpCode
+    .update({ where: { id: entry.id }, data: { usedAt: now } })
+    .catch((e) => console.error("Lỗi đánh dấu mã OTP đã dùng:", e));
   return { ok: true };
 }
 

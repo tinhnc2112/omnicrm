@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const email = String(body?.email || "");
     const code = String(body?.code || "");
-    const result = verifyLoginCode(email, code);
+    const result = await verifyLoginCode(email, code);
     if (!result.ok) {
       return NextResponse.json(
         { error: result.error, remaining: result.remaining },
