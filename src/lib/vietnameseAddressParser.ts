@@ -191,19 +191,29 @@ const PROVINCE_ALIASES: Array<[string, string]> = [
 
 function findProvince(text: string): { name: string; start: number; end: number } | null {
   const norm = stripAccents(text);
-  let best: { name: string; start: number; end: number } | null = null;
-  for (const [key, display] of PROVINCE_ALIASES) {
-    // Cho phep dung truoc ten tinh: "tinh X", "tp X", "thanh pho X"
-    const re = new RegExp(`\\b(?:tinh\\s+|tp\\.?\\s+|thanh pho\\s+)?${key.replace(/ /g, "\\s+")}\\b`, "g");
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(norm)) !== null) {
-      if (!best || m.index < best.start || (m.index === best.start && m[0].length > best.end - best.start)) {
-        best = { name: display, start: m.index, end: m.index + m[0].length };
+  // Uu tien ten tinh co tien to ro rang ("tinh X", "tp X", "thanh pho X").
+  // Ten phuong/xa co the trung ten tinh (vd phuong "Phu Tho Hoa" o HCM
+  // chua ten tinh "Phu Tho"): neu chi lay ten xuat hien som nhat thi se
+  // nhan nham tinh. Chi khi khong co tinh nao co tien to thi moi roi ve
+  // cach cu (lay ten tran xuat hien som nhat).
+  const pick = (requirePrefix: boolean) => {
+    let best: { name: string; start: number; end: number } | null = null;
+    for (const [key, display] of PROVINCE_ALIASES) {
+      const prefix = requirePrefix
+        ? "(?:tinh\\s+|tp\\.?\\s+|thanh pho\\s+)"
+        : "(?:tinh\\s+|tp\\.?\\s+|thanh pho\\s+)?";
+      const re = new RegExp(`\\b${prefix}${key.replace(/ /g, "\\s+")}\\b`, "g");
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(norm)) !== null) {
+        if (!best || m.index < best.start || (m.index === best.start && m[0].length > best.end - best.start)) {
+          best = { name: display, start: m.index, end: m.index + m[0].length };
+        }
+        break; // chi lay lan xuat hien dau tien cua moi ten
       }
-      break; // chi lay lan xuat hien dau tien cua moi ten
     }
-  }
-  return best;
+    return best;
+  };
+  return pick(true) ?? pick(false);
 }
 
 // Doan tin nhan co chua dau hieu dia chi khong (de tach phan dia chi
@@ -358,10 +368,13 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
     province = prov.name;
     working = removeSpan(working, prov);
   }
-  // Xoa sach ten tinh con sot (tin co 2 dia chi) khoi phan chi tiet
+  // Xoa sach ten tinh con sot (tin co 2 dia chi) khoi phan chi tiet.
+  // CHI xoa ten co tien to ("tinh X", "tp X", "thanh pho X"): ten tran
+  // khong tien to co the la mot phan cua ten phuong/xa (vd "Phu Tho"
+  // trong "Phu Tho Hoa") — xoa tran se pha hong ten phuong/xa do.
   for (const [key] of PROVINCE_ALIASES) {
     working = working
-      .replace(new RegExp(`\\b(?:tinh\\s+|tp\\.?\\s+|thanh pho\\s+)?${key.replace(/ /g, "\\s+")}\\b`, "gi"), " ")
+      .replace(new RegExp(`\\b(?:tinh\\s+|tp\\.?\\s+|thanh pho\\s+)${key.replace(/ /g, "\\s+")}\\b`, "gi"), " ")
       .replace(/,\s*,/g, ",")
       .replace(/^,|,$/g, "")
       .trim();
