@@ -8,7 +8,8 @@ async function findPage(pageId?: string | null) {
 }
 
 // GET /api/facebook/posts/[postId]/comments?pageId=... — bình luận của một bài viết.
-export async function GET(req: NextRequest, { params }: { params: { postId: string } }) {
+export async function GET(req: NextRequest, props: { params: Promise<{ postId: string }> }) {
+  const params = await props.params;
   try {
     const { searchParams } = new URL(req.url);
     const page = await findPage(searchParams.get("pageId"));
@@ -27,7 +28,8 @@ export async function GET(req: NextRequest, { params }: { params: { postId: stri
 
 // POST /api/facebook/posts/[postId]/comments { message, parentCommentId?, pageId? }
 // Có parentCommentId thì trả lời bình luận đó, không thì bình luận lên bài viết.
-export async function POST(req: NextRequest, { params }: { params: { postId: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ postId: string }> }) {
+  const params = await props.params;
   try {
     const body = await req.json();
     const { message, parentCommentId, pageId } = body;

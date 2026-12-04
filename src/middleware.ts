@@ -10,8 +10,55 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
+// Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
+// trinh duyet): webhook Facebook (chu ky HMAC) va Zalo incoming (secret
+// cua sidecar). Moi route /api/* con lai, ke ca /api/auth/* (dang nhap/
+// dang xuat), deu phai qua kiem tra Origin/Referer.
+const CSRF_EXEMPT = new Set(["/api/webhooks/facebook", "/api/zalo/incoming"]);
+const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+// Chuan hoa host de so sanh origin: 127.0.0.1 / ::1 / localhost la cung
+// 1 origin khi chay local. KHONG dung req.nextUrl.host — Next.js dev
+// server luon tra "localhost:3000" o do du request toi bang 127.0.0.1 hay
+// IP Tailscale (da kiem chung 04/12: Origin dung IP van bi 403 oan);
+// phai dung header Host that cua request.
+function canonicalHost(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const u = new URL(value.includes("://") ? value : `http://${value}`);
+    let name = u.hostname.toLowerCase();
+    if (name === "127.0.0.1" || name === "::1") name = "localhost";
+    return `${name}:${u.port || "80"}`;
+  } catch {
+    return null;
+  }
+}
+
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  // M3 (dot Vercel 04/12): chan CSRF — request thay doi du lieu toi /api/*
+  // phai co Origin hoac Referer cung origin voi app. Chay truoc ca kiem
+  // tra public vi /api/auth/* (dang nhap/dang xuat) cung can duoc bao ve.
+  // Extension Edge khong goi API qua HTTP (chi postMessage) nen khong anh
+  // huong; fetch tu trinh duyet luon gui Origin voi POST.
+  if (
+    pathname.startsWith("/api/") &&
+    CSRF_METHODS.has(req.method) &&
+    !CSRF_EXEMPT.has(pathname)
+  ) {
+    // So sanh Origin/Referer voi header Host that (localhost, 127.0.0.1,
+    // IP Tailscale 100.74.152.65:3000, sau nay la domain Vercel — khong
+    // hardcode). Thieu ca 2 hoac lech host deu chan.
+    const host = canonicalHost(req.headers.get("host") || req.nextUrl.host);
+    const origin = canonicalHost(req.headers.get("origin"));
+    const referer = canonicalHost(req.headers.get("referer"));
+    if (origin !== host && referer !== host) {
+      return NextResponse.json(
+        { error: "Yêu cầu bị chặn: origin không hợp lệ." },
+        { status: 403 }
+      );
+    }
+  }
   if (PUBLIC_EXACT.has(pathname) || PUBLIC_PREFIX.some((p) => pathname.startsWith(p))) {
     return NextResponse.next();
   }

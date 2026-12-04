@@ -246,6 +246,8 @@ async function handleSpxCookieAction(
     (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[3];
     (order as any).updatedAt = new Date().toISOString();
     await saveOrders(orders);
+    // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend.
+    const { raw: _rawCreated, ...createdPublic } = created as any;
     // Trả cả 2 kiểu tên trường (trackingNo/tracking_no, fee/
     // estimated_shipping_fee...) để modal chi tiết đơn (đọc kiểu API chính
     // thức) và bulkPushToCarrier (đọc trackingNo) đều nhận đúng mã + phí
@@ -254,7 +256,7 @@ async function handleSpxCookieAction(
       success: true,
       via: "cookie",
       data: {
-        ...created,
+        ...createdPublic,
         trackingNo: created.trackingNo,
         tracking_no: created.trackingNo,
         order_sn: created.orderSn,
@@ -289,7 +291,10 @@ async function handleSpxCookieAction(
       (order as any).updatedAt = new Date().toISOString();
       await saveOrders(orders);
     }
-    return NextResponse.json({ success: true, via: "cookie", data: info });
+    // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend — raw chua
+    // SDT/dia chi khach. Chi tra cac truong da map o tren.
+    const { raw: _rawTrack, ...trackPublic } = info;
+    return NextResponse.json({ success: true, via: "cookie", data: trackPublic });
   }
 
   if (action === "cancel") {
@@ -307,13 +312,16 @@ async function handleSpxCookieAction(
     // spxStatus = 8 — trả lỗi thật để app không hiện "Đã hủy" trong khi
     // vận đơn vẫn sống (store hủy đơn local nhưng giữ nguyên spxStatus
     // và báo lỗi SPX cho người dùng).
+    // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend — raw cua
+    // cancel la list_all_order (chua SDT/dia chi cua nhieu don).
+    const { raw: _rawCancel, ...cancelPublic } = result as any;
     if (result.failed && result.failed.length > 0) {
       return NextResponse.json(
         {
           success: false,
           via: "cookie",
           error: `Hủy vận đơn SPX thất bại${result.raw?.message ? `: ${result.raw.message}` : ""}. Mã vận đơn vẫn còn hiệu lực.`,
-          data: result,
+          data: cancelPublic,
         },
         { status: 502 }
       );
@@ -322,7 +330,7 @@ async function handleSpxCookieAction(
     (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[8];
     (order as any).updatedAt = new Date().toISOString();
     await saveOrders(orders);
-    return NextResponse.json({ success: true, via: "cookie", data: result });
+    return NextResponse.json({ success: true, via: "cookie", data: cancelPublic });
   }
 
   return NextResponse.json(
@@ -600,8 +608,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: "Action không hỗ trợ" }, { status: 400 });
   } catch (error: any) {
     if (error instanceof SpxApiError) {
+      // L4 (dot Vercel 04/12): khong forward debugMsg cua SPX ve frontend.
       return NextResponse.json(
-        { success: false, error: error.message, retCode: error.retCode, debugMsg: error.debugMsg },
+        { success: false, error: error.message, retCode: error.retCode },
         { status: 502 }
       );
     }

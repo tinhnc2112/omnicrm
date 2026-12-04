@@ -18,8 +18,15 @@ const nextConfig = {
   //   vao iframe trang khac); iframe in nhan srcdoc CUNG origin nen van chay.
   // - X-Content-Type-Options nosniff: chong trinh duyet doan sai MIME.
   // - Referrer-Policy: khong ro ri URL noi bo qua referer.
-  // Chua them CSP day du (can kiem thu ky vi Next.js dung inline script);
-  // lam o dot deploy Vercel.
+  // - Content-Security-Policy (dot Vercel 04/12, M2 day du): chan tai
+  //   nguyen tu origin la, chan object/embed, chan nhung app vao iframe
+  //   trang khac. Next.js dev can 'unsafe-inline' (script/style inline cua
+  //   Next) va 'unsafe-eval' (webpack HMR) nen van giu 2 gia tri nay;
+  //   gia tri CSP nam o gioi han nguon + object-src 'none' + frame-ancestors.
+  //   KHONG dung sandbox cho iframe in nhan (sandbox chan
+  //   contentWindow.print() — bai hoc audit H1); anh dai dien fbcdn can
+  //   img-src https:, video can media-src https:/blob:.
+  //   Luu y: header nay ap cho ca /api/* (chi la header, khong chan API).
   async headers() {
     return [
       {
@@ -28,6 +35,24 @@ const nextConfig = {
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          {
+            key: "Content-Security-Policy",
+            value: [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+              "style-src 'self' 'unsafe-inline'",
+              "img-src 'self' data: https: blob:",
+              "font-src 'self' data:",
+              "connect-src 'self' https: wss:",
+              "media-src 'self' https: blob: data:",
+              "frame-src 'self'",
+              "worker-src 'self' blob:",
+              "object-src 'none'",
+              "base-uri 'self'",
+              "form-action 'self'",
+              "frame-ancestors 'self'",
+            ].join("; "),
+          },
         ],
       },
     ];

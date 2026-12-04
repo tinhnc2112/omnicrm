@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
 import { verifyLoginCode } from "@/lib/auth";
 import { signSession, SESSION_COOKIE, SESSION_DAYS } from "@/lib/authToken";
+import { getPrisma } from "@/lib/prisma";
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,6 +23,31 @@ export async function POST(req: NextRequest) {
           error:
             "Lỗi cấu hình hệ thống. Vui lòng liên hệ quản trị viên hệ thống.",
         },
+        { status: 503 }
+      );
+    }
+    // M1 (dot Vercel 04/12): ghi phien vao bang Neon `sessions` de thu hoi
+    // duoc khi dang xuat (chi luu SHA-256 cua token, khong luu token tran).
+    // Ghi that bai thi khong cap cookie — phien khong co trong DB se bi
+    // verifySession tu choi ngay (fail closed), nen khong duoc cap phien
+    // "mo coi" khong thu hoi duoc.
+    try {
+      const prisma = getPrisma();
+      await prisma.session.create({
+        data: {
+          tokenHash: crypto.createHash("sha256").update(token).digest("hex"),
+          email: email.trim().toLowerCase(),
+          expiresAt: new Date(Date.now() + SESSION_DAYS * 24 * 3600 * 1000),
+        },
+      });
+      // Don dep best-effort: xoa phien da het han, khong chan dang nhap.
+      prisma.session
+        .deleteMany({ where: { expiresAt: { lt: new Date() } } })
+        .catch(() => {});
+    } catch (e) {
+      console.error("Lỗi ghi phiên đăng nhập vào Neon:", e);
+      return NextResponse.json(
+        { error: "Không tạo được phiên đăng nhập. Vui lòng thử lại sau." },
         { status: 503 }
       );
     }

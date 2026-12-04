@@ -166,10 +166,8 @@ async function buildLabelHtml(input: {
   );
 }
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: { orderId: string } }
-) {
+export async function GET(_req: NextRequest, props: { params: Promise<{ orderId: string }> }) {
+  const params = await props.params;
   try {
     const orderId = params.orderId;
     let trackingCode = "";
@@ -304,10 +302,8 @@ export async function GET(
   }
 }
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: { orderId: string } }
-) {
+export async function POST(req: NextRequest, props: { params: Promise<{ orderId: string }> }) {
+  const params = await props.params;
   try {
     const body = await req.json().catch(() => ({}));
     if (body?.action !== "record-print") {

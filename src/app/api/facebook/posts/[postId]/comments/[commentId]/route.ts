@@ -10,8 +10,9 @@ async function findPage(pageId?: string | null) {
 // POST /api/facebook/posts/[postId]/comments/[commentId] { action: 'hide' | 'unhide' | 'like', pageId? }
 export async function POST(
   req: NextRequest,
-  { params }: { params: { postId: string; commentId: string } }
+  props: { params: Promise<{ postId: string; commentId: string }> }
 ) {
+  const params = await props.params;
   try {
     const body = await req.json();
     const { action, pageId } = body;

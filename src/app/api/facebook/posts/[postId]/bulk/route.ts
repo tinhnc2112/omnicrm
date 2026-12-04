@@ -23,7 +23,8 @@ function extractPhones(text?: string): string[] {
 // action: hide_all | hide_phones | download_phones | download_comments | count_phones
 // Các thao tác đọc/ẩn bình luận cần quyền pages_read_user_content trên token;
 // nếu token chưa có quyền, Meta trả lỗi và route trả lỗi đó về cho giao diện.
-export async function POST(req: NextRequest, { params }: { params: { postId: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ postId: string }> }) {
+  const params = await props.params;
   try {
     const body = await req.json();
     const { action, pageId } = body || {};

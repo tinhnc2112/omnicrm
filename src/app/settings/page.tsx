@@ -166,7 +166,14 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
-    fetch("/api/carriers")
+    // L10 (dot Vercel 04/12): route /api/carriers khong ton tai (404) —
+    // doc trang thai SPX qua action "status" cua /api/spx (tra
+    // publicSpxConfig(), cung dang { configured, maskedUserCode }).
+    fetch("/api/spx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "status" }),
+    })
       .then((r) => r.json())
       .then((j) => {
         if (j?.data?.spx) setSpxStatus(j.data.spx);
