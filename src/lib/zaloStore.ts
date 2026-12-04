@@ -10,6 +10,7 @@ import {
   extractPhonesFromText,
   parseVietnameseAddress,
 } from "./vietnameseAddressParser";
+import { maybeCreateOrderFromPhone } from "./autoOrderFromPhone";
 import { getPrisma } from "./prisma";
 
 export interface ZaloIncomingEvent {
@@ -290,6 +291,20 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
         update: {},
       });
     }
+  }
+
+  // Tu tao don khi khach gui SDT (chi tin moi that — ham tu chan tin cu
+  // qua moc thoi gian, de dong bo lich su khong sinh don oat).
+  if (!isSelf && phones.length > 0) {
+    await maybeCreateOrderFromPhone({
+      customerId,
+      customerName: customer.name,
+      phoneRaw: phones[0],
+      conversationId,
+      channelId: "zalo-personal",
+      messageCreatedAt: msgTime,
+      source: "zalo",
+    });
   }
 
   return { conversationId, customerId, messageId: newMessage.id };

@@ -51,6 +51,24 @@ export function extractPhonesFromText(text: string): string[] {
   return uniquePhones;
 }
 
+/**
+ * Chuan hoa SDT VN ve dang 0XXXXXXXXX (10 so, dau 03/05/07/08/09).
+ * Chap nhan +84 / 0084 / 0, dau cach / cham / gach noi giua cac so.
+ * Tra ve null neu khong phai SDT di dong VN hop le.
+ * (extractPhonesFromText chi cat chuoi tho — co the con dau cham/gach noi;
+ * ham nay loai het ky tu khong phai so truoc khi kiem tra.)
+ */
+export function normalizeVietnamesePhone(raw: string): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, "");
+  let n = digits;
+  if (n.startsWith("0084")) n = n.slice(4);
+  else if (n.startsWith("84")) n = n.slice(2);
+  if (!n.startsWith("0")) n = "0" + n;
+  if (!/^0[35789]\d{8}$/.test(n)) return null;
+  return n;
+}
+
 export interface ParsedAddress {
   original: string;
   detail: string;

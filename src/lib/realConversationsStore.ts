@@ -5,6 +5,7 @@
 // createdAt tong hop tu luc import (thu tu dung nho seq).
 import { Conversation, Customer, Message, MessageAttachment, TelecomCarrier } from "@/types";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "./vietnameseAddressParser";
+import { maybeCreateOrderFromPhone } from "./autoOrderFromPhone";
 import { metaClient } from "./metaFacebookClient";
 import { getFbWebhookConfig, getAllConnectedPages } from "./webhookConfig";
 import { getPrisma } from "./prisma";
@@ -587,6 +588,20 @@ export async function handleIncomingWebhookMessage(event: {
     }
   }
 
+  // Tu tao don khi khach gui SDT (chi tin moi that — ham tu chan tin cu
+  // qua moc thoi gian, de backfill/dong bo lich su khong sinh don oat).
+  if (phones.length > 0) {
+    await maybeCreateOrderFromPhone({
+      customerId,
+      customerName: customer.name,
+      phoneRaw: phones[0],
+      conversationId,
+      pageId: event.pageId,
+      messageCreatedAt: msgTime,
+      source: "facebook",
+    });
+  }
+
   return { conversationId, customerId, messageId: newMessage.id };
 }
 
@@ -893,6 +908,24 @@ async function mergeRawConversation(
       }
       if (Object.keys(custPatch).length > 0) {
         customer = await prisma.customer.update({ where: { id: customerId }, data: custPatch });
+      }
+    }
+
+    // Tu tao don khi khach gui SDT (chi tin moi that — ham tu chan tin cu
+    // qua moc thoi gian, de backfill/dong bo lich su khong sinh don oat).
+    if (!isFromPage && phones.length > 0) {
+      const autoRes = await maybeCreateOrderFromPhone({
+        customerId,
+        customerName: customer.name,
+        phoneRaw: phones[0],
+        conversationId,
+        pageId: page.pageId,
+        pageName: page.pageName,
+        messageCreatedAt: createdAt,
+        source: "facebook",
+      });
+      if (!autoRes.created && autoRes.reason && autoRes.reason !== "old-message") {
+        console.log(`[auto-order] khong tao don tu tin ${msgId}: ${autoRes.reason}`);
       }
     }
   }
