@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { ExternalLink } from "lucide-react";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { platformOfChannelId } from "@/components/ChannelIcon";
 
 interface CustomerAvatarProps {
   name: string;
@@ -67,12 +68,18 @@ export function CustomerAvatar({
 }: CustomerAvatarProps) {
   const cleanName = name || "Khách Hàng Facebook";
   const initials = useMemo(() => getInitials(cleanName), [cleanName]);
-  const gradientClass = useMemo(() => getGradientForName(cleanName), [cleanName]);
+  const initialsSize = sizeClassName.includes("w-6") || sizeClassName.includes("w-7") ? "text-[10px]" : "text-xs";
 
-  // Kiểm tra xem avatar có phải là ảnh thực từ Facebook CDN (fbcdn / scontent) không
+  // Kiểm tra xem avatar có phải là ảnh thực không: ảnh Facebook CDN
+  // (fbcdn / scontent) hoặc ảnh đại diện qua graph.facebook.com/picture
+  // (trình duyệt tự theo redirect sang fbcdn khi tải), hoặc ảnh Zalo CDN
+  // (zadn.vn). Loại trừ ảnh chữ cái tạm (ui-avatars) và ảnh bóng xám mặc định.
   const isRealPhoto = Boolean(
     avatar &&
-      (avatar.includes("fbcdn.net") || avatar.includes("scontent")) &&
+      (avatar.includes("fbcdn.net") ||
+        avatar.includes("scontent") ||
+        avatar.includes("graph.facebook.com") ||
+        avatar.includes("zadn.vn")) &&
       !avatar.includes("ui-avatars.com") &&
       !avatar.includes("84628273_176159830277856") // Loại bỏ ảnh bóng xám mặc định
   );
@@ -153,7 +160,7 @@ export function CustomerAvatar({
           />
         ) : (
           <div
-            className={`w-full h-full bg-gradient-to-tr ${gradientClass} flex items-center justify-center text-white font-semibold text-xs tracking-wider select-none`}
+            className={`w-full h-full bg-[#F5F5F7] flex items-center justify-center text-[#1877F2] font-medium ${initialsSize} select-none leading-none translate-y-[1px]`}
           >
             {initials}
           </div>
@@ -167,14 +174,23 @@ export function CustomerAvatar({
         )}
       </div>
 
-      {/* Messenger Indicator Badge */}
-      {showBadge && (
-        <span
-          className={`absolute -bottom-0.5 -right-0.5 ${iconSizeClassName} rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold border-2 border-white shadow-2xs pointer-events-none`}
-        >
-          {badgeContent}
-        </span>
-      )}
+      {/* Huy hieu kenh nho goc duoi phai: Zalo = chu Z nen xanh duong,
+          Facebook = chu f nen xanh Facebook, mac dinh la f. */}
+      {showBadge &&
+        (() => {
+          const platform = platformOfChannelId(channelId);
+          const isZalo = platform === "ZALO";
+          const isTiktok = platform === "TIKTOK";
+          return (
+            <span
+              className={`absolute -bottom-0.5 -right-0.5 ${iconSizeClassName} rounded-full ${
+                isZalo ? "bg-[#0068FF]" : isTiktok ? "bg-black" : "bg-[#1877F2]"
+              } text-white flex items-center justify-center text-[10px] font-bold border-2 border-white shadow-2xs pointer-events-none`}
+            >
+              {isZalo ? "Z" : isTiktok ? "t" : "f"}
+            </span>
+          );
+        })()}
     </div>
   );
 }

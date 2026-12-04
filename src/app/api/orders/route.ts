@@ -1,9 +1,111 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getOrders, saveOrders, getProducts, saveProducts } from "@/lib/dataStorage";
-import { Order, OrderStatus } from "@/types";
+import { getOrders } from "@/lib/dataStorage";
+import { getPrisma } from "@/lib/prisma";
+import { toOrder } from "@/lib/mappers";
+import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
+import { OrderStatus } from "@/types";
+
+// Danh sach truong hop le duoc phep sua qua PATCH (Chong Mass Assignment)
+const ALLOWED_UPDATE_FIELDS = new Set([
+  "status",
+  "carrierProvider",
+  "carrier",
+  "customerName",
+  "customerPhone",
+  "customerAddress",
+  "printNote",
+  "internalNote",
+  "items",
+  "shippingFee",
+  "discount",
+  "totalAmount",
+  "codAmount",
+  "paymentMethod",
+  "assignedSale",
+  "warehouseId",
+  "warehouseName",
+  "isPaid",
+]);
+
+const CANCELLED_OR_RETURNED = new Set(["CANCELLED", "RETURNED"]);
+
+/** Tru ton kho trong 1 transaction: tru availableStock, cong shippingStock. */
+async function deductInventoryTx(tx: any, orderItems: any[], warehouseId: string) {
+  for (const item of orderItems || []) {
+    const qty = Math.max(1, Number(item.quantity) || 1);
+    const productId = item.productId;
+    if (!productId) continue;
+    // Tim bien the (neu co) de tru dung dong ton kho.
+    const variantId = item.variantId || null;
+    const inv = await tx.productInventory.findFirst({
+      where: { productId, variantId, warehouseId },
+    });
+    const target = inv
+      ? inv
+      : await tx.productInventory.findFirst({
+          where: { productId },
+          orderBy: { warehouseId: "asc" },
+        });
+    if (!target) continue;
+    const prod = await tx.product.findUnique({
+      where: { id: productId },
+      select: { allowNegativeStock: true },
+    });
+    const nextAvailable = (target.availableStock ?? 0) - qty;
+    if (nextAvailable < 0 && !prod?.allowNegativeStock) {
+      // Khong cho am ton (tru khi san pham cho phep): giu 0, van cong shippingStock.
+      await tx.productInventory.update({
+        where: { id: target.id },
+        data: { availableStock: 0 },
+      });
+    } else {
+      await tx.productInventory.update({
+        where: { id: target.id },
+        data: { availableStock: nextAvailable },
+      });
+    }
+    await tx.product.update({
+      where: { id: productId },
+      data: { shippingStock: { increment: qty } },
+    });
+  }
+}
+
+/** Hoan ton kho trong 1 transaction: cong availableStock, tru shippingStock. */
+async function restoreInventoryTx(tx: any, orderItems: any[], warehouseId: string) {
+  for (const item of orderItems || []) {
+    const qty = Math.max(1, Number(item.quantity) || 1);
+    const productId = item.productId;
+    if (!productId) continue;
+    const variantId = item.variantId || null;
+    const inv = await tx.productInventory.findFirst({
+      where: { productId, variantId, warehouseId },
+    });
+    const target = inv
+      ? inv
+      : await tx.productInventory.findFirst({
+          where: { productId },
+          orderBy: { warehouseId: "asc" },
+        });
+    if (!target) continue;
+    await tx.productInventory.update({
+      where: { id: target.id },
+      data: { availableStock: { increment: qty } },
+    });
+    await tx.product.update({
+      where: { id: productId },
+      data: { shippingStock: { decrement: qty } },
+    });
+    // shippingStock khong am.
+    await tx.product.updateMany({
+      where: { id: productId, shippingStock: { lt: 0 } },
+      data: { shippingStock: 0 },
+    });
+  }
+}
 
 export async function GET() {
-  const orders = getOrders();
+  const orders = await getOrders();
   return NextResponse.json({ success: true, data: orders });
 }
 
@@ -15,6 +117,7 @@ export async function POST(req: NextRequest) {
       customerName,
       customerPhone,
       customerAddress,
+      customerAvatar,
       items,
       shippingFee,
       discount,
@@ -27,86 +130,215 @@ export async function POST(req: NextRequest) {
       channelName,
       pageId,
       pageName,
+      tags,
     } = body;
 
     const finalCustomerName = customerName && customerName.trim() ? customerName.trim() : "Khách Facebook";
     const rawPageId = pageId || (channelId ? channelId.replace(/^fb_/, "") : "");
     const finalPageName = pageName || channelName || "Fanpage Facebook";
-
-    const currentOrders = getOrders();
     const orderItems = Array.isArray(items) ? items : [];
 
-    // Tính tổng tiền hàng
-    const totalAmount = orderItems.reduce(
-      (sum: number, it: any) => sum + (Number(it.price || it.unitPrice || it.totalPrice) || 0) * (Number(it.quantity) || 1),
-      0
+    const totalAmount = Math.max(
+      0,
+      orderItems.reduce(
+        (sum: number, it: any) =>
+          sum + Math.max(0, Number(it.price || it.unitPrice || it.totalPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
+        0
+      )
     );
-    const ship = Number(shippingFee) || 0;
-    const disc = Number(discount) || 0;
+    const ship = Math.max(0, Number(shippingFee) || 0);
+    const disc = Math.max(0, Number(discount) || 0);
     const codAmount = Math.max(0, totalAmount + ship - disc);
 
-    const orderCount = currentOrders.length + 1;
-    const orderCode = `DH-${1000 + orderCount}`;
+    const prisma = getPrisma();
 
-    const newOrder: Order = {
-      id: `order_${Date.now()}`,
-      orderCode,
-      channelId: channelId || (rawPageId ? `fb_${rawPageId}` : "fb_connected_page"),
-      channelName: finalPageName,
-      pageId: rawPageId,
-      pageName: finalPageName,
-      customerId: customerId || `cust_${Date.now()}`,
-      customerName: finalCustomerName,
-      customerPhone: customerPhone ? customerPhone.trim() : "",
-      customerAddress: customerAddress ? customerAddress.trim() : "",
-      warehouseId: warehouseId || "wh_default",
-      warehouseName: "Kho Tổng",
-      items: orderItems,
-      totalAmount,
-      shippingFee: ship,
-      discount: disc,
-      codAmount,
-      isPaid: false,
-      paymentMethod: paymentMethod || "COD",
-      status: "NEW",
-      carrierProvider: carrierProvider || "GHN",
-      assignedSale: "Sale Trực Tuyến",
-      internalNote: internalNote || "",
-      printNote: printNote || "",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    currentOrders.unshift(newOrder);
-    saveOrders(currentOrders);
-
-    // Trừ tồn kho sản phẩm tương ứng an toàn
-    const products = getProducts();
-    let productsUpdated = false;
-    for (const item of orderItems) {
-      const prod = products.find((p) => p.id === item.productId || p.sku === item.sku);
-      if (prod) {
-        if (typeof prod.availableStock === "number") {
-          prod.availableStock = Math.max(0, prod.availableStock - (Number(item.quantity) || 1));
-          productsUpdated = true;
-        }
-        if (typeof prod.shippingStock === "number") {
-          prod.shippingStock = (prod.shippingStock || 0) + (Number(item.quantity) || 1);
-          productsUpdated = true;
-        }
-        const prodAny = prod as any;
-        if (Array.isArray(prodAny.inventory) && prodAny.inventory[0]) {
-          prodAny.inventory[0].availableStock = Math.max(0, (prodAny.inventory[0].availableStock || 0) - (Number(item.quantity) || 1));
-          prodAny.inventory[0].shippingStock = (prodAny.inventory[0].shippingStock || 0) + (Number(item.quantity) || 1);
-          productsUpdated = true;
+    // Kiem tra productId/variantId co that trong Neon truoc khi tao don —
+    // bao loi ro ten san pham thay vi loi Prisma FK tho
+    // ("order_items_productId_fkey"). Don co bien the tung bi gui
+    // productId ghep "prodId_variantId" nen can chan o day.
+    if (orderItems.length > 0) {
+      const missingId = orderItems.find((it: any) => !it.productId);
+      if (missingId) {
+        return NextResponse.json(
+          { error: `Dòng sản phẩm "${missingId.productName || "không tên"}" thiếu mã sản phẩm, vui lòng chọn lại sản phẩm.` },
+          { status: 400 }
+        );
+      }
+      const prodIds = [...new Set(orderItems.map((it: any) => String(it.productId)))];
+      const existingProds = await prisma.product.findMany({
+        where: { id: { in: prodIds } },
+        select: { id: true },
+      });
+      const existingProdIds = new Set(existingProds.map((p) => p.id));
+      const badProd = orderItems.find((it: any) => !existingProdIds.has(String(it.productId)));
+      if (badProd) {
+        return NextResponse.json(
+          { error: `Sản phẩm "${badProd.productName || badProd.productId}" không còn trong danh mục, vui lòng chọn lại sản phẩm.` },
+          { status: 400 }
+        );
+      }
+      const varIds = [
+        ...new Set(orderItems.map((it: any) => it.variantId).filter(Boolean).map(String)),
+      ];
+      if (varIds.length > 0) {
+        const existingVars = await prisma.productVariant.findMany({
+          where: { id: { in: varIds } },
+          select: { id: true },
+        });
+        const existingVarIds = new Set(existingVars.map((v) => v.id));
+        const badVar = orderItems.find(
+          (it: any) => it.variantId && !existingVarIds.has(String(it.variantId))
+        );
+        if (badVar) {
+          return NextResponse.json(
+            { error: `Phiên bản "${badVar.productName || badVar.variantId}" không còn trong danh mục, vui lòng chọn lại sản phẩm.` },
+            { status: 400 }
+          );
         }
       }
     }
-    if (productsUpdated) {
-      saveProducts(products);
+
+    // Kho mac dinh: uu tien warehouseId gui len (map id legacy wh_default /
+    // wh_kinh_mon ve kho mac dinh), roi moi den kho mac dinh, kho dau tien.
+    const LEGACY_WH = new Set(["wh_default", "wh_kinh_mon"]);
+    let finalWarehouseId = "";
+    if (warehouseId && !LEGACY_WH.has(warehouseId)) {
+      const wh = await prisma.warehouse.findUnique({ where: { id: warehouseId } });
+      if (wh) finalWarehouseId = wh.id;
+    }
+    if (!finalWarehouseId) {
+      const defWh = await prisma.warehouse.findFirst({ where: { isDefault: true } });
+      if (defWh) finalWarehouseId = defWh.id;
+    }
+    if (!finalWarehouseId) {
+      const firstWh = await prisma.warehouse.findFirst();
+      if (firstWh) finalWarehouseId = firstWh.id;
+    }
+    if (!finalWarehouseId) {
+      return NextResponse.json({ error: "Chưa có kho hàng nào." }, { status: 400 });
+    }
+    // Kênh: KHÔNG tự tạo kênh placeholder (trước đây fallback
+    // "fb_connected_page" + upsert đã sinh kênh ảo "Fanpage Facebook").
+    // Chỉ dùng kênh đã có trong Neon: ưu tiên kênh được gửi lên (phải còn
+    // đang kết nối), nếu không có thì dùng Trang Facebook chính đang kết
+    // nối (isCombined — Trang gộp mặc định, vd Gia vị Kinh Môn). Không có
+    // Trang nào đang kết nối thì báo lỗi thay vì tạo kênh ảo.
+    const requestedChannelId =
+      channelId || (rawPageId ? `fb_${rawPageId}` : "");
+    let channelRow = requestedChannelId
+      ? await prisma.channel.findUnique({ where: { id: requestedChannelId } })
+      : null;
+    if (channelRow && !channelRow.isConnected) channelRow = null;
+    if (!channelRow) {
+      channelRow = await prisma.channel.findFirst({
+        where: { type: "FACEBOOK_PAGE", isConnected: true },
+        orderBy: [{ isCombined: "desc" }, { createdAt: "asc" }],
+      });
+    }
+    if (!channelRow) {
+      return NextResponse.json(
+        { error: "Không xác định được kênh bán hàng, vui lòng chọn Trang trước khi tạo đơn." },
+        { status: 400 }
+      );
+    }
+    const finalChannelId = channelRow.id;
+
+    // Khach: dung khach co san neu co, khong thi tao placeholder (de don
+    // khong tro toi customerId khong ton tai — FK Order.customerId).
+    let finalCustomerId = customerId || `cust_${Date.now()}`;
+    const existingCustomer = await prisma.customer.findUnique({
+      where: { id: finalCustomerId },
+    });
+    if (!existingCustomer) {
+      await prisma.customer.create({
+        data: {
+          id: finalCustomerId,
+          name: finalCustomerName,
+          phone: customerPhone ? customerPhone.trim() : null,
+          avatar: customerAvatar || "",
+          province: "",
+          district: "",
+          ward: "",
+          detailAddress: customerAddress ? customerAddress.trim() : "",
+          fullAddress: customerAddress ? customerAddress.trim() : null,
+          totalOrders: 0,
+          totalSpent: 0,
+          returnRate: 0,
+          isBlacklisted: false,
+        },
+      });
     }
 
-    return NextResponse.json({ success: true, data: newOrder });
+    // Ma don chay tu 0001: lay so lon nhat hien co trong DB.
+    // Postgres khong so sanh chuoi so dung thu tu so hoc — dem bang max
+    // tren tat ca code so (don it nen doc het code la duoc).
+    const allCodes = await prisma.order.findMany({ select: { code: true } });
+    let maxNum = 0;
+    for (const r of allCodes) {
+      const n = /^\d+$/.test(r.code || "") ? parseInt(r.code, 10) : 0;
+      if (n > maxNum) maxNum = n;
+    }
+    const orderCode = String(maxNum + 1).padStart(4, "0");
+
+    // Tao don + tru kho trong 1 transaction.
+    const created = await prisma.$transaction(async (tx: any) => {
+      const order = await tx.order.create({
+        data: {
+          id: `order_${Date.now()}`,
+          code: orderCode,
+          customerId: finalCustomerId,
+          channelId: finalChannelId,
+          warehouseId: finalWarehouseId,
+          assignedSaleName: "Sale Trực Tuyến",
+          status: "NEW",
+          paymentMethod: paymentMethod === "BANK_TRANSFER" ? "BANK_TRANSFER" : "COD",
+          isFreeShipping: false,
+          isPaid: false,
+          subtotal: totalAmount,
+          shippingFee: ship,
+          discount: disc,
+          totalAmount,
+          codAmount,
+          customerName: finalCustomerName,
+          customerPhone: customerPhone ? customerPhone.trim() : "",
+          shippingProvince: "",
+          shippingDistrict: "",
+          shippingWard: "",
+          shippingAddress: customerAddress ? customerAddress.trim() : "",
+          fullAddress: customerAddress ? customerAddress.trim() : "",
+          internalNote: internalNote || null,
+          printNote: printNote || null,
+          // Don moi chua day DVVC thi KHONG gan hang mac dinh nua (truoc
+          // day mac dinh GHN nen moi lan luu don deu hien GHN). Hang VC
+          // chi duoc gan khi day don (bulkPushToCarrier / tao van don SPX).
+          carrierProvider: carrierProvider || null,
+          tags: Array.isArray(tags) ? tags.map((t: any) => String(t).trim()).filter(Boolean) : [],
+          pageId: rawPageId || null,
+          pageName: finalPageName,
+          customerAddress: customerAddress ? customerAddress.trim() : null,
+          items: {
+            create: orderItems.map((it: any) => ({
+              id: it.id || undefined,
+              productId: it.productId,
+              variantId: it.variantId || null,
+              productName: it.productName || "",
+              sku: it.sku || "",
+              quantity: Math.max(1, Number(it.quantity) || 1),
+              unitPrice: Number(it.unitPrice ?? it.price ?? 0) || 0,
+              discount: Number(it.discount) || 0,
+              totalPrice:
+                (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
+              weightGrams: Number(it.weightGrams) || 0,
+            })),
+          },
+        },
+        include: { items: true, customer: true, channel: true, warehouse: true },
+      });
+      await deductInventoryTx(tx, orderItems, finalWarehouseId);
+      return order;
+    });
+
+    return NextResponse.json({ success: true, data: toOrder(created) });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
@@ -115,22 +347,7 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
-    const {
-      orderIds,
-      orderId,
-      status,
-      carrier,
-      customerName,
-      customerPhone,
-      customerAddress,
-      printNote,
-      internalNote,
-      items,
-      shippingFee,
-      discount,
-      totalAmount,
-      codAmount,
-    } = body;
+    const { orderIds, orderId } = body;
 
     const targetIds = Array.isArray(orderIds) && orderIds.length > 0 ? orderIds : orderId ? [orderId] : [];
 
@@ -138,21 +355,143 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Chưa chọn đơn hàng" }, { status: 400 });
     }
 
-    const currentOrders = getOrders();
-    for (const o of currentOrders) {
-      if (targetIds.includes(o.id)) {
-        // Cập nhật tất cả các trường được gửi lên
-        Object.keys(body).forEach((key) => {
-          if (key !== "orderId" && key !== "orderIds") {
-            (o as any)[key] = body[key];
-          }
-        });
-        o.updatedAt = new Date().toISOString();
+    const prisma = getPrisma();
+    const currentOrders = await getOrders();
+    const isPush = !!body.carrier;
+    const pushed: Array<{ orderId: string; code: string }> = [];
+    const blocked: Array<{
+      orderId: string;
+      code: string;
+      missing: string[];
+      missingLabels: string[];
+    }> = [];
+    const orderCodeOf = (o: any) => o.code || o.orderCode || o.id;
+
+    // Day don sang DVVC: chi day don du SDT + dia chi + san pham.
+    if (isPush) {
+      for (const o of currentOrders) {
+        if (!targetIds.includes(o.id)) continue;
+        const check = validateOrderForCarrier(o);
+        if (!check.ok) {
+          blocked.push({
+            orderId: o.id,
+            code: orderCodeOf(o),
+            missing: check.missing,
+            missingLabels: check.missingLabels,
+          });
+        }
       }
     }
 
-    saveOrders(currentOrders);
-    return NextResponse.json({ success: true, count: targetIds.length });
+    const toUpdate = currentOrders.filter(
+      (o) => targetIds.includes(o.id) && !blocked.some((b) => b.orderId === o.id)
+    );
+
+    // Cap nhat tung don trong 1 transaction chung (doi trang thai + hoan/tru kho).
+    await prisma.$transaction(async (tx: any) => {
+      for (const o of toUpdate) {
+        const oldStatus = o.status;
+        const newStatus = body.status as OrderStatus | undefined;
+
+        if (newStatus && newStatus !== oldStatus) {
+          if (!CANCELLED_OR_RETURNED.has(oldStatus) && CANCELLED_OR_RETURNED.has(newStatus)) {
+            await restoreInventoryTx(tx, o.items, o.warehouseId);
+          } else if (CANCELLED_OR_RETURNED.has(oldStatus) && !CANCELLED_OR_RETURNED.has(newStatus)) {
+            await deductInventoryTx(tx, o.items, o.warehouseId);
+          }
+        }
+
+        const patch: any = {};
+        Object.keys(body).forEach((key) => {
+          if (ALLOWED_UPDATE_FIELDS.has(key)) patch[key] = body[key];
+        });
+        // Map ten truong JSON -> Prisma.
+        const data: any = {};
+        if (patch.status !== undefined) data.status = patch.status;
+        if (patch.carrierProvider !== undefined)
+          // "" cung coi nhu xoa hang (ve null) — client gui "" khi muon
+          // de trong cot VC; Prisma enum khong nhan "" nen phai doi null.
+          data.carrierProvider = patch.carrierProvider || null;
+        // bulkPushToCarrier gui "carrier" (khong phai "carrierProvider"):
+        // phai map sang carrierProvider thi hang anh chon moi luu vao DB
+        // (truoc day bi bo qua, don giu nguyen GHN mac dinh luc tao).
+        else if (patch.carrier !== undefined) data.carrierProvider = patch.carrier;
+        if (patch.customerName !== undefined) data.customerName = patch.customerName;
+        if (patch.customerPhone !== undefined) data.customerPhone = patch.customerPhone;
+        if (patch.customerAddress !== undefined) {
+          data.customerAddress = patch.customerAddress;
+          data.shippingAddress = patch.customerAddress;
+        }
+        if (patch.printNote !== undefined) data.printNote = patch.printNote;
+        if (patch.internalNote !== undefined) data.internalNote = patch.internalNote;
+        if (patch.shippingFee !== undefined) data.shippingFee = Number(patch.shippingFee) || 0;
+        if (patch.discount !== undefined) data.discount = Number(patch.discount) || 0;
+        if (patch.totalAmount !== undefined) data.totalAmount = Number(patch.totalAmount) || 0;
+        if (patch.codAmount !== undefined) data.codAmount = Number(patch.codAmount) || 0;
+        if (patch.paymentMethod !== undefined) data.paymentMethod = patch.paymentMethod;
+        if (patch.assignedSale !== undefined) data.assignedSaleName = patch.assignedSale;
+        if (patch.warehouseId !== undefined) data.warehouseId = patch.warehouseId;
+        if (patch.isPaid !== undefined) data.isPaid = !!patch.isPaid;
+        // items: thay toan bo chi tiet don (chi khi body gui items).
+        if (Array.isArray(patch.items)) {
+          await tx.orderItem.deleteMany({ where: { orderId: o.id } });
+          for (const it of patch.items) {
+            await tx.orderItem.create({
+              data: {
+                orderId: o.id,
+                productId: it.productId,
+                variantId: it.variantId || null,
+                productName: it.productName || "",
+                sku: it.sku || "",
+                quantity: Math.max(1, Number(it.quantity) || 1),
+                unitPrice: Number(it.unitPrice ?? it.price ?? 0) || 0,
+                discount: Number(it.discount) || 0,
+                totalPrice:
+                  (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
+                weightGrams: Number(it.weightGrams) || 0,
+              },
+            });
+          }
+          // Tinh lai subtotal/totalAmount khi doi items (giu shippingFee/discount hien tai).
+          const itemsTotal = patch.items.reduce(
+            (s: number, it: any) =>
+              s + (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
+            0
+          );
+          data.subtotal = itemsTotal;
+          const shipFee = patch.shippingFee !== undefined ? Number(patch.shippingFee) || 0 : Number(o.shippingFee) || 0;
+          const disc = patch.discount !== undefined ? Number(patch.discount) || 0 : Number(o.discount) || 0;
+          data.totalAmount = Math.max(0, itemsTotal + shipFee - disc);
+          data.codAmount = data.totalAmount;
+        }
+        if (Object.keys(data).length > 0) {
+          await tx.order.update({ where: { id: o.id }, data });
+        }
+        if (isPush) pushed.push({ orderId: o.id, code: orderCodeOf(o) });
+        // Doi trang thai sang WAITING_SHIPPER khi day don thanh cong.
+        if (isPush && data.status === undefined) {
+          await tx.order.update({
+            where: { id: o.id },
+            data: { status: "WAITING_SHIPPER" },
+          });
+        }
+      }
+    });
+
+    if (isPush) {
+      for (const id of targetIds) {
+        if (!currentOrders.some((o: any) => o.id === id)) {
+          blocked.push({
+            orderId: id,
+            code: id,
+            missing: ["not-found"],
+            missingLabels: ["Không tìm thấy đơn"],
+          });
+        }
+      }
+      return NextResponse.json({ success: true, count: pushed.length, pushed, blocked });
+    }
+    return NextResponse.json({ success: true, count: toUpdate.length });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
@@ -167,11 +506,32 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Thiếu ID đơn hàng" }, { status: 400 });
     }
 
-    const currentOrders = getOrders();
-    const filtered = currentOrders.filter((o) => o.id !== id);
-    saveOrders(filtered);
+    const prisma = getPrisma();
+    const target = await prisma.order.findUnique({
+      where: { id },
+      include: { items: true },
+    });
+    if (!target) {
+      return NextResponse.json({ error: "Không tìm thấy đơn hàng" }, { status: 404 });
+    }
 
-    return NextResponse.json({ success: true, message: "Đã xóa đơn hàng" });
+    // Xoa don + hoan kho (neu don chua huy/hoan) trong 1 transaction.
+    await prisma.$transaction(async (tx: any) => {
+      if (!CANCELLED_OR_RETURNED.has(target.status)) {
+        await restoreInventoryTx(
+          tx,
+          target.items.map((it: any) => ({
+            productId: it.productId,
+            variantId: it.variantId,
+            quantity: it.quantity,
+          })),
+          target.warehouseId
+        );
+      }
+      await tx.order.delete({ where: { id } });
+    });
+
+    return NextResponse.json({ success: true, message: "Đã xóa đơn hàng và hoàn tồn kho" });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }

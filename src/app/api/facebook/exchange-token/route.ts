@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addOrUpdateConnectedPage } from "@/lib/webhookConfig";
 
-const DEFAULT_APP_ID = "1464713635679184";
+const DEFAULT_APP_ID = "1166854845794207";
 
 export async function POST(req: NextRequest) {
   try {
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
     // Tùy chọn: Tự động lưu thẳng vào cấu hình CRM
     if (autoSave && pages.length > 0) {
       for (const p of pages) {
-        addOrUpdateConnectedPage({
+        await addOrUpdateConnectedPage({
           pageId: p.pageId,
           pageName: p.pageName,
           pageAccessToken: p.permanentToken,
@@ -78,10 +78,22 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Bao mat (audit 03/12): KHONG tra token ve frontend khi khong can.
+    // - longLivedUserToken: giao dien khong dung toi -> khong tra bao gio.
+    // - permanentToken: chi tra khi autoSave TAT (anh can copy tay de luu
+    //   o cho khac); khi autoSave BAT (mac dinh) token da luu server-side
+    //   nen khong can tra ve, modal chi hien ten trang + nut Dong.
+    const responsePages = pages.map((p) => {
+      if (autoSave) {
+        const { permanentToken: _omit, ...rest } = p as any;
+        return rest;
+      }
+      return p;
+    });
+
     return NextResponse.json({
       success: true,
-      longLivedUserToken,
-      pages,
+      pages: responsePages,
       count: pages.length,
       saved: Boolean(autoSave),
       message: `Đã đổi thành công ${pages.length} Page Access Token vĩnh viễn!${autoSave ? " Đã tự động cập nhật vào CRM." : ""}`,

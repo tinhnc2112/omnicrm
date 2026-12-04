@@ -1,0 +1,1 @@
+{"dependencies":{"zca-js":"^2.0.0"},"description":"Sidecar giu phien Zalo ca nhan (zca-js) cho OmniCRM: dang nhap QR, nghe tin realtime, gui tin, dong bo bu tin nhan.","engines":{"node":">=20"},"main":"sidecar.mjs","name":"omnicrm-zalo-sidecar","private":true,"scripts":{"start":"node sidecar.mjs"},"type":"module","version":"0.1.0"}

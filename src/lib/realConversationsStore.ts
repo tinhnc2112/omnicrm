@@ -1,9 +1,14 @@
-import fs from "fs";
-import path from "path";
+// Kho hoi thoai/tin nhan — GĐ2 Neon (Prisma).
+// Giu nguyen ten ham + shape tra ve (kieu JSON cu) de route/component khoi
+// sua, chi doi ruot tu doc/ghi file real_messages_store.json sang Prisma.
+// Luu y: tin moi co createdAt THAT (tu Worker/Graph/Zalo); tin cu giu
+// createdAt tong hop tu luc import (thu tu dung nho seq).
 import { Conversation, Customer, Message, MessageAttachment, TelecomCarrier } from "@/types";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "./vietnameseAddressParser";
 import { metaClient } from "./metaFacebookClient";
 import { getFbWebhookConfig, getAllConnectedPages } from "./webhookConfig";
+import { getPrisma } from "./prisma";
+import { formatHHMM, formatLastMessageTime, toConversation, toCustomer, toMessage } from "./mappers";
 
 export interface StoredFacebookData {
   conversations: Conversation[];
@@ -12,35 +17,409 @@ export interface StoredFacebookData {
   lastSyncedAt?: string;
 }
 
-const STORE_PATH = path.join(process.cwd(), "real_messages_store.json");
+const CONV_INCLUDE = {
+  customer: true,
+  channel: true,
+  tags: true,
+} as const;
 
-export function getStoredFacebookData(): StoredFacebookData {
-  try {
-    if (fs.existsSync(STORE_PATH)) {
-      const data = fs.readFileSync(STORE_PATH, "utf-8");
-      return JSON.parse(data);
-    }
-  } catch (e) {
-    console.error("Lỗi đọc real_messages_store.json:", e);
+const MSG_ORDER = [{ createdAt: "asc" }, { seq: "asc" }] as const;
+
+// ---------------------------------------------------------------------------
+// Doc toan bo store (tuong thich) — CHI dung cho luong khong nong
+// (khach hang, backfill, resolve-profile). Poll 5s KHONG dung ham nay nua
+// (dung getConversationsDelta / getInitialConversations o duoi).
+// ---------------------------------------------------------------------------
+export async function getStoredFacebookData(): Promise<StoredFacebookData> {
+  const prisma = getPrisma();
+  const [convs, customers, messages] = await Promise.all([
+    prisma.conversation.findMany({ include: CONV_INCLUDE, orderBy: { lastMessageAt: "desc" } }),
+    prisma.customer.findMany(),
+    prisma.message.findMany({ orderBy: MSG_ORDER }),
+  ]);
+  const custMap: Record<string, Customer> = {};
+  for (const c of customers) custMap[c.id] = toCustomer(c);
+  const msgMap: Record<string, Message[]> = {};
+  for (const m of messages) {
+    const key = m.conversationId;
+    if (!msgMap[key]) msgMap[key] = [];
+    msgMap[key].push(toMessage(m));
   }
-
+  const cfg = await prisma.appConfig.findUnique({ where: { key: "fb_last_synced_at" } });
   return {
-    conversations: [],
-    customers: {},
-    messages: {},
+    conversations: convs.map((c: any) => toConversation(c)),
+    customers: custMap,
+    messages: msgMap,
+    lastSyncedAt: cfg?.value,
   };
 }
 
-export function saveStoredFacebookData(data: StoredFacebookData) {
-  try {
-    fs.writeFileSync(STORE_PATH, JSON.stringify(data, null, 2), "utf-8");
-  } catch (e) {
-    console.error("Lỗi ghi real_messages_store.json:", e);
+// Tuong thich tam (khong dung trong luong chinh): upsert tung bang,
+// khong xoa du lieu khong co trong `data`.
+export async function saveStoredFacebookData(data: StoredFacebookData): Promise<void> {
+  const prisma = getPrisma();
+  for (const c of Object.values(data.customers || {})) {
+    await prisma.customer.upsert({
+      where: { id: c.id },
+      create: {
+        id: c.id, name: c.name || "Khách", phone: c.phone || null,
+        carrier: c.carrier || null, avatar: c.avatar || "",
+        email: c.email || null, gender: c.gender || null,
+        dob: c.dob ? new Date(c.dob) : null,
+        province: c.province || "", district: c.district || "", ward: c.ward || "",
+        detailAddress: c.detailAddress || "", fullAddress: c.fullAddress || null,
+        totalOrders: c.totalOrders || 0, totalSpent: c.totalSpent || 0,
+        returnRate: c.returnRate || 0, isBlacklisted: !!c.isBlacklisted,
+        badReportReason: c.badReportReason || null,
+        fbUserPsid: c.fbUserPsid || null, fbGlobalUid: c.fbGlobalUid || null,
+        fbProfileUrl: c.fbProfileUrl || null, fbThreadUrl: c.fbThreadUrl || null,
+        zaloUserId: c.zaloUserId || null, notes: c.notes || null,
+      },
+      update: {
+        name: c.name || "Khách", phone: c.phone || null,
+        carrier: c.carrier || null, avatar: c.avatar || "",
+        email: c.email || null, gender: c.gender || null,
+        dob: c.dob ? new Date(c.dob) : null,
+        province: c.province || "", district: c.district || "", ward: c.ward || "",
+        detailAddress: c.detailAddress || "", fullAddress: c.fullAddress || null,
+        totalOrders: c.totalOrders || 0, totalSpent: c.totalSpent || 0,
+        returnRate: c.returnRate || 0, isBlacklisted: !!c.isBlacklisted,
+        badReportReason: c.badReportReason || null,
+        fbUserPsid: c.fbUserPsid || null, fbGlobalUid: c.fbGlobalUid || null,
+        fbProfileUrl: c.fbProfileUrl || null, fbThreadUrl: c.fbThreadUrl || null,
+        zaloUserId: c.zaloUserId || null, notes: c.notes || null,
+      },
+    });
+  }
+  for (const conv of data.conversations || []) {
+    await upsertConversationRow(prisma, conv);
+  }
+  for (const [convId, list] of Object.entries(data.messages || {})) {
+    for (const m of list || []) {
+      await prisma.message.upsert({
+        where: { id: m.id },
+        create: {
+          id: m.id, conversationId: convId, senderType: m.senderType as any,
+          senderName: m.senderName || null, content: m.content || "",
+          attachments: m.attachments || null, reactions: m.reactions || null,
+          seq: 0, isPhoneDetected: (m.detectedPhones || []).length > 0,
+          detectedPhones: m.detectedPhones || [],
+          detectedAddress: m.detectedAddress ? JSON.stringify(m.detectedAddress) : null,
+          externalMsgId: m.id, isRead: false,
+          createdAt: new Date(),
+        },
+        update: {
+          content: m.content || "",
+          attachments: m.attachments || null,
+        },
+      });
+    }
+  }
+  if (data.lastSyncedAt) {
+    await prisma.appConfig.upsert({
+      where: { key: "fb_last_synced_at" },
+      create: { key: "fb_last_synced_at", value: data.lastSyncedAt },
+      update: { value: data.lastSyncedAt },
+    });
   }
 }
 
+// Upsert 1 hoi thoai tu shape JSON (dung cho saveStoredFacebookData).
+async function upsertConversationRow(prisma: any, conv: Conversation): Promise<void> {
+  const existing = await prisma.conversation.findUnique({
+    where: { id: conv.id },
+    include: { tags: true },
+  });
+  const tagIds = conv.tagIds || [];
+  const data: any = {
+    channelId: conv.channelId,
+    customerId: conv.customerId,
+    assignedToName: conv.assignedTo || null,
+    status: conv.status || "OPEN",
+    snippet: conv.snippet || null,
+    unreadCount: conv.unreadCount || 0,
+    hasPhone: !!conv.hasPhone,
+    hasOrder: !!conv.hasOrder,
+    isAiAgentActive: !!conv.isAiActive,
+    lastReadAt: conv.lastReadAt ? new Date(conv.lastReadAt) : null,
+    lastAgentMessageAt: conv.lastAgentMessageAt ? new Date(conv.lastAgentMessageAt) : null,
+    lastMessageSenderType: conv.lastMessageSenderType || null,
+  };
+  if (existing) {
+    await prisma.conversation.update({ where: { id: conv.id }, data });
+  } else {
+    await prisma.conversation.create({ data: { id: conv.id, ...data } });
+  }
+  // Tag: dong bo lai theo danh sach (chi tag co trong bang Tag).
+  if (tagIds.length > 0) {
+    const valid = await prisma.tag.findMany({
+      where: { id: { in: tagIds } },
+      select: { id: true },
+    });
+    const validIds = new Set(valid.map((t: any) => t.id));
+    await prisma.conversationTag.deleteMany({
+      where: { conversationId: conv.id, tagId: { notIn: [...validIds] } },
+    });
+    for (const tid of validIds) {
+      await prisma.conversationTag.upsert({
+        where: { conversationId_tagId: { conversationId: conv.id, tagId: tid } },
+        create: { conversationId: conv.id, tagId: tid },
+        update: {},
+      });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Truy van moi cho poll delta + initial load (khong tra toan bo store)
+// ---------------------------------------------------------------------------
+export interface ConversationsDelta {
+  serverTime: number;
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+  customers: Record<string, Customer>;
+  deletedConversationIds: string[];
+}
+
+/** Initial load: 100 hoi thoai moi nhat + tin cua hoi thoai moi nhat. */
+export async function getInitialConversations(limit = 100): Promise<ConversationsDelta> {
+  const prisma = getPrisma();
+  const convs = await prisma.conversation.findMany({
+    include: CONV_INCLUDE,
+    // Sap phu theo id de thu tu on dinh khi nhieu hoi thoai trung
+    // lastMessageAt (import Neon dat cung moc cho 631 hoi thoai).
+    orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+    take: limit,
+  });
+  // Gom them cac hoi thoai binh luan moi nhat (toi da 20): binh luan cuoi
+  // cung tren Trang la thang 11, nam o vi tri ~924 trong danh sach nen neu
+  // chi lay top 100 thi loc "Binh luan" se trong tron du binh luan da co
+  // trong kho. Gop vao roi sap lai theo lastMessageAt (giu dung thu tu
+  // thoi gian, chi de loc thay ngay ma khong can cuon ~10 trang).
+  const commentConvs = await prisma.conversation.findMany({
+    where: { id: { startsWith: "fb_comment_" } },
+    include: CONV_INCLUDE,
+    orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+    take: 20,
+  });
+  const seenIds = new Set(convs.map((c: any) => c.id));
+  for (const c of commentConvs) {
+    if (!seenIds.has(c.id)) {
+      convs.push(c);
+      seenIds.add(c.id);
+    }
+  }
+  convs.sort(
+    (a: any, b: any) =>
+      new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime() ||
+      String(b.id).localeCompare(String(a.id))
+  );
+  const customers: Record<string, Customer> = {};
+  for (const c of convs) {
+    if (c.customer) customers[c.customer.id] = toCustomer(c.customer);
+  }
+  const messages: Record<string, Message[]> = {};
+  if (convs.length > 0) {
+    const topId = convs[0].id;
+    // 100 tin MOI NHAT cua hoi thoai moi nhat (desc roi dao lai asc).
+    const rows = await prisma.message.findMany({
+      where: { conversationId: topId },
+      orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
+      take: 100,
+    });
+    messages[topId] = rows.reverse().map((m: any) => toMessage(m));
+  }
+  return {
+    serverTime: Date.now(),
+    conversations: convs.map((c: any) => toConversation(c)),
+    messages,
+    customers,
+    deletedConversationIds: [],
+  };
+}
+
 /**
- * Xử lý khi có tin nhắn Webhook gửi đến từ Facebook
+ * Hoi thoai cu hon moc `before` (theo lastMessageAt desc) — dung cho
+ * "tai them" khi cuon xuong cuoi danh sach. Chi tra metadata + khach,
+ * khong kem tin nhan (tin tai rieng khi bam mo hoi thoai).
+ */
+export async function getOlderConversations(
+  beforeMs: number,
+  limit = 60,
+  beforeId = ""
+): Promise<ConversationsDelta> {
+  const prisma = getPrisma();
+  const before = new Date(beforeMs);
+  const convs = await prisma.conversation.findMany({
+    // Cursor kep (lastMessageAt, id): nhieu hoi thoai trung lastMessageAt
+    // (631 hoi thoai cung moc 02/12 15:04:29.676Z) nen chi dung `lt` theo
+    // moc se bo sot ca nhom trung. Dung id lam khoa phu de khong sot.
+    where: beforeId
+      ? {
+          OR: [
+            { lastMessageAt: { lt: before } },
+            { lastMessageAt: before, id: { lt: beforeId } },
+          ],
+        }
+      : { lastMessageAt: { lt: before } },
+    include: CONV_INCLUDE,
+    orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+    take: limit,
+  });
+  const customers: Record<string, Customer> = {};
+  for (const c of convs) {
+    if (c.customer) customers[c.customer.id] = toCustomer(c.customer);
+  }
+  return {
+    serverTime: Date.now(),
+    conversations: convs.map((c: any) => toConversation(c)),
+    messages: {},
+    customers,
+    deletedConversationIds: [],
+  };
+}
+
+/** Delta poll: chi hoi thoai/tin doi sau moc `since` (ms epoch). */
+export async function getConversationsDelta(
+  sinceMs: number,
+  limit = 50
+): Promise<ConversationsDelta> {
+  const prisma = getPrisma();
+  const since = new Date(sinceMs);
+  // Tin moi chi ve kho SAU khi poll truoc tra du lieu (pull Worker chay
+  // nen, khong doi): createdAt cua tin la GIO META GUI (event time), con
+  // moc `since` la gio server luc poll truoc. Tin gui luc T, gop vao kho
+  // luc M (M > T), poll truoc tra ve luc S (T < S < M) thi tin BI LOAI
+  // khoi delta mai mai (createdAt T < since S) du hoi thoai van hien
+  // (updatedAt M > S) — khung chat khong thay tin moi cho toi khi bam mo
+  // hoi thoai hoac Dong bo. Lay lui 15 phut de bat tin gop tre; frontend
+  // dedupe theo id nen tin cu tra lai khong hien trung.
+  const DELTA_MSG_LOOKBACK_MS = 15 * 60 * 1000;
+  const msgSince = new Date(sinceMs - DELTA_MSG_LOOKBACK_MS);
+  const convs = await prisma.conversation.findMany({
+    where: { updatedAt: { gt: since } },
+    include: CONV_INCLUDE,
+    orderBy: { updatedAt: "asc" },
+    take: limit,
+  });
+  const customers: Record<string, Customer> = {};
+  const messages: Record<string, Message[]> = {};
+  for (const c of convs) {
+    if (c.customer) customers[c.customer.id] = toCustomer(c.customer);
+    const rows = await prisma.message.findMany({
+      where: { conversationId: c.id, createdAt: { gt: msgSince } },
+      orderBy: MSG_ORDER,
+      take: 100,
+    });
+    if (rows.length > 0) messages[c.id] = rows.map((m: any) => toMessage(m));
+  }
+  return {
+    serverTime: Date.now(),
+    conversations: convs.map((c: any) => toConversation(c)),
+    messages,
+    customers,
+    deletedConversationIds: [],
+  };
+}
+
+/** Tin cua 1 hoi thoai (100 tin moi nhat) — dung khi bam mo hoi thoai. */
+export async function getConversationMessages(
+  conversationId: string,
+  limit = 100
+): Promise<Message[]> {
+  const prisma = getPrisma();
+  // Lay 100 tin MOI NHAT (lay desc roi dao lai asc de hien thi): lay asc
+  // + take se tra 100 tin CU NHAT, hoi thoai dai (>100 tin) se thieu tin
+  // moi — dung nhu ten goi o route ("100 tin moi nhat").
+  const rows = await prisma.message.findMany({
+    where: { conversationId },
+    orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
+    take: limit,
+  });
+  return rows.reverse().map((m: any) => toMessage(m));
+}
+
+/** Tat ca khach (dung cho trang Khach hang) — khong kem tin nhan. */
+export async function getAllCustomers(): Promise<Customer[]> {
+  const prisma = getPrisma();
+  const rows = await prisma.customer.findMany({ orderBy: { updatedAt: "desc" } });
+  return rows.map((c: any) => toCustomer(c));
+}
+
+// ---------------------------------------------------------------------------
+// Helper dung chung: tim hoi thoai hien co (page id / legacy id / customer)
+// ---------------------------------------------------------------------------
+async function findExistingConversation(
+  prisma: any,
+  pageConvId: string,
+  legacyConvId: string,
+  customerId: string
+): Promise<any | null> {
+  return prisma.conversation.findFirst({
+    where: {
+      OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }],
+    },
+    include: CONV_INCLUDE,
+  });
+}
+
+/**
+ * Gop hoi thoai legacy (fb_conv_<psid>) ve dang page (fb_conv_<page>_<psid>):
+ * chuyen tin + tag sang hoi thoai moi roi xoa hoi thoai cu.
+ * Tra ve id hoi thoai se dung (pageConvId neu da gop, neu khong thi id cu).
+ */
+async function mergeLegacyConversation(
+  prisma: any,
+  legacy: any,
+  pageConvId: string
+): Promise<string> {
+  if (!legacy || legacy.id === pageConvId) return legacy?.id || pageConvId;
+  const target = await prisma.conversation.findUnique({
+    where: { id: pageConvId },
+    include: { tags: true },
+  });
+  if (!target) {
+    // Doi ten hoi thoai cu thanh id moi (giu nguyen noi dung/tag/tin).
+    await prisma.conversation.update({
+      where: { id: legacy.id },
+      data: { id: pageConvId },
+    });
+    return pageConvId;
+  }
+  // Da co hoi thoai moi: chuyen tin + tag tu cu sang moi, xoa cu.
+  await prisma.message.updateMany({
+    where: { conversationId: legacy.id },
+    data: { conversationId: pageConvId },
+  });
+  for (const t of legacy.tags || []) {
+    await prisma.conversationTag.upsert({
+      where: {
+        conversationId_tagId: { conversationId: pageConvId, tagId: t.tagId },
+      },
+      create: { conversationId: pageConvId, tagId: t.tagId },
+      update: {},
+    });
+  }
+  await prisma.conversation.delete({ where: { id: legacy.id } });
+  return pageConvId;
+}
+
+/** Seq tiep theo trong 1 hoi thoai (max seq + 1). */
+async function nextSeq(prisma: any, conversationId: string): Promise<number> {
+  const last = await prisma.message.findFirst({
+    where: { conversationId },
+    orderBy: { seq: "desc" },
+    select: { seq: true },
+  });
+  return (last?.seq ?? -1) + 1;
+}
+
+function uiAvatar(name: string, bg = "0284c7"): string {
+  return `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=${bg}&color=ffffff&size=128&bold=true`;
+}
+
+/**
+ * Xu ly khi co tin nhan Webhook gui den tu Facebook
  */
 export async function handleIncomingWebhookMessage(event: {
   pageId: string;
@@ -51,231 +430,377 @@ export async function handleIncomingWebhookMessage(event: {
   attachments?: MessageAttachment[];
   timestamp: number;
 }) {
-  const store = getStoredFacebookData();
-  const config = getFbWebhookConfig();
+  const prisma = getPrisma();
+  const config = await getFbWebhookConfig();
 
-  const conversationId = `fb_conv_${event.senderPsid}`;
+  const pageConvId = `fb_conv_${event.pageId}_${event.senderPsid}`;
+  const legacyConvId = `fb_conv_${event.senderPsid}`;
   const customerId = `fb_cust_${event.senderPsid}`;
 
-  // 1. Kiểm tra / Khởi tạo Customer
-  let customer = store.customers[customerId];
+  let existingConv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId);
+  let conversationId = existingConv ? existingConv.id : pageConvId;
+  if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
+    conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
+    existingConv = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: CONV_INCLUDE,
+    });
+  }
+
+  // 1. Kiem tra / Khoi tao Customer
+  let customer = await prisma.customer.findUnique({ where: { id: customerId } });
   if (!customer) {
     let customerName = `Khách Facebook (${event.senderPsid.slice(-4)})`;
-    let customerAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(customerName)}&background=0284c7&color=ffffff&size=128&bold=true`;
-
+    let customerAvatar = uiAvatar(customerName);
     if (config.pageAccessToken) {
       try {
         const profile = await metaClient.getUserProfile(event.senderPsid, config.pageAccessToken);
         if (profile?.name) {
           customerName = profile.name;
-          customerAvatar = profile.profile_pic || `https://ui-avatars.com/api/?name=${encodeURIComponent(customerName)}&background=0284c7&color=ffffff&size=128&bold=true`;
+          customerAvatar = profile.profile_pic || uiAvatar(customerName);
         }
-      } catch (e) {
+      } catch {
         // Facebook fallback
       }
     }
-
-    customer = {
-      id: customerId,
-      name: customerName,
-      phone: "",
-      carrier: "Khác",
-      avatar: customerAvatar,
-      fbUserPsid: event.senderPsid,
-      fbProfileUrl: `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName || "Khách Hàng Facebook")}`,
-      fbThreadUrl: undefined,
-      province: "",
-      district: "",
-      ward: "",
-      detailAddress: "",
-      fullAddress: "",
-      totalOrders: 0,
-      totalSpent: 0,
-      returnRate: 0,
-      isBlacklisted: false,
-      notes: "Tin nhắn thật từ Facebook Messenger",
-    };
-  }
-
-  // Bóc tách SĐT & Địa chỉ tự động
-  const phones = extractPhonesFromText(event.text || "");
-  if (phones.length > 0 && !customer.phone) {
-    customer.phone = phones[0];
-    customer.carrier = detectCarrier(phones[0]) as TelecomCarrier;
-  }
-
-  const parsedAddress = parseVietnameseAddress(event.text || "");
-  if (parsedAddress && !customer.province) {
-    customer.province = parsedAddress.province;
-    customer.district = parsedAddress.district;
-    customer.ward = parsedAddress.ward;
-    customer.detailAddress = parsedAddress.detail;
-    customer.fullAddress = parsedAddress.fullText;
-  }
-
-  store.customers[customerId] = customer;
-
-  // 2. Tạo tin nhắn mới
-  const formattedTime = new Intl.DateTimeFormat("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(event.timestamp || Date.now()));
-
-  const defaultText = event.text || (event.attachments && event.attachments.length > 0 ? (event.attachments[0].type === "STICKER" ? "[Nhãn dán]" : "[Hình ảnh]") : "Tin nhắn Facebook");
-
-  const newMessage: Message = {
-    id: event.messageId || `msg_${Date.now()}`,
-    conversationId,
-    senderType: "CUSTOMER",
-    senderName: customer.name,
-    content: defaultText,
-    timestamp: formattedTime,
-    attachments: event.attachments,
-    detectedPhones: phones.length > 0 ? phones : undefined,
-    detectedAddress: parsedAddress
-      ? {
-          original: parsedAddress.original,
-          parsed: {
-            detail: parsedAddress.detail,
-            ward: parsedAddress.ward,
-            district: parsedAddress.district,
-            province: parsedAddress.province,
-          },
-          fullText: parsedAddress.fullText,
-        }
-      : undefined,
-  };
-
-  if (!store.messages[conversationId]) {
-    store.messages[conversationId] = [];
-  }
-  const exists = store.messages[conversationId].some((m) => m.id === newMessage.id);
-  if (!exists) {
-    store.messages[conversationId].push(newMessage);
-  }
-
-  // 3. Cập nhật hoặc tạo mới Hội thoại
-  const convIndex = store.conversations.findIndex((c) => c.id === conversationId);
-  const tagIds = ["tag-1"]; // Mặc định tag "Khách Mới"
-  if (phones.length > 0) tagIds.push("tag-2");
-
-  if (convIndex >= 0) {
-    const [conv] = store.conversations.splice(convIndex, 1);
-    conv.snippet = defaultText;
-    conv.lastMessageTime = formattedTime;
-    conv.updatedAt = new Date().toISOString();
-    conv.unreadCount = (conv.unreadCount || 0) + 1;
-    conv.hasPhone = Boolean(customer.phone);
-    conv.customerPhone = customer.phone;
-    store.conversations.unshift(conv);
-  } else {
-    store.conversations.unshift({
-      id: conversationId,
-      channelId: "fb-connected-page",
-      channelName: config.pageName || "Fanpage Facebook",
-      platform: "FACEBOOK",
-      customerId,
-      customerName: customer.name,
-      customerAvatar: customer.avatar,
-      customerPhone: customer.phone,
-      assignedTo: "Sale Trực Tuyến",
-      status: "OPEN",
-      snippet: defaultText,
-      lastMessageTime: formattedTime,
-      updatedAt: new Date().toISOString(),
-      unreadCount: 1,
-      hasPhone: Boolean(customer.phone),
-      hasOrder: false,
-      tagIds,
-      isAiActive: false,
+    customer = await prisma.customer.create({
+      data: {
+        id: customerId,
+        name: customerName,
+        phone: null,
+        carrier: "Khác",
+        avatar: customerAvatar,
+        fbUserPsid: event.senderPsid,
+        fbProfileUrl: `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName || "Khách Hàng Facebook")}`,
+        province: "",
+        district: "",
+        ward: "",
+        detailAddress: "",
+        fullAddress: null,
+        totalOrders: 0,
+        totalSpent: 0,
+        returnRate: 0,
+        isBlacklisted: false,
+      },
     });
   }
 
-  saveStoredFacebookData(store);
+  // Boc tach SDT & Dia chi tu dong
+  const phones = extractPhonesFromText(event.text || "");
+  const parsedAddress = parseVietnameseAddress(event.text || "");
+  const customerPatch: any = {};
+  if (phones.length > 0 && !customer.phone) {
+    customerPatch.phone = phones[0];
+    customerPatch.carrier = detectCarrier(phones[0]) as TelecomCarrier;
+  }
+  if (parsedAddress && !customer.province) {
+    customerPatch.province = parsedAddress.province;
+    customerPatch.district = parsedAddress.district;
+    customerPatch.ward = parsedAddress.ward;
+    customerPatch.detailAddress = parsedAddress.detail;
+    customerPatch.fullAddress = parsedAddress.fullText;
+  }
+  if (Object.keys(customerPatch).length > 0) {
+    customer = await prisma.customer.update({
+      where: { id: customerId },
+      data: customerPatch,
+    });
+  }
+
+  // 2. Tao tin nhan moi (dedupe theo id = messageId)
+  const defaultText =
+    event.text ||
+    (event.attachments && event.attachments.length > 0
+      ? event.attachments[0].type === "STICKER"
+        ? "[Nhãn dán]"
+        : "[Hình ảnh]"
+      : "Tin nhắn Facebook");
+  const msgTime = new Date(event.timestamp || Date.now());
+  const seq = await nextSeq(prisma, conversationId);
+  const newMessage = await prisma.message.upsert({
+    where: { id: event.messageId || `msg_${Date.now()}` },
+    create: {
+      id: event.messageId || `msg_${Date.now()}`,
+      conversationId,
+      senderType: "CUSTOMER",
+      senderName: customer.name,
+      content: defaultText,
+      attachments: event.attachments || null,
+      seq,
+      isPhoneDetected: phones.length > 0,
+      detectedPhones: phones,
+      detectedAddress: parsedAddress ? JSON.stringify(parsedAddress) : null,
+      externalMsgId: event.messageId || null,
+      isRead: false,
+      createdAt: msgTime,
+    },
+    update: {},
+  });
+
+  // 3. Cap nhat hoac tao moi Hoi thoai (giu tag/assignedTo/hasOrder/lastReadAt cu).
+  const tagIds = ["tag-1"];
+  if (phones.length > 0) tagIds.push("tag-2");
+  const convData: any = {
+    snippet: defaultText,
+    lastMessageAt: msgTime,
+    unreadCount: (existingConv?.unreadCount || 0) + 1,
+    hasPhone: Boolean(customer.phone),
+    lastMessageSenderType: "CUSTOMER",
+  };
+  if (existingConv) {
+    await prisma.conversation.update({ where: { id: conversationId }, data: convData });
+  } else {
+    // Dam bao Channel ton tai (trang la co the chua co trong DB).
+    await prisma.channel.upsert({
+      where: { id: `fb_${event.pageId}` },
+      create: {
+        id: `fb_${event.pageId}`,
+        type: "FACEBOOK_PAGE",
+        name: config.pageName || "Fanpage Facebook",
+        externalId: event.pageId,
+        avatar: config.pageAvatar || "",
+        accessToken: config.pageAccessToken || "",
+        isConnected: true,
+        isCombined: true,
+      },
+      update: {},
+    });
+    await prisma.conversation.create({
+      data: {
+        id: conversationId,
+        channelId: `fb_${event.pageId}`,
+        customerId,
+        assignedToName: "Sale Trực Tuyến",
+        status: "OPEN",
+        ...convData,
+        unreadCount: 1,
+        hasOrder: false,
+        isAiAgentActive: false,
+      },
+    });
+    for (const tid of tagIds) {
+      await prisma.conversationTag.upsert({
+        where: { conversationId_tagId: { conversationId, tagId: tid } },
+        create: { conversationId, tagId: tid },
+        update: {},
+      });
+    }
+  }
+
   return { conversationId, customerId, messageId: newMessage.id };
 }
 
 /**
- * Hỗ trợ bóc tách và hợp nhất 1 cuộc trò chuyện từ Meta Graph API vào Store
+ * Luu tin nhan do nhan vien gui tu app vao kho ngay sau khi Meta nhan.
+ * Luu bang message_id that cua Meta de lan dong bo sau trung id thi khong nhan doi.
  */
-function mergeRawConversationIntoStore(
-  store: StoredFacebookData,
+export async function appendSentFacebookMessage(opts: {
+  pageId: string;
+  pageName: string;
+  recipientPsid: string;
+  messageId: string;
+  text: string;
+  attachments?: MessageAttachment[];
+  timestamp?: number;
+}) {
+  const prisma = getPrisma();
+  const customerId = `fb_cust_${opts.recipientPsid}`;
+  const pageConvId = `fb_conv_${opts.pageId}_${opts.recipientPsid}`;
+  const legacyConvId = `fb_conv_${opts.recipientPsid}`;
+
+  let existingConv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId);
+  let conversationId = existingConv ? existingConv.id : pageConvId;
+  if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
+    conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
+    existingConv = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: CONV_INCLUDE,
+    });
+  }
+
+  const msgTime = new Date();
+  const seq = await nextSeq(prisma, conversationId);
+  const saved = await prisma.message.upsert({
+    where: { id: opts.messageId },
+    create: {
+      id: opts.messageId,
+      conversationId,
+      senderType: "AGENT",
+      senderName: opts.pageName || "Sale",
+      content: opts.text,
+      attachments: opts.attachments || null,
+      seq,
+      isPhoneDetected: false,
+      detectedPhones: [],
+      externalMsgId: opts.messageId,
+      isRead: false,
+      createdAt: msgTime,
+    },
+    update: {},
+  });
+
+  if (existingConv) {
+    await prisma.conversation.update({
+      where: { id: conversationId },
+      data: {
+        snippet: opts.text,
+        lastMessageAt: msgTime,
+        lastAgentMessageAt: new Date(opts.timestamp || Date.now()),
+        lastMessageSenderType: "AGENT",
+      },
+    });
+  }
+
+  return { conversationId, messageId: saved.id };
+}
+
+/**
+ * Cap nhat moc "khach da doc" cho hoi thoai (tu event messaging_reads).
+ * Chi tang, khong bao gio lui. Khong doi updatedAt.
+ */
+export async function markConversationRead(opts: {
+  pageId: string;
+  readerPsid: string;
+  watermark: number;
+}): Promise<{ conversationId: string; lastReadAt: number } | null> {
+  const prisma = getPrisma();
+  const customerId = `fb_cust_${opts.readerPsid}`;
+  const pageConvId = `fb_conv_${opts.pageId}_${opts.readerPsid}`;
+  const legacyConvId = `fb_conv_${opts.readerPsid}`;
+  const conv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId);
+  if (!conv) return null;
+  const prev = conv.lastReadAt ? conv.lastReadAt.getTime() : 0;
+  if (opts.watermark <= prev) return { conversationId: conv.id, lastReadAt: prev };
+  await prisma.conversation.update({
+    where: { id: conv.id },
+    data: { lastReadAt: new Date(opts.watermark) },
+  });
+  return { conversationId: conv.id, lastReadAt: opts.watermark };
+}
+
+// ---------------------------------------------------------------------------
+// Dong bo tu Meta Graph API (giu nguyen cach goi Meta, chi doi cho merge)
+// ---------------------------------------------------------------------------
+async function mergeRawConversation(
+  prisma: any,
   page: { pageId: string; pageName: string },
   raw: any
-) {
+): Promise<void> {
   const participants = raw.participants?.data || [];
   const customerPart = participants.find((p: any) => p.id !== page.pageId) || participants[0];
 
   const customerPsid = customerPart ? customerPart.id : raw.id;
   const legacyConvId = `fb_conv_${customerPsid}`;
-  const newConvId = `fb_conv_${page.pageId}_${customerPsid}`;
-  // Nếu đã có theo ID cũ thì tái sử dụng ID cũ, tránh duplicate
-  const conversationId = store.conversations.some((c) => c.id === legacyConvId)
-    ? legacyConvId
-    : newConvId;
-
+  const pageConvId = `fb_conv_${page.pageId}_${customerPsid}`;
   const customerId = `fb_cust_${customerPsid}`;
-  const customerName = customerPart?.name || "Khách Hàng Facebook";
 
-  // Hộp thư Fanpage (Facebook Page Inbox Thread URL) và Tìm kiếm trang cá nhân
+  let existingConv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId);
+  let conversationId = existingConv ? existingConv.id : pageConvId;
+  if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
+    conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
+    existingConv = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: CONV_INCLUDE,
+    });
+  }
+
+  const customerName = customerPart?.name || "Khách Hàng Facebook";
   const fbThreadUrl = raw.link ? `https://www.facebook.com${raw.link}` : undefined;
   const fbProfileUrl = `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName)}`;
-  const cleanAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(customerName)}&background=0284c7&color=ffffff&size=128&bold=true`;
+  const cleanAvatar = uiAvatar(customerName);
 
-  // Khởi tạo hoặc cập nhật Khách hàng
-  if (!store.customers[customerId]) {
-    store.customers[customerId] = {
-      id: customerId,
-      name: customerName,
-      phone: "",
-      carrier: "Khác",
-      avatar: cleanAvatar,
-      fbUserPsid: customerPsid,
-      fbProfileUrl,
-      fbThreadUrl,
-      province: "",
-      district: "",
-      ward: "",
-      detailAddress: "",
-      fullAddress: "",
-      totalOrders: 0,
-      totalSpent: 0,
-      returnRate: 0,
-      isBlacklisted: false,
-      notes: `Đồng bộ từ ${page.pageName}`,
-    };
+  let customer = await prisma.customer.findUnique({ where: { id: customerId } });
+  if (!customer) {
+    customer = await prisma.customer.create({
+      data: {
+        id: customerId,
+        name: customerName,
+        phone: null,
+        carrier: "Khác",
+        avatar: cleanAvatar,
+        fbUserPsid: customerPsid,
+        fbProfileUrl,
+        fbThreadUrl: fbThreadUrl || null,
+        province: "",
+        district: "",
+        ward: "",
+        detailAddress: "",
+        fullAddress: null,
+        totalOrders: 0,
+        totalSpent: 0,
+        returnRate: 0,
+        isBlacklisted: false,
+      },
+    });
   } else {
-    if (customerPart?.name && store.customers[customerId].name === "Khách Hàng Facebook") {
-      store.customers[customerId].name = customerPart.name;
+    const patch: any = {};
+    if (customerPart?.name && customer.name === "Khách Hàng Facebook") {
+      patch.name = customerPart.name;
     }
-    if (!store.customers[customerId].avatar || store.customers[customerId].avatar.includes("graph.facebook.com")) {
-      store.customers[customerId].avatar = cleanAvatar;
+    if (!customer.avatar || customer.avatar.includes("ui-avatars.com")) {
+      patch.avatar = cleanAvatar;
     }
-    store.customers[customerId].fbProfileUrl = fbProfileUrl;
-    store.customers[customerId].fbThreadUrl = fbThreadUrl;
+    patch.fbProfileUrl = fbProfileUrl;
+    patch.fbThreadUrl = fbThreadUrl || null;
+    if (Object.keys(patch).length > 0) {
+      customer = await prisma.customer.update({ where: { id: customerId }, data: patch });
+    }
   }
 
-  // Xử lý các tin nhắn bên trong cuộc hội thoại
+  // Dam bao hoi thoai ton tai TRUOC khi chen tin (khoa ngoai
+  // messages_conversationId_fkey). Truoc day tin duoc chen truoc, hoi thoai
+  // moi tao sau -> hoi thoai moi tu Meta lam ca lan Dong bo loi 500.
+  // Tao ban ghi toi thieu o day; cap nhat day du o cuoi ham.
+  let createdConvHere = false;
+  if (!existingConv) {
+    await prisma.channel.upsert({
+      where: { id: `fb_${page.pageId}` },
+      create: {
+        id: `fb_${page.pageId}`,
+        type: "FACEBOOK_PAGE",
+        name: page.pageName,
+        externalId: page.pageId,
+        avatar: "",
+        accessToken: "",
+        isConnected: true,
+        isCombined: true,
+      },
+      update: {},
+    });
+    await prisma.conversation.create({
+      data: {
+        id: conversationId,
+        channelId: `fb_${page.pageId}`,
+        customerId,
+        assignedToName: "Sale Trực Tuyến",
+        status: "OPEN",
+        snippet: raw.snippet || "Hội thoại Facebook",
+        lastMessageAt: new Date(raw.updated_time || new Date().toISOString()),
+        unreadCount: raw.unread_count || 0,
+        hasPhone: false,
+        hasOrder: false,
+        isAiAgentActive: false,
+      },
+    });
+    createdConvHere = true;
+  }
+
+  // Xu ly cac tin nhan ben trong cuoc hoi thoai
   const rawMsgs = raw.messages?.data || [];
-  if (!store.messages[conversationId]) {
-    store.messages[conversationId] = [];
-  }
-
   const sortedMsgs = [...rawMsgs].reverse();
+  // Seq bat dau: tiep noi sau tin cuoi hien co.
+  let seq = await nextSeq(prisma, conversationId);
+  // Co chen tin moi that trong lan sync nay khong (de quyet dinh co can
+  // cap nhat hoi thoai o cuoi ham hay khong).
+  let insertedNewMessage = false;
   for (const m of sortedMsgs) {
     const isFromPage = m.from?.id === page.pageId;
     const msgId = m.id;
 
-    // Trích xuất toàn bộ file đính kèm, ảnh, video, sticker từ Meta Graph API
     const attachments: MessageAttachment[] = [];
     if (m.sticker) {
-      attachments.push({
-        id: `sticker_${msgId}`,
-        type: "STICKER",
-        url: m.sticker,
-      });
+      attachments.push({ id: `sticker_${msgId}`, type: "STICKER", url: m.sticker });
     }
-
     if (m.attachments?.data && Array.isArray(m.attachments.data)) {
       for (const att of m.attachments.data) {
         if (att.image_data?.url || att.mime_type?.startsWith("image/")) {
@@ -317,172 +842,203 @@ function mergeRawConversationIntoStore(
       msgText = "Tin nhắn Facebook";
     }
 
-    const formattedTime = new Intl.DateTimeFormat("vi-VN", {
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(m.created_time || Date.now()));
-
-    const existingMsg = store.messages[conversationId]?.find((existing) => existing.id === msgId);
-    if (existingMsg) {
-      // Cập nhật attachments nếu trước đó chưa lưu
-      if (attachments.length > 0 && (!existingMsg.attachments || existingMsg.attachments.length === 0)) {
-        existingMsg.attachments = attachments;
+    const createdAt = m.created_time ? new Date(m.created_time) : new Date();
+    const exists = await prisma.message.findUnique({ where: { id: msgId } });
+    if (exists) {
+      if (attachments.length > 0 && (!exists.attachments || (exists.attachments as any[]).length === 0)) {
+        await prisma.message.update({
+          where: { id: msgId },
+          data: { attachments: attachments as any },
+        });
       }
-      if (existingMsg.content === "(Tệp hoặc hình ảnh đính kèm)" || existingMsg.content === "Tin nhắn Facebook") {
-        existingMsg.content = msgText;
+      if (exists.content === "(Tệp hoặc hình ảnh đính kèm)" || exists.content === "Tin nhắn Facebook") {
+        await prisma.message.update({ where: { id: msgId }, data: { content: msgText } });
       }
-    } else {
-      const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
-      const addr = !isFromPage ? parseVietnameseAddress(msgText) : null;
+      continue;
+    }
 
-      store.messages[conversationId].push({
+    const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
+    const addr = !isFromPage ? parseVietnameseAddress(msgText) : null;
+    insertedNewMessage = true;
+    await prisma.message.create({
+      data: {
         id: msgId,
         conversationId,
         senderType: isFromPage ? "AGENT" : "CUSTOMER",
-        senderName: isFromPage ? page.pageName : store.customers[customerId].name,
+        senderName: isFromPage ? page.pageName : customer.name,
         content: msgText,
-        timestamp: formattedTime,
-        attachments: attachments.length > 0 ? attachments : undefined,
-        detectedPhones: phones.length > 0 ? phones : undefined,
-        detectedAddress: addr
-          ? {
-              original: addr.original,
-              parsed: {
-                detail: addr.detail,
-                ward: addr.ward,
-                district: addr.district,
-                province: addr.province,
-              },
-              fullText: addr.fullText,
-            }
-          : undefined,
-      });
+        attachments: attachments.length > 0 ? (attachments as any) : null,
+        seq: seq++,
+        isPhoneDetected: phones.length > 0,
+        detectedPhones: phones,
+        detectedAddress: addr ? JSON.stringify(addr) : null,
+        externalMsgId: msgId,
+        isRead: false,
+        createdAt,
+      },
+    });
 
-      // Tự động bóc tách SĐT/Địa chỉ nếu khách gửi
-      if (!isFromPage && msgText) {
-        if (phones.length > 0 && !store.customers[customerId].phone) {
-          store.customers[customerId].phone = phones[0];
-          store.customers[customerId].carrier = detectCarrier(phones[0]) as TelecomCarrier;
-        }
-        if (addr && !store.customers[customerId].province) {
-          store.customers[customerId].province = addr.province;
-          store.customers[customerId].district = addr.district;
-          store.customers[customerId].ward = addr.ward;
-          store.customers[customerId].detailAddress = addr.detail;
-          store.customers[customerId].fullAddress = addr.fullText;
-        }
+    if (!isFromPage && msgText) {
+      const custPatch: any = {};
+      if (phones.length > 0 && !customer.phone) {
+        custPatch.phone = phones[0];
+        custPatch.carrier = detectCarrier(phones[0]) as TelecomCarrier;
+      }
+      if (addr && !customer.province) {
+        custPatch.province = addr.province;
+        custPatch.district = addr.district;
+        custPatch.ward = addr.ward;
+        custPatch.detailAddress = addr.detail;
+        custPatch.fullAddress = addr.fullText;
+      }
+      if (Object.keys(custPatch).length > 0) {
+        customer = await prisma.customer.update({ where: { id: customerId }, data: custPatch });
       }
     }
   }
 
-  // Cập nhật cuộc hội thoại
-  const hasPhone = Boolean(store.customers[customerId].phone);
-  const existingConvIdx = store.conversations.findIndex((c) => c.id === conversationId);
+  // Moc tin Trang gui moi nhat + ben gui tin cuoi.
+  let latestAgentMs = 0;
+  let lastSenderType: "CUSTOMER" | "AGENT" | undefined;
+  if (rawMsgs.length > 0) {
+    lastSenderType = rawMsgs[0]?.from?.id === page.pageId ? "AGENT" : "CUSTOMER";
+    for (const m of rawMsgs) {
+      if (m.from?.id === page.pageId && m.created_time) {
+        const t = new Date(m.created_time).getTime();
+        if (!Number.isNaN(t) && t > latestAgentMs) latestAgentMs = t;
+      }
+    }
+  }
 
+  const hasPhone = Boolean(customer.phone);
   const rawTimeStr = raw.updated_time || new Date().toISOString();
   const dateObj = new Date(rawTimeStr);
-  const now = new Date();
-  const isToday =
-    dateObj.getDate() === now.getDate() &&
-    dateObj.getMonth() === now.getMonth() &&
-    dateObj.getFullYear() === now.getFullYear();
-  const isYesterday =
-    new Date(now.getTime() - 86400000).getDate() === dateObj.getDate() &&
-    dateObj.getMonth() === now.getMonth() &&
-    dateObj.getFullYear() === now.getFullYear();
 
-  const latestTime = isToday
-    ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(dateObj)
-    : isYesterday
-    ? "Hôm qua"
-    : new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit" }).format(dateObj);
-
-  const existingConv = existingConvIdx >= 0 ? store.conversations[existingConvIdx] : null;
-
-  // Quyết định số lượng tin chưa đọc:
-  // Nếu cuộc hội thoại đã tồn tại và không có tin nhắn mới (snippet & time không đổi), giữ nguyên trạng thái đã đọc của người dùng
   let calculatedUnreadCount = raw.unread_count || 0;
   if (existingConv) {
     const isNewMessage =
       existingConv.snippet !== (raw.snippet || "") &&
-      existingConv.updatedAt !== dateObj.toISOString();
+      existingConv.updatedAt?.toISOString() !== dateObj.toISOString();
     if (!isNewMessage) {
-      // Giữ nguyên trạng thái đã đọc / chưa đọc người dùng đã thiết lập
       calculatedUnreadCount = existingConv.unreadCount;
     } else {
-      // Có tin nhắn mới từ khách hàng
-      calculatedUnreadCount = raw.unread_count > 0 ? raw.unread_count : (existingConv.unreadCount || 0) + 1;
+      calculatedUnreadCount =
+        raw.unread_count > 0 ? raw.unread_count : (existingConv.unreadCount || 0) + 1;
     }
   }
 
-  const convObj: Conversation = {
-    id: conversationId,
-    channelId: `fb_${page.pageId}`,
-    channelName: page.pageName,
-    platform: "FACEBOOK",
-    customerId,
-    customerName: store.customers[customerId].name,
-    customerAvatar: store.customers[customerId].avatar,
-    customerPhone: store.customers[customerId].phone,
-    customerFbProfileUrl: fbProfileUrl,
-    customerFbThreadUrl: fbThreadUrl,
-    assignedTo: "Sale Trực Tuyến",
-    status: "OPEN",
-    snippet: raw.snippet || store.messages[conversationId]?.slice(-1)[0]?.content || "Hội thoại Facebook",
-    lastMessageTime: latestTime,
-    updatedAt: dateObj.toISOString(),
+  const convData: any = {
+    snippet:
+      raw.snippet ||
+      (await prisma.message.findFirst({
+        where: { conversationId },
+        orderBy: { seq: "desc" },
+        select: { content: true },
+      }))?.content ||
+      "Hội thoại Facebook",
+    lastMessageAt: dateObj,
     unreadCount: calculatedUnreadCount,
-    tagIds: hasPhone ? ["tag-1", "tag-2"] : ["tag-1"],
-    isAiActive: false,
     hasPhone,
-    hasOrder: false,
+    lastMessageSenderType: lastSenderType ?? existingConv?.lastMessageSenderType ?? null,
+    lastAgentMessageAt:
+      Math.max(existingConv?.lastAgentMessageAt?.getTime() || 0, latestAgentMs) > 0
+        ? new Date(Math.max(existingConv?.lastAgentMessageAt?.getTime() || 0, latestAgentMs))
+        : existingConv?.lastAgentMessageAt ?? null,
   };
-
-  if (existingConvIdx >= 0) {
-    store.conversations[existingConvIdx] = convObj;
+  // BO QUA cap nhat khi khong co gi thay doi: moi lan goi
+  // prisma.conversation.update deu day @updatedAt len "bay gio", ke ca khi
+  // khong co tin moi — lam danh sach hien gio sai (vd tin cuoi 22:53 hom
+  // qua nhung danh sach hien 08:09 hom nay sau 1 lan Dong bo) va lam poll
+  // delta tra ve hoi thoai khong co thay doi that. Chi bo qua khi hoi thoai
+  // da co, khong chen tin moi, va moi truong se ghi deu giong het gia tri cu.
+  if (existingConv && !createdConvHere && !insertedNewMessage) {
+    const sameMs = (a: any, b: any) => (a ? new Date(a).getTime() : 0) === (b ? new Date(b).getTime() : 0);
+    const isNoOp =
+      convData.snippet === existingConv.snippet &&
+      sameMs(convData.lastMessageAt, existingConv.lastMessageAt) &&
+      convData.unreadCount === existingConv.unreadCount &&
+      convData.hasPhone === existingConv.hasPhone &&
+      (convData.lastMessageSenderType ?? null) === (existingConv.lastMessageSenderType ?? null) &&
+      sameMs(convData.lastAgentMessageAt, existingConv.lastAgentMessageAt);
+    if (isNoOp) return;
+  }
+  if (existingConv || createdConvHere) {
+    // Giu lai trang thai do nhan vien dat (don/tag/phan cong/lastReadAt).
+    // Hoi thoai vua tao truoc vong lap tin cung di duong cap nhat.
+    await prisma.conversation.update({ where: { id: conversationId }, data: convData });
   } else {
-    store.conversations.push(convObj);
+    await prisma.channel.upsert({
+      where: { id: `fb_${page.pageId}` },
+      create: {
+        id: `fb_${page.pageId}`,
+        type: "FACEBOOK_PAGE",
+        name: page.pageName,
+        externalId: page.pageId,
+        avatar: "",
+        accessToken: "",
+        isConnected: true,
+        isCombined: true,
+      },
+      update: {},
+    });
+    await prisma.conversation.create({
+      data: {
+        id: conversationId,
+        channelId: `fb_${page.pageId}`,
+        customerId,
+        assignedToName: "Sale Trực Tuyến",
+        status: "OPEN",
+        ...convData,
+        hasOrder: false,
+        isAiAgentActive: false,
+      },
+    });
+  }
+  // Tag chi gan khi tao moi (khong doi tag cua hoi thoai da co).
+  if (!existingConv) {
+    const tagIds = hasPhone ? ["tag-1", "tag-2"] : ["tag-1"];
+    for (const tid of tagIds) {
+      await prisma.conversationTag.upsert({
+        where: { conversationId_tagId: { conversationId, tagId: tid } },
+        create: { conversationId, tagId: tid },
+        update: {},
+      });
+    }
   }
 }
 
-// Biến lưu promise đang chạy nhằm gom cụm (request coalescing / single-flight) tránh gọi trùng lặp
-let inFlightSyncPromise: Promise<StoredFacebookData> | null = null;
+let inFlightSyncPromise: Promise<number> | null = null;
 
 /**
- * Đồng bộ siêu tốc các tin nhắn và hội thoại mới nhất (mặc định lấy 5 hội thoại/trang song song)
- * Tốc độ ~1 giây, dùng cho polling tự động định kỳ
+ * Dong bo sieu toc cac tin nhan va hoi thoai moi nhat (mac dinh 5 hoi thoai/trang).
+ * Tra ve so hoi thoai da hop nhat. Route se doc lai delta tu Prisma sau khi goi.
  */
-export async function fastSyncLatestConversations(limitPerSource = 5): Promise<StoredFacebookData> {
-  if (inFlightSyncPromise) {
-    return inFlightSyncPromise;
-  }
-
+export async function fastSyncLatestConversations(limitPerSource = 5): Promise<number> {
+  if (inFlightSyncPromise) return inFlightSyncPromise;
   inFlightSyncPromise = (async () => {
-    const config = getFbWebhookConfig();
-    const store = getStoredFacebookData();
-
-    const allPages = getAllConnectedPages().filter((p) => p.isActive && p.pageAccessToken && p.pageId);
+    const prisma = getPrisma();
+    const config = await getFbWebhookConfig();
+    const allPages = (await getAllConnectedPages()).filter(
+      (p) => p.isActive && p.pageAccessToken && p.pageId
+    );
     const pagesToSync =
       allPages.length > 0
         ? allPages
         : config.pageAccessToken && config.pageId
-        ? [
-            {
-              pageId: config.pageId,
-              pageName: config.pageName || "Fanpage Facebook",
-              pageAccessToken: config.pageAccessToken,
-              pageAvatar: config.pageAvatar || "",
-              isActive: true,
-            },
-          ]
-        : [];
+          ? [
+              {
+                pageId: config.pageId,
+                pageName: config.pageName || "Fanpage Facebook",
+                pageAccessToken: config.pageAccessToken,
+                pageAvatar: config.pageAvatar || "",
+                isActive: true,
+              },
+            ]
+          : [];
+    if (pagesToSync.length === 0) return 0;
 
-    if (pagesToSync.length === 0) {
-      return store;
-    }
-
+    let merged = 0;
     try {
-      // Quét song song tất cả các Fanpage để đạt tốc độ tối đa (~1 giây)
       const results = await Promise.allSettled(
         pagesToSync.map(async (page) => {
           const rawConversations = await metaClient.getConversations(
@@ -493,71 +1049,62 @@ export async function fastSyncLatestConversations(limitPerSource = 5): Promise<S
           return { page, rawConversations };
         })
       );
-
       for (const res of results) {
         if (res.status === "fulfilled" && res.value) {
           const { page, rawConversations } = res.value;
           for (const raw of rawConversations) {
-            mergeRawConversationIntoStore(store, page, raw);
+            await mergeRawConversation(prisma, page, raw);
+            merged++;
           }
         }
       }
-
-      // Sắp xếp hội thoại có tin nhắn mới nhất lên đầu danh sách
-      store.conversations.sort((a, b) => {
-        const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-        const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
-        return timeB - timeA;
+      await prisma.appConfig.upsert({
+        where: { key: "fb_last_synced_at" },
+        create: { key: "fb_last_synced_at", value: new Date().toISOString() },
+        update: { value: new Date().toISOString() },
       });
-
-      store.lastSyncedAt = new Date().toISOString();
-      saveStoredFacebookData(store);
     } catch (err) {
       console.error("Lỗi fastSyncLatestConversations:", err);
     }
-
-    return store;
+    return merged;
   })().finally(() => {
     inFlightSyncPromise = null;
   });
-
   return inFlightSyncPromise;
 }
 
 /**
- * Đồng bộ toàn bộ hội thoại lịch sử từ tất cả Fanpage Facebook đã kết nối về hệ thống (song song)
+ * Dong bo toan bo hoi thoai lich su tu tat ca Fanpage da ket noi.
+ * Tra ve so hoi thoai da hop nhat.
  */
-export async function syncConversationsFromMeta(maxConversationsPerSource = 60): Promise<StoredFacebookData> {
-  if (inFlightSyncPromise) {
-    return inFlightSyncPromise;
-  }
-
+export async function syncConversationsFromMeta(
+  maxConversationsPerSource = 60
+): Promise<number> {
+  if (inFlightSyncPromise) return inFlightSyncPromise;
   inFlightSyncPromise = (async () => {
-    const config = getFbWebhookConfig();
-    const store = getStoredFacebookData();
-
-    const allPages = getAllConnectedPages().filter((p) => p.isActive && p.pageAccessToken && p.pageId);
+    const prisma = getPrisma();
+    const config = await getFbWebhookConfig();
+    const allPages = (await getAllConnectedPages()).filter(
+      (p) => p.isActive && p.pageAccessToken && p.pageId
+    );
     const pagesToSync =
       allPages.length > 0
         ? allPages
         : config.pageAccessToken && config.pageId
-        ? [
-            {
-              pageId: config.pageId,
-              pageName: config.pageName || "Fanpage Facebook",
-              pageAccessToken: config.pageAccessToken,
-              pageAvatar: config.pageAvatar || "",
-              isActive: true,
-            },
-          ]
-        : [];
+          ? [
+              {
+                pageId: config.pageId,
+                pageName: config.pageName || "Fanpage Facebook",
+                pageAccessToken: config.pageAccessToken,
+                pageAvatar: config.pageAvatar || "",
+                isActive: true,
+              },
+            ]
+          : [];
+    if (pagesToSync.length === 0) return 0;
 
-    if (pagesToSync.length === 0) {
-      return store;
-    }
-
+    let merged = 0;
     try {
-      // Tải song song tất cả các trang
       const results = await Promise.allSettled(
         pagesToSync.map(async (page) => {
           const rawConversations = await metaClient.getConversations(
@@ -568,77 +1115,377 @@ export async function syncConversationsFromMeta(maxConversationsPerSource = 60):
           return { page, rawConversations };
         })
       );
-
       for (const res of results) {
         if (res.status === "fulfilled" && res.value) {
           const { page, rawConversations } = res.value;
           for (const raw of rawConversations) {
-            mergeRawConversationIntoStore(store, page, raw);
+            await mergeRawConversation(prisma, page, raw);
+            merged++;
           }
         }
       }
-
-      // Luôn sắp xếp cuộc trò chuyện có tin nhắn mới nhất (hôm nay) lên đầu danh sách!
-      store.conversations.sort((a, b) => {
-        const timeA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-        const timeB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
-        return timeB - timeA;
+      await prisma.appConfig.upsert({
+        where: { key: "fb_last_synced_at" },
+        create: { key: "fb_last_synced_at", value: new Date().toISOString() },
+        update: { value: new Date().toISOString() },
       });
-
-      store.lastSyncedAt = new Date().toISOString();
-      saveStoredFacebookData(store);
     } catch (err) {
       console.error("Lỗi đồng bộ hội thoại từ Facebook Graph API:", err);
       throw err;
     }
-
-    return store;
+    return merged;
   })().finally(() => {
     inFlightSyncPromise = null;
   });
-
   return inFlightSyncPromise;
 }
 
-/**
- * Cập nhật trạng thái Đã đọc / Chưa đọc cho một cuộc trò chuyện
- */
-export function setConversationReadStatus(
-  conversationId: string,
-  isRead: boolean,
-  unreadCount = 1
-): { success: boolean; conversation?: Conversation } {
-  const store = getStoredFacebookData();
-  const conv = store.conversations.find((c) => c.id === conversationId);
-  if (!conv) {
-    return { success: false };
+// ---------------------------------------------------------------------------
+// BINH LUAN FACEBOOK VAO HOP THU (03/12, theo yeu cau cua anh)
+// ---------------------------------------------------------------------------
+// Meta khong tra danh tinh nguoi binh luan (truong `from` vang voi token
+// hien tai) nen khong the nhom binh luan theo nguoi. Quy uoc: 1 hoi thoai
+// cho moi bai viet co binh luan, id `fb_comment_<postId>`, khach hang dai
+// dien la bai viet (`fb_post_<postId>`, ten = trich doan noi dung bai).
+// Binh luan cua Trang (tra loi) co senderType AGENT, binh luan cua khach
+// co senderType CUSTOMER, ten hien "Nguoi dung Facebook" (nhu trang Bai
+// viet). Khoi "nguon" (bai viet/video) duoc luu vao adOrPostTitle /
+// adOrPostThumbnail / adOrPostType de khung chat hien khoi nguon.
+// Dong bo: lay 50 bai moi nhat/trang, chi goi getPostComments khi so luong
+// binh luan doi (luu trong AppConfig fb_post_comment_count_<postId>).
+// MO RONG 03/12 (theo yeu cau cua anh): gom them 2 nguon bai ads:
+//  (a) bai chua dang / dark post cua Trang — lay qua /posts?include_hidden=true
+//      (getPagePostsIncludingHidden, chi giu is_published===false). Dark post
+//      la bai cua chinh Trang nen doc duoc bang Page token hien co.
+//  (b) bai/video cua quang cao dang ACTIVE — lay effective_object_story_id
+//      qua Marketing API (getActiveAdStoryIds), CAN user token co quyen
+//      ads_read (Page token khong co quyen nay). Chi chay khi da cau hinh
+//      fb_ads_account_id + fb_ads_user_token trong AppConfig; chua cau hinh
+//      thi bo qua, khong ton them lenh Graph nao.
+// Ca 3 nguon gop lai, khu trung theo post.id, roi chay CHUNG mot co che
+// phat hien doi (total_count) + mot quy uoc 1 hoi thoai / 1 bai viet nhu cu.
+// Cooldown rieng 10 phut (fb_comments_last_synced_at) de khong ton quota
+// Graph khi poll tu dong; nut Dong bo tay goi voi force=true.
+// KET QUA THAM DO 03/12: Page token khong liet ke duoc ad account
+// (/me/adaccounts, /{business}/owned_ad_accounts va client_ad_accounts deu
+// trong hoac loi #100; ads_archive loi #10 thieu ads_read; Meta Ads CLI bao
+// FACEBOOK_ACCOUNT_LINK_REQUIRED) va ca 2 Trang hien co 0 bai chua dang
+// (/posts?include_hidden=true tra 59 bai Gia vi Kinh Mon + 9 bai Hai Duong
+// Spice, tat ca deu is_published=true). Nen hien tai nguon (a)+(b) chua
+// them bai nao — dong bo van du 12 hoi thoai binh luan cu, khong mat du lieu.
+const COMMENTS_SYNC_COOLDOWN_MS = 10 * 60 * 1000;
+const COMMENTS_POSTS_LIMIT = 50;
+const COMMENTS_FETCH_LIMIT = 100;
+
+let inFlightCommentsSyncPromise: Promise<{ threads: number; comments: number }> | null = null;
+
+function postSourceType(post: any): string {
+  const permalink = post.permalink_url || "";
+  const atts = post.attachments?.data || [];
+  if (atts.some((a: any) => a.media_type === "video") || permalink.includes("/reel/")) return "video";
+  if (atts.length > 0) return "photo";
+  return "post";
+}
+
+function postExcerpt(post: any, maxLen = 120): string {
+  const text = String(post.message || "").replace(/\s+/g, " ").trim();
+  return text ? (text.length > maxLen ? text.slice(0, maxLen - 1) + "…" : text) : "";
+}
+
+async function mergePostComments(
+  prisma: any,
+  page: { pageId: string; pageName: string },
+  post: any,
+  comments: any[]
+): Promise<number> {
+  const postId = String(post.id);
+  const conversationId = `fb_comment_${postId}`;
+  const customerId = `fb_post_${postId}`;
+  const permalink = post.permalink_url || "";
+  const excerpt = postExcerpt(post);
+  const thumbnail = post.full_picture || "";
+  const sourceType = postSourceType(post);
+  const displayName = excerpt ? postExcerpt(post, 60) : "Bài viết trên Trang";
+
+  // Dam bao kenh + khach hang (bai viet) + hoi thoai ton tai TRUOC khi chen
+  // binh luan (khoa ngoai messages_conversationId_fkey).
+  await prisma.channel.upsert({
+    where: { id: `fb_${page.pageId}` },
+    create: {
+      id: `fb_${page.pageId}`, type: "FACEBOOK_PAGE", name: page.pageName,
+      externalId: page.pageId, avatar: "", accessToken: "", isConnected: true, isCombined: true,
+    },
+    update: {},
+  });
+  let customer = await prisma.customer.findUnique({ where: { id: customerId } });
+  if (!customer) {
+    customer = await prisma.customer.create({
+      data: {
+        id: customerId, name: displayName, phone: null, carrier: "Khác",
+        avatar: thumbnail || uiAvatar(displayName),
+        fbUserPsid: null, fbProfileUrl: permalink || null, fbThreadUrl: null,
+        province: "", district: "", ward: "", detailAddress: "", fullAddress: null,
+        totalOrders: 0, totalSpent: 0, returnRate: 0, isBlacklisted: false,
+      },
+    });
+  } else if (thumbnail && (!customer.avatar || customer.avatar.includes("ui-avatars.com"))) {
+    customer = await prisma.customer.update({ where: { id: customerId }, data: { avatar: thumbnail } });
   }
 
-  conv.unreadCount = isRead ? 0 : Math.max(unreadCount, 1);
-  saveStoredFacebookData(store);
-  return { success: true, conversation: conv };
+  let existingConv = await prisma.conversation.findUnique({ where: { id: conversationId } });
+  let createdConvHere = false;
+  if (!existingConv) {
+    await prisma.conversation.create({
+      data: {
+        id: conversationId, channelId: `fb_${page.pageId}`, customerId,
+        assignedToName: "Sale Trực Tuyến", status: "OPEN",
+        snippet: "Bình luận trên bài viết",
+        lastMessageAt: new Date(post.created_time || new Date().toISOString()),
+        unreadCount: 0, hasPhone: false, hasOrder: false, isAiAgentActive: false,
+        adOrPostId: postId, adOrPostUrl: permalink || null,
+        adOrPostTitle: excerpt || null, adOrPostThumbnail: thumbnail || null,
+        adOrPostType: sourceType,
+      },
+    });
+    existingConv = await prisma.conversation.findUnique({ where: { id: conversationId } });
+    createdConvHere = true;
+  }
+
+  // Binh luan tra ve moi nhat truoc -> dao lai de chen theo thu tu cu -> moi.
+  // Luu y: Meta tra created_time cua binh luan tra loi TRUNG KHIT (tung
+  // giay) voi binh luan goc (vd reply cua Trang cung gio voi cau hoi cua
+  // khach) nen phai them tieu chi phu: binh luan goc (khong co parent)
+  // dung truoc binh luan tra loi (co parent) khi cung gio.
+  const sorted = [...comments].sort(
+    (a, b) =>
+      new Date(a.created_time || 0).getTime() - new Date(b.created_time || 0).getTime() ||
+      (a.parent ? 1 : 0) - (b.parent ? 1 : 0)
+  );
+  let seq = await nextSeq(prisma, conversationId);
+  let insertedNew = 0;
+  let newCustomerCount = 0;
+  let latestCreated: Date | null = null;
+  let latestContent = "";
+  let firstPhone: string | null = null;
+  for (const c of sorted) {
+    const msgId = String(c.id);
+    const isFromPage = c.from?.id === page.pageId;
+    const msgText = String(c.message || "").trim();
+    if (!msgText) continue;
+    const createdAt = c.created_time ? new Date(c.created_time) : new Date();
+    const exists = await prisma.message.findUnique({ where: { id: msgId } });
+    if (exists) continue;
+    const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
+    insertedNew++;
+    if (!isFromPage) newCustomerCount++;
+    if (!latestCreated || createdAt.getTime() > latestCreated.getTime()) {
+      latestCreated = createdAt;
+      latestContent = msgText;
+    }
+    if (!firstPhone && phones.length > 0) firstPhone = phones[0];
+    await prisma.message.create({
+      data: {
+        id: msgId, conversationId,
+        senderType: isFromPage ? "AGENT" : "CUSTOMER",
+        senderName: c.from?.name || (isFromPage ? page.pageName : "Người dùng Facebook"),
+        content: msgText, attachments: null, seq: seq++,
+        isPhoneDetected: phones.length > 0, detectedPhones: phones,
+        detectedAddress: null, externalMsgId: msgId, isRead: false, createdAt,
+      },
+    });
+  }
+  if (firstPhone && !customer.phone) {
+    customer = await prisma.customer.update({
+      where: { id: customerId },
+      data: { phone: firstPhone, carrier: detectCarrier(firstPhone) as TelecomCarrier },
+    });
+  }
+  // Chi cap nhat hoi thoai khi that su co binh luan moi (khong day updatedAt
+  // vo co — xem sua ngay gio 03/12).
+  if (insertedNew > 0 || createdConvHere) {
+    await prisma.conversation.update({
+      where: { id: conversationId },
+      data: {
+        snippet: latestContent || existingConv.snippet,
+        lastMessageAt: latestCreated || existingConv.lastMessageAt,
+        unreadCount: (existingConv.unreadCount || 0) + newCustomerCount,
+        hasPhone: !!existingConv.hasPhone || !!firstPhone,
+        adOrPostId: postId, adOrPostUrl: permalink || null,
+        adOrPostTitle: excerpt || null, adOrPostThumbnail: thumbnail || null,
+        adOrPostType: sourceType,
+      },
+    });
+  }
+  return insertedNew;
+}
+
+export async function syncCommentsFromMeta(
+  force = false
+): Promise<{ threads: number; comments: number }> {
+  if (inFlightCommentsSyncPromise) return inFlightCommentsSyncPromise;
+  inFlightCommentsSyncPromise = (async () => {
+    const prisma = getPrisma();
+    const config = await getFbWebhookConfig();
+    const allPages = (await getAllConnectedPages()).filter(
+      (p) => p.isActive && p.pageAccessToken && p.pageId
+    );
+    const pagesToSync =
+      allPages.length > 0
+        ? allPages
+        : config.pageAccessToken && config.pageId
+          ? [
+              {
+                pageId: config.pageId,
+                pageName: config.pageName || "Fanpage Facebook",
+                pageAccessToken: config.pageAccessToken,
+                pageAvatar: config.pageAvatar || "",
+                isActive: true,
+              },
+            ]
+          : [];
+    if (pagesToSync.length === 0) return { threads: 0, comments: 0 };
+    if (!force) {
+      const lastRow = await prisma.appConfig.findUnique({ where: { key: "fb_comments_last_synced_at" } });
+      if (lastRow?.value) {
+        const lastMs = new Date(lastRow.value).getTime();
+        if (!Number.isNaN(lastMs) && Date.now() - lastMs < COMMENTS_SYNC_COOLDOWN_MS) {
+          return { threads: 0, comments: 0 };
+        }
+      }
+    }
+    let threads = 0;
+    let comments = 0;
+    try {
+      // Cau hinh duong Marketing API (tuy chon): ad account + user token co
+      // ads_read. Chua cau hinh thi bo qua, dong bo chi dung Page token.
+      const adsCfg = await prisma.appConfig.findMany({
+        where: { key: { in: ["fb_ads_account_id", "fb_ads_user_token"] } },
+      });
+      const adsAccountId = adsCfg.find((r) => r.key === "fb_ads_account_id")?.value || "";
+      const adsUserToken = adsCfg.find((r) => r.key === "fb_ads_user_token")?.value || "";
+      for (const page of pagesToSync) {
+        let posts: any[] = [];
+        try {
+          posts = await metaClient.getPagePosts(page.pageId, page.pageAccessToken, COMMENTS_POSTS_LIMIT);
+        } catch (err) {
+          console.error("Lỗi lấy bài viết để đồng bộ bình luận:", err);
+          continue;
+        }
+        // (a) Bai chua dang / dark post cua Trang (dung chay ads nhung khong
+        // hien tren timeline). 1 lenh Graph/Trang/dot dong bo.
+        let hiddenCount = 0;
+        try {
+          const hidden = await metaClient.getPagePostsIncludingHidden(page.pageId, page.pageAccessToken, 100);
+          const dark = hidden.filter((p: any) => p.is_published === false);
+          hiddenCount = dark.length;
+          posts = [...posts, ...dark];
+        } catch (err) {
+          console.error("Lỗi lấy bài ẩn để đồng bộ bình luận:", err);
+        }
+        // (b) Bai/video cua quang cao dang ACTIVE (can ads_read, xem 6d).
+        let adPostCount = 0;
+        if (adsAccountId && adsUserToken) {
+          try {
+            const adStories = await metaClient.getActiveAdStoryIds(adsAccountId, adsUserToken);
+            for (const s of adStories) {
+              if (posts.some((p: any) => String(p.id) === s.storyId)) continue;
+              const post = await metaClient.getPostById(s.storyId, page.pageAccessToken);
+              if (post) {
+                posts.push(post);
+                adPostCount++;
+              }
+            }
+          } catch (err) {
+            console.error("Lỗi lấy bài quảng cáo đang chạy để đồng bộ bình luận:", err);
+          }
+        }
+        // Khu trung theo post.id (bai vua la bai Trang vua la bai ads).
+        const seen = new Set<string>();
+        posts = posts.filter((p: any) => {
+          const id = String(p.id);
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
+        console.log(
+          `Đồng bộ bình luận ${page.pageName}: ${posts.length} bài (${hiddenCount} bài ẩn, ${adPostCount} bài ads) để kiểm tra`
+        );
+        for (const post of posts) {
+          const total = post.comments?.summary?.total_count;
+          if (!total || total <= 0) continue;
+          const countKey = `fb_post_comment_count_${post.id}`;
+          const stored = await prisma.appConfig.findUnique({ where: { key: countKey } });
+          if (stored && Number(stored.value) === Number(total)) continue;
+          let list: any[] = [];
+          try {
+            list = await metaClient.getPostComments(post.id, page.pageAccessToken, COMMENTS_FETCH_LIMIT, true);
+          } catch (err) {
+            console.error(`Lỗi lấy bình luận bài ${post.id}:`, err);
+            continue;
+          }
+          const merged = await mergePostComments(prisma, page, post, list);
+          comments += merged;
+          threads++;
+          await prisma.appConfig.upsert({
+            where: { key: countKey },
+            create: { key: countKey, value: String(total) },
+            update: { value: String(total) },
+          });
+        }
+      }
+      await prisma.appConfig.upsert({
+        where: { key: "fb_comments_last_synced_at" },
+        create: { key: "fb_comments_last_synced_at", value: new Date().toISOString() },
+        update: { value: new Date().toISOString() },
+      });
+    } catch (err) {
+      console.error("Lỗi syncCommentsFromMeta:", err);
+    }
+    return { threads, comments };
+  })().finally(() => {
+    inFlightCommentsSyncPromise = null;
+  });
+  return inFlightCommentsSyncPromise;
 }
 
 /**
- * Đánh dấu toàn bộ các cuộc hội thoại là Đã đọc
+ * Cap nhat trang thai Da doc / Chua doc cho mot cuoc hoi thoai
  */
-export function markAllConversationsAsRead(channelId?: string): {
+export async function setConversationReadStatus(
+  conversationId: string,
+  isRead: boolean,
+  unreadCount = 1
+): Promise<{ success: boolean; conversation?: Conversation }> {
+  const prisma = getPrisma();
+  const conv = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    include: CONV_INCLUDE,
+  });
+  if (!conv) return { success: false };
+  await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { unreadCount: isRead ? 0 : Math.max(unreadCount, 1) },
+  });
+  const updated = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    include: CONV_INCLUDE,
+  });
+  return { success: true, conversation: updated ? toConversation(updated) : undefined };
+}
+
+/**
+ * Danh dau toan bo cac cuoc hoi thoai la Da doc
+ */
+export async function markAllConversationsAsRead(channelId?: string): Promise<{
   success: boolean;
   count: number;
-} {
-  const store = getStoredFacebookData();
-  let count = 0;
-  for (const conv of store.conversations) {
-    if (!channelId || channelId === "ALL" || conv.channelId === channelId) {
-      if (conv.unreadCount > 0) {
-        conv.unreadCount = 0;
-        count++;
-      }
-    }
-  }
-
-  if (count > 0) {
-    saveStoredFacebookData(store);
-  }
-  return { success: true, count };
+}> {
+  const prisma = getPrisma();
+  const where: any = { unreadCount: { gt: 0 } };
+  if (channelId && channelId !== "ALL") where.channelId = channelId;
+  const res = await prisma.conversation.updateMany({
+    where,
+    data: { unreadCount: 0 },
+  });
+  return { success: true, count: res.count };
 }

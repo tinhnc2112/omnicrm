@@ -1,80 +1,72 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
+import { getPrisma } from "@/lib/prisma";
+import { toQuickReply } from "@/lib/mappers";
 import { QuickReply } from "@/types";
 
-const DATA_FILE = path.join(process.cwd(), "data", "quick_replies.json");
-
-function getQuickReplies(): QuickReply[] {
-  try {
-    if (fs.existsSync(DATA_FILE)) {
-      const content = fs.readFileSync(DATA_FILE, "utf-8");
-      return JSON.parse(content);
-    }
-  } catch (e) {
-    console.error("Lỗi đọc quick_replies.json:", e);
-  }
-  return [];
-}
-
-function saveQuickReplies(data: QuickReply[]) {
-  try {
-    const dir = path.dirname(DATA_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), "utf-8");
-  } catch (e) {
-    console.error("Lỗi ghi quick_replies.json:", e);
-  }
-}
-
 export async function GET() {
-  const data = getQuickReplies();
-  return NextResponse.json({ success: true, data });
+  const prisma = getPrisma();
+  const rows = await prisma.quickReply.findMany({ orderBy: { sortOrder: "asc" } });
+  return NextResponse.json({ success: true, data: rows.map((r: any) => toQuickReply(r)) });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { action, reply, id, replies } = body;
-
-    let current = getQuickReplies();
+    const prisma = getPrisma();
 
     if (action === "SAVE_ALL" && Array.isArray(replies)) {
-      saveQuickReplies(replies);
-      return NextResponse.json({ success: true, data: replies });
+      await prisma.$transaction(async (tx: any) => {
+        await tx.quickReply.deleteMany({});
+        for (let i = 0; i < replies.length; i++) {
+          const r = replies[i];
+          await tx.quickReply.create({
+            data: {
+              id: r.id || undefined,
+              shortcut: String(r.shortcut || "").trim().toLowerCase().replace(/^\//, ""),
+              content: String(r.content || "").trim(),
+              topic: r.topic?.trim() || null,
+              sortOrder: r.order ?? i,
+            },
+          });
+        }
+      });
+      const rows = await prisma.quickReply.findMany({ orderBy: { sortOrder: "asc" } });
+      return NextResponse.json({ success: true, data: rows.map((r: any) => toQuickReply(r)) });
     }
 
     if (action === "DELETE" && id) {
-      current = current.filter((r) => r.id !== id);
-      saveQuickReplies(current);
-      return NextResponse.json({ success: true, data: current });
+      await prisma.quickReply.deleteMany({ where: { id } });
+      const rows = await prisma.quickReply.findMany({ orderBy: { sortOrder: "asc" } });
+      return NextResponse.json({ success: true, data: rows.map((r: any) => toQuickReply(r)) });
     }
 
     if (action === "ADD" && reply) {
-      const newReply: QuickReply = {
-        id: reply.id || `qr-${Date.now()}`,
-        shortcut: reply.shortcut.trim().toLowerCase().replace(/^\//, ""),
-        content: reply.content.trim(),
-        topic: reply.topic?.trim() || "Chung",
-      };
-      current.push(newReply);
-      saveQuickReplies(current);
-      return NextResponse.json({ success: true, data: current });
+      const created = await prisma.quickReply.create({
+        data: {
+          id: reply.id || undefined,
+          shortcut: String(reply.shortcut || "").trim().toLowerCase().replace(/^\//, ""),
+          content: String(reply.content || "").trim(),
+          topic: reply.topic?.trim() || null,
+          sortOrder: reply.order ?? 0,
+        },
+      });
+      const rows = await prisma.quickReply.findMany({ orderBy: { sortOrder: "asc" } });
+      return NextResponse.json({ success: true, data: rows.map((r: any) => toQuickReply(r)) });
     }
 
     if (action === "UPDATE" && reply) {
-      current = current.map((r) =>
-        r.id === reply.id
-          ? {
-              ...r,
-              shortcut: reply.shortcut.trim().toLowerCase().replace(/^\//, ""),
-              content: reply.content.trim(),
-              topic: reply.topic?.trim() || r.topic,
-            }
-          : r
-      );
-      saveQuickReplies(current);
-      return NextResponse.json({ success: true, data: current });
+      const updated = await prisma.quickReply.update({
+        where: { id: reply.id },
+        data: {
+          shortcut: String(reply.shortcut || "").trim().toLowerCase().replace(/^\//, ""),
+          content: String(reply.content || "").trim(),
+          topic: reply.topic?.trim() || undefined,
+        },
+      });
+      void updated;
+      const rows = await prisma.quickReply.findMany({ orderBy: { sortOrder: "asc" } });
+      return NextResponse.json({ success: true, data: rows.map((r: any) => toQuickReply(r)) });
     }
 
     return NextResponse.json({ success: false, error: "Hành động không hợp lệ" }, { status: 400 });

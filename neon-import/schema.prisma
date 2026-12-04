@@ -1,0 +1,559 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleType {
+  ADMIN
+  SALE
+  MARKETING
+  WAREHOUSE
+  ACCOUNTANT
+}
+
+enum ChannelType {
+  FACEBOOK_PAGE
+  ZALO_OA
+  ZALO_PERSONAL // Zalo cá nhân qua QR sidecar (không phải OA chính thức)
+}
+
+enum SenderType {
+  CUSTOMER
+  AGENT
+  BOT
+  SYSTEM
+}
+
+enum ConversationStatus {
+  OPEN
+  RESOLVED
+  SNOOZED
+}
+
+enum OrderStatus {
+  NEW               // Mới
+  PENDING_STOCK     // Chờ hàng
+  CONFIRMED         // Đã xác nhận
+  PACKING           // Đang đóng hàng
+  WAITING_SHIPPER   // Chờ chuyển hàng (đã đẩy ĐVVC) — thêm 27/11
+  SHIPPED           // Đã gửi hàng (Đang giao)
+  DELIVERED         // Đã nhận
+  PAID              // Đã thu tiền — thêm 27/11
+  RETURNING         // Đang hoàn — thêm 27/11
+  EXCHANGING        // Đang đổi — thêm 27/11
+  PARTIAL_RETURN    // Hoàn 1 phần — thêm 27/11
+  RETURNED          // Đơn hoàn
+  CANCELLED         // Đã hủy
+}
+
+enum PaymentMethod {
+  COD
+  BANK_TRANSFER
+  ONLINE
+}
+
+enum CarrierProvider {
+  GHN
+  GHTK
+  VIETTEL_POST
+  SPX
+  JT_EXPRESS
+}
+
+// -------------------------------------------------------------
+// 1. Phân quyền & Tài khoản người dùng
+// -------------------------------------------------------------
+model Role {
+  id          String    @id @default(uuid())
+  code        RoleType  @unique
+  name        String
+  description String?
+  permissions Json      // Cấu hình RBAC Matrix chi tiết: { "view_orders": true, "edit_orders": true, ... }
+  users       User[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("roles")
+}
+
+model User {
+  id            String         @id @default(uuid())
+  email         String         @unique
+  // Đăng nhập dùng OTP qua email (model OtpCode), KHÔNG dùng mật khẩu.
+  // passwordHash chỉ còn để tương thích ngược, luôn để NULL với tài khoản mới.
+  passwordHash  String?
+  name          String
+  phone         String?
+  avatar        String?
+  isActive      Boolean        @default(true)
+  isOnline      Boolean        @default(false)
+  roleId        String
+  role          Role           @relation(fields: [roleId], references: [id])
+  conversations Conversation[] @relation("AssignedAgent")
+  orders        Order[]        @relation("AssignedSale")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@map("users")
+}
+
+// -------------------------------------------------------------
+// 2. Kênh bán hàng (Facebook Fanpage / Zalo OA)
+// -------------------------------------------------------------
+model Channel {
+  id                 String         @id @default(uuid())
+  type               ChannelType
+  name               String
+  externalId         String         @unique // Page ID hoặc Zalo OA ID
+  avatar             String?
+  accessToken        String         @db.Text
+  refreshToken       String?        @db.Text
+  tokenExpiresAt     DateTime?
+  isConnected        Boolean        @default(true)
+  webhookSecret      String?
+  defaultWarehouseId String?
+  defaultWarehouse   Warehouse?     @relation(fields: [defaultWarehouseId], references: [id])
+  routingRule        String         @default("ROUND_ROBIN") // ROUND_ROBIN, ONLINE_ONLY, MANUAL
+  isCombined         Boolean        @default(false) // Trang đã gộp (hiển thị chung)
+  conversations      Conversation[]
+  orders             Order[]
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  @@map("channels")
+}
+
+// -------------------------------------------------------------
+// 3. Quản lý Kho & Tồn kho
+// -------------------------------------------------------------
+model Warehouse {
+  id             String             @id @default(uuid())
+  name           String             // Ví dụ: "Kho gia vị 1", "Kho Tổng HCM"
+  code           String             @unique
+  phone          String
+  province       String             // Tỉnh / Thành phố
+  district       String             // Quận / Huyện
+  ward           String             // Phường / Xã
+  detailAddress  String             // Số nhà, tên đường
+  isDefault      Boolean            @default(false)
+  isActive       Boolean            @default(true)
+  channels       Channel[]
+  orders         Order[]
+  stockLevels    ProductInventory[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@map("warehouses")
+}
+
+// -------------------------------------------------------------
+// 4. Sản phẩm, Biến thể & Tồn kho
+// -------------------------------------------------------------
+model Product {
+  id          String             @id @default(uuid())
+  sku         String             @unique
+  barcode     String?
+  name        String             // Bột hành, Bột tỏi, v.v.
+  category    String?
+  description String?            @db.Text
+  unit        String             @default("Hộp")
+  weightGrams Int                @default(200) // Khối lượng để tính cước ĐVVC
+  costPrice   Decimal            @default(0) @db.Decimal(12, 2)
+  salePrice   Decimal            @default(0) @db.Decimal(12, 2)
+  isCombo     Boolean            @default(false)
+  comboItems  Json?              // Lưu các thành phần con nếu là Combo [{ "productId": "...", "quantity": 2 }]
+  imageUrl    String?
+  isActive    Boolean            @default(true)
+  allowNegativeStock Boolean      @default(false)
+  minStockAlert Int?
+  shippingStock Int              @default(0) // Tồn chờ gửi (đang đóng gói/chờ ĐVVC lấy)
+  variants    ProductVariant[]
+  inventories ProductInventory[]
+  orderItems  OrderItem[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@map("products")
+}
+
+model ProductVariant {
+  id          String             @id @default(uuid())
+  productId   String
+  product     Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku         String             @unique
+  name        String             // Hộp 100g, Hộp 200g, Hộp 500g
+  salePrice   Decimal            @db.Decimal(12, 2)
+  costPrice   Decimal?           @db.Decimal(12, 2)
+  weightGrams Int                @default(100)
+  inventories ProductInventory[]
+  orderItems  OrderItem[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@map("product_variants")
+}
+
+model ProductInventory {
+  id             String          @id @default(uuid())
+  warehouseId    String
+  warehouse      Warehouse       @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantId      String?
+  variant        ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  physicalStock  Int             @default(0) // Tồn kho thực tế
+  availableStock Int             @default(0) // Tồn có thể bán (trừ đi đơn đã chốt chờ gửi)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@unique([warehouseId, productId, variantId])
+  @@map("product_inventories")
+}
+
+// -------------------------------------------------------------
+// 5. Khách hàng & Lịch sử
+// -------------------------------------------------------------
+model Customer {
+  id               String         @id @default(uuid())
+  name             String
+  // SĐT KHÔNG unique: dữ liệu thật có 1003 khách phone "" và 1 SĐT trùng
+  // nhau (kiểm chứng 02/12). Import chuyển "" -> NULL. Tra cứu theo SĐT
+  // dùng index thường, không dùng unique.
+  phone            String?
+  secondaryPhone   String?
+  networkCarrier   String?        // Mobifone, Viettel, Vinaphone...
+  carrier          String?        // Nhà mạng (trường `carrier` trong JSON)
+  email            String?
+  avatar           String?
+  gender           String?
+  dob              DateTime?      // Ngày sinh (JSON: chuỗi ngày, có thể trống)
+  province         String?
+  district         String?
+  ward             String?
+  detailAddress    String?
+  fullAddress      String?        // Địa chỉ đầy đủ (chuỗi gốc trong JSON)
+  totalOrders      Int            @default(0)
+  totalSpent       Decimal        @default(0) @db.Decimal(14, 2)
+  returnRate       Float          @default(0.0) // Tỷ lệ bom/hoàn hàng (%)
+  isBlacklisted    Boolean        @default(false)
+  badReportReason  String?        // Lý do báo xấu (bùng hàng, thái độ, v.v.)
+  fbUserPsid       String?        @unique // Facebook Page-Scoped User ID
+  fbGlobalUid      String?        // Facebook Global UID (KHÔNG unique: dữ liệu thật có 1 UID trùng)
+  fbProfileUrl     String?
+  fbThreadUrl      String?
+  zaloUserId       String?        @unique // Zalo User ID
+  notes            String?        @db.Text
+  conversations    Conversation[]
+  orders           Order[]
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([phone])
+  @@index([fbGlobalUid])
+  @@map("customers")
+}
+
+// -------------------------------------------------------------
+// 6. Hội thoại & Tin nhắn đa kênh
+// -------------------------------------------------------------
+model Conversation {
+  id              String             @id @default(uuid())
+  channelId       String
+  channel         Channel            @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  customerId      String
+  customer        Customer           @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  assignedUserId  String?
+  assignedUser    User?              @relation("AssignedAgent", fields: [assignedUserId], references: [id])
+  status          ConversationStatus @default(OPEN)
+  snippet         String?            @db.Text // Trích đoạn tin nhắn gần nhất
+  lastMessageAt   DateTime           @default(now())
+  unreadCount     Int                @default(0)
+  hasPhone        Boolean            @default(false)
+  hasOrder        Boolean            @default(false)
+  adOrPostId      String?            // Nguồn bài viết / ID chiến dịch quảng cáo
+  adOrPostUrl     String?            // Link bài viết hoặc bình luận gốc
+  adOrPostTitle   String?            // Tieu de/noi dung ngan bai viet nguon (binh luan)
+  adOrPostThumbnail String?          // Anh thumbnail bai viet/video nguon
+  adOrPostType    String?            // Loai nguon: video | photo | post
+  isAiAgentActive Boolean            @default(false) // Bật/tắt AI Agent tự động trả lời
+  assignedToName  String?            // Tên nhân viên phụ trách (chuỗi hiển thị trong JSON)
+  // Dấu "Đã xem" (read receipt, thêm 02/12): mốc ms khách đọc tới
+  // (lastReadAt), mốc ms tin Trang gửi mới nhất (lastAgentMessageAt),
+  // bên gửi tin cuối (lastMessageSenderType).
+  lastReadAt      DateTime?
+  lastAgentMessageAt DateTime?
+  lastMessageSenderType SenderType?
+  tags            ConversationTag[]
+  messages        Message[]
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([channelId, lastMessageAt])
+  @@index([customerId])
+  @@index([updatedAt]) // Poll delta: chỉ lấy hội thoại đổi sau mốc `since`
+  @@map("conversations")
+}
+
+model Message {
+  id               String       @id @default(uuid())
+  conversationId   String
+  conversation     Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderType       SenderType
+  senderName       String?
+  content          String       @db.Text
+  attachments      Json?        // Danh sách ảnh/video [{ "url": "...", "type": "image" }]
+  reactions        Json?        // [{ "emoji": "...", "count": n, "users": [...] }]
+  // Thứ tự tin trong 1 hội thoại (0,1,2...). createdAt trong JSON gốc chỉ
+  // là chuỗi giờ hiển thị "HH:MM" nên import phải tổng hợp lại; seq giữ
+  // đúng thứ tự gốc kể cả khi nhiều tin cùng createdAt.
+  seq              Int          @default(0)
+  isPhoneDetected  Boolean      @default(false)
+  detectedPhones   String[]     // Mảng SĐT tìm thấy bằng Regex
+  detectedAddress  String?      // Địa chỉ bóc tách tự động (JSON gốc là object -> import lưu dạng JSON string)
+  externalMsgId    String?      @unique // ID tin nhắn từ Facebook/Zalo
+  isRead           Boolean      @default(false)
+  createdAt        DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([conversationId, seq])
+  @@map("messages")
+}
+
+model Tag {
+  id            String            @id @default(uuid())
+  name          String            @unique // Ví dụ: [Kiểm hàng], [Câu hỏi], [Mua hàng], [Đã gửi], [Hết hàng], [Trả hàng]
+  color         String            // Hex color: #ef4444, #10b981, ...
+  description   String?
+  conversations ConversationTag[]
+  createdAt     DateTime          @default(now())
+
+  @@map("tags")
+}
+
+model ConversationTag {
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  tagId          String
+  tag            Tag          @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  assignedAt     DateTime     @default(now())
+
+  @@id([conversationId, tagId])
+  @@map("conversation_tags")
+}
+
+// -------------------------------------------------------------
+// 7. Đơn hàng & Chi tiết đơn (POS & Logistics)
+// -------------------------------------------------------------
+model Order {
+  id                  String          @id @default(uuid())
+  code                String          @unique // Mã hiển thị dạng #DH10023
+  customerId          String
+  customer            Customer        @relation(fields: [customerId], references: [id])
+  channelId           String
+  channel             Channel         @relation(fields: [channelId], references: [id])
+  warehouseId         String
+  warehouse           Warehouse       @relation(fields: [warehouseId], references: [id])
+  assignedSaleId      String?
+  assignedSale        User?           @relation("AssignedSale", fields: [assignedSaleId], references: [id])
+  status              OrderStatus     @default(NEW)
+  paymentMethod       PaymentMethod   @default(COD)
+  isFreeShipping      Boolean         @default(false)
+  isPaid              Boolean         @default(false)
+  
+  // Giá trị tính toán
+  subtotal            Decimal         @db.Decimal(12, 2) // Tiền hàng
+  shippingFee         Decimal         @default(0) @db.Decimal(12, 2) // Phí ship báo khách
+  discount            Decimal         @default(0) @db.Decimal(12, 2) // Giảm giá
+  totalAmount         Decimal         @db.Decimal(12, 2) // Tổng giá trị đơn = subtotal + shippingFee - discount
+  codAmount           Decimal         @default(0) @db.Decimal(12, 2) // Tiền thu hộ thực tế
+
+  // Thông tin nhận hàng (Snapshot khi chốt đơn)
+  customerName        String
+  customerPhone       String
+  shippingProvince    String
+  shippingDistrict    String
+  shippingWard        String
+  shippingAddress     String          // Địa chỉ số nhà / ngõ
+  fullAddress         String          // Địa chỉ đầy đủ đã chuẩn hóa
+
+  // Ghi chú
+  internalNote        String?         @db.Text // Ghi chú nội bộ cho Sale/Kho
+  printNote           String?         @db.Text // Ghi chú in trên phiếu gửi (Cho xem hàng, v.v.)
+
+  // Vận chuyển liên kết (GHN, GHTK, Viettel Post, SPX, J&T)
+  carrierProvider     CarrierProvider?
+  carrierTrackingCode String?         // Mã vận đơn ĐVVC
+  carrierStatus       String?         // Trạng thái từ webhook ĐVVC
+  carrierFee          Decimal?        @db.Decimal(12, 2) // Cước phí thực tế ĐVVC trừ vào ví
+  carrierNote         String?         // Ghi chú vận chuyển
+  syncedToCarrierAt   DateTime?
+  spxTrackingLink     String?         // Link tra cứu SPX
+  spxStatus           Int?            // Mã trạng thái SPX
+  spxStatusText       String?         // Text trạng thái SPX
+
+  // Nhãn / nguồn (JSON gốc có tags, pageId/pageName, địa chỉ thô)
+  tags                String[]        @default([])
+  pageId              String?         // Page ID nguồn của đơn
+  pageName            String?
+  customerAddress     String?         // Địa chỉ thô khách ghi (chưa chuẩn hóa)
+  receiverName        String?         // Người nhận (khác tên khách thì ghi riêng)
+  receiverPhone       String?
+
+  // Đối soát
+  reconciled          Boolean         @default(false)
+  reconciledAt        DateTime?
+
+  // Tên nhân viên hiển thị (JSON lưu chuỗi tên; assignedSaleId nối User khi có)
+  assignedSaleName    String?
+
+  items               OrderItem[]
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([status, createdAt])
+  @@index([customerId])
+  @@index([carrierTrackingCode])
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String          @id @default(uuid())
+  orderId     String
+  order       Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product         @relation(fields: [productId], references: [id])
+  variantId   String?
+  variant     ProductVariant? @relation(fields: [variantId], references: [id])
+  productName String
+  sku         String
+  quantity    Int             @default(1)
+  unitPrice   Decimal         @db.Decimal(12, 2)
+  discount    Decimal         @default(0) @db.Decimal(12, 2)
+  totalPrice  Decimal         @db.Decimal(12, 2)
+  weightGrams Int             @default(0) // Khoi luong 1 don vi (g) theo bien the da chon — snapshot de tinh cuoc DVVC (100g/200g)
+
+  @@map("order_items")
+}
+
+// -------------------------------------------------------------
+// 8. Cấu hình đối tác vận chuyển
+// -------------------------------------------------------------
+model ShippingCarrierConfig {
+  id          String          @id @default(uuid())
+  provider    CarrierProvider @unique
+  name        String
+  apiToken    String          @db.Text
+  shopId      String?
+  clientId    String?
+  isActive    Boolean         @default(true)
+  isSandbox   Boolean         @default(false)
+  settings    Json?           // Cấu hình thêm: ca lấy hàng, bảo hiểm, người trả cước
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@map("shipping_carrier_configs")
+}
+
+// -------------------------------------------------------------
+// 9. Đăng nhập OTP qua email (thay cho mật khẩu) — GĐ1
+//    Luồng thật (src/lib/auth.ts, 02/12): mã 6 số, chỉ lưu hash
+//    HMAC-SHA256, dùng 1 lần, hết hạn 10 phút, tối đa 5 lần gửi/giờ
+//    cho 1 email, nhập sai 5 lần khóa 15 phút. Phiên là token HMAC
+//    stateless (src/lib/authToken.ts, cookie httpOnly, hạn 7 ngày);
+//    bảng Session chỉ để thu hồi phiên + ghi vết (tùy chọn bật sau).
+// -------------------------------------------------------------
+model AllowedAccount {
+  id        String   @id @default(uuid())
+  email     String   @unique // Email được phép đăng nhập (anh thêm tay)
+  name      String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("allowed_accounts")
+}
+
+model OtpCode {
+  id          String    @id @default(uuid())
+  email       String
+  codeHash    String    // HMAC-SHA256("email:code") — không lưu mã trần
+  expiresAt   DateTime  // +10 phút
+  attempts    Int       @default(0)
+  lockedUntil DateTime?
+  usedAt      DateTime? // Mã đã dùng (dùng 1 lần) thì ghi mốc, không xóa ngay
+  createdAt   DateTime  @default(now())
+
+  @@index([email, createdAt])
+  @@map("otp_codes")
+}
+
+model OtpSendLog {
+  id     String   @id @default(uuid())
+  email  String
+  sentAt DateTime @default(now()) // Đếm số lần gửi trong 1 giờ (tối đa 5)
+
+  @@index([email, sentAt])
+  @@map("otp_send_logs")
+}
+
+model Session {
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique // SHA-256 của token phiên (không lưu token trần)
+  email      String
+  expiresAt  DateTime  // +7 ngày
+  revokedAt  DateTime? // Thu hồi ngay khi đăng xuất (nếu bật kiểm tra DB)
+  createdAt  DateTime  @default(now())
+
+  @@index([email])
+  @@map("sessions")
+}
+
+// -------------------------------------------------------------
+// 10. Cấu hình app (thay cho facebook_webhook_config.json)
+//     Chỉ chứa giá trị KHÔNG nhạy cảm. Secret (Verify Token,
+//     PULL_SECRET, Page Access Token, App Secret, Resend key,
+//     AUTH_SESSION_SECRET) ở biến môi trường hoặc bảng Channel.
+// -------------------------------------------------------------
+model AppConfig {
+  key       String   @id // vd: fb_worker_last_pulled_at, default_page_id, public_domain
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+
+  @@map("app_config")
+}
+
+// -------------------------------------------------------------
+// 11. Câu trả lời nhanh (data/quick_replies.json)
+// -------------------------------------------------------------
+model QuickReply {
+  id        String   @id @default(uuid())
+  shortcut  String   @unique // Từ khóa gõ tắt
+  content   String   @db.Text
+  topic     String?
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("quick_replies")
+}
+
+// -------------------------------------------------------------
+// 12. Trạng thái riêng từng bài viết (data/post_states.json)
+//     Chủ đề gán tay, "bỏ qua bình luận", thời điểm ẩn bình luận.
+// -------------------------------------------------------------
+model PostState {
+  postId           String   @id // ID bài viết Facebook
+  topic            String?
+  ignored          Boolean  @default(false)
+  commentsHiddenAt DateTime?
+  updatedAt        DateTime @updatedAt
+
+  @@map("post_states")
+}

@@ -1,37 +1,116 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  getStoredFacebookData,
-  syncConversationsFromMeta,
   fastSyncLatestConversations,
+  getConversationsDelta,
+  getConversationMessages,
+  getInitialConversations,
+  getOlderConversations,
+  syncCommentsFromMeta,
+  syncConversationsFromMeta,
 } from "@/lib/realConversationsStore";
-import { getFbWebhookConfig, getAllConnectedPages } from "@/lib/webhookConfig";
+import { getFbWebhookConfig, getAllConnectedPages, publicConnectedPages } from "@/lib/webhookConfig";
+import { pullWorkerMessages } from "@/lib/fbWebhookPull";
 
+// GET /api/facebook/conversations
+// - ?poll=true&since=<ms>&limit=50 : poll delta — chi tra hoi thoai/tin
+//   doi sau moc since (vai KB/lan khi khong co thay doi). Khong co since
+//   (lan dau) -> tra 100 hoi thoai moi nhat + tin cua hoi thoai moi nhat.
+// - ?before=<ms>&limit=60 : tai them hoi thoai cu hon moc `before`
+//   (theo lastMessageAt desc) — dung khi cuon xuong cuoi danh sach.
+// - ?conversationId=<id> : tin cua 1 hoi thoai (100 tin moi nhat) — dung
+//   khi bam mo hoi thoai chua tai tin.
+// - ?sync=true : dong bo Graph truoc roi tra delta/initial.
 export async function GET(req: NextRequest) {
   try {
-    const config = getFbWebhookConfig();
-    const connectedPages = getAllConnectedPages();
+    const config = await getFbWebhookConfig();
+    const connectedPages = await getAllConnectedPages();
     const { searchParams } = new URL(req.url);
     const forceSync = searchParams.get("sync") === "true";
     const isAutoPoll = searchParams.get("poll") === "true";
+    const sinceParam = searchParams.get("since");
+    const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 50));
+    const conversationId = searchParams.get("conversationId") || "";
 
-    let store = getStoredFacebookData();
+    const hasToken = Boolean((config.pageAccessToken && config.pageId) || connectedPages.length > 0);
 
-    // Tự động kiểm tra tin nhắn mới: Nếu cách lần quét trước > 5 giây hoặc poll=true hoặc sync=true
-    const isStale = !store.lastSyncedAt || Date.now() - new Date(store.lastSyncedAt).getTime() > 5000;
+    // Lay tin cua 1 hoi thoai rieng (khong phu thuoc poll).
+    if (conversationId) {
+      const messages = await getConversationMessages(conversationId, 100);
+      return NextResponse.json({
+        success: true,
+        serverTime: Date.now(),
+        conversationId,
+        messages: { [conversationId]: messages },
+      });
+    }
+
+    // Tai them hoi thoai cu hon moc `before` (cuon xuong cuoi danh sach).
+    // Khong phu thuoc poll/sync — chi doc Neon theo lastMessageAt.
+    const beforeParam = searchParams.get("before");
+    const beforeMs = beforeParam ? Number(beforeParam) || 0 : 0;
+    const beforeIdParam = searchParams.get("beforeId") || "";
+    if (beforeMs > 0) {
+      const older = await getOlderConversations(beforeMs, limit, beforeIdParam);
+      return NextResponse.json({
+        success: true,
+        serverTime: older.serverTime,
+        conversations: older.conversations,
+        messages: older.messages,
+        customers: older.customers,
+        deletedConversationIds: [],
+        hasMore: older.conversations.length >= limit,
+        data: {
+          conversations: older.conversations,
+          customers: older.customers,
+          messages: older.messages,
+        },
+      });
+    }
+
+    // Keo tin moi tu Worker webhook (Cloudflare D1): khong ton quota Graph
+    // API. Chay nen, khong chan tra du lieu — tin moi se hien o lan poll
+    // sau (<=5s). Loi keo khong bao gio lam hong hop thu.
+    // (Webhook hien ngung — Meta khong day tin ve tu 02/12 20:41, nghi do
+    // AI agent giu doan chat; anh KHONG tat AI duoc nen duong nay tam thoi
+    // khong dua tin moi ve.)
+    pullWorkerMessages().catch(() => {});
+
+    // Quet Graph API nhe (5 hoi thoai moi nhat moi Trang) khi kho lau chua
+    // quet — KE CA trong luot poll tu dong 5s. Vi webhook ngung nen poll
+    // la duong duy nhat dua tin moi ve kho ma khong can bam Dong bo tay.
+    // Chi chay toi da 1 lan moi POLL_SYNC_COOLDOWN_MS (2 phut) nho moc
+    // fb_last_synced_at (duoc cap nhat sau moi lan quet Graph, ke ca Dong
+    // bo tay); moi lan chi 1 lenh Graph/Trang ~ 60 lenh/gio — nhe hon
+    // nhieu so voi poll cu 1.440 lenh/gio. Tin moi ve kho se hien o lan
+    // poll delta sau (<=5s, nho lookback 15 phut cua getConversationsDelta).
+    const POLL_SYNC_COOLDOWN_MS = 2 * 60 * 1000;
+    const lastSyncedAt = await getLastSyncedAtMs();
+    const isStale = !lastSyncedAt || Date.now() - lastSyncedAt > POLL_SYNC_COOLDOWN_MS;
     const canSync = (config.pageAccessToken && config.pageId) || connectedPages.length > 0;
 
-    if (canSync && (forceSync || isAutoPoll || isStale)) {
+    if (canSync && (forceSync || isStale)) {
       try {
-        // Quét siêu tốc 5 cuộc trò chuyện mới nhất của tất cả Fanpage trong ~1 giây (chạy song song)
-        store = await fastSyncLatestConversations(5);
+        await fastSyncLatestConversations(5);
       } catch (syncErr) {
         console.warn("Background fast sync failed, using cached store:", syncErr);
       }
     }
+    // Dong bo binh luan nhe (chi khi cooldown rieng 10 phut troi qua):
+    // chay nen, khong chan response poll; tin moi se ve o lan poll sau.
+    syncCommentsFromMeta(false).catch((e) =>
+      console.warn("Background comment sync failed:", e)
+    );
+
+    const sinceMs = sinceParam ? Number(sinceParam) || 0 : 0;
+    const isDelta = isAutoPoll && sinceMs > 0;
+    const delta = isDelta
+      ? await getConversationsDelta(sinceMs, limit)
+      : await getInitialConversations(100);
 
     return NextResponse.json({
       success: true,
-      hasToken: Boolean((config.pageAccessToken && config.pageId) || connectedPages.length > 0),
+      hasToken,
+      serverTime: delta.serverTime,
       pageInfo: config.pageId
         ? {
             id: config.pageId,
@@ -39,19 +118,46 @@ export async function GET(req: NextRequest) {
             avatar: config.pageAvatar,
           }
         : null,
-      connectedPages,
-      data: store,
+      connectedPages: await publicConnectedPages(),
+      // Shape moi (delta): conversations/messages/customers chi phan doi.
+      // Giu them `data` dang cu (initial load) de component cu van doc duoc.
+      conversations: delta.conversations,
+      messages: delta.messages,
+      customers: delta.customers,
+      deletedConversationIds: delta.deletedConversationIds,
+      // Chi co y nghia o initial load (delta khong doi so hoi thoai cu).
+      hasMore: isDelta ? undefined : delta.conversations.length >= 100,
+      data: {
+        conversations: delta.conversations,
+        customers: delta.customers,
+        messages: delta.messages,
+      },
     });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
 }
 
+async function getLastSyncedAtMs(): Promise<number | null> {
+  try {
+    const { getPrisma } = await import("@/lib/prisma");
+    const row = await getPrisma().appConfig.findUnique({
+      where: { key: "fb_last_synced_at" },
+    });
+    return row?.value ? new Date(row.value).getTime() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const config = getFbWebhookConfig();
+    const config = await getFbWebhookConfig();
+    const connectedPages = await getAllConnectedPages();
+    const canSync =
+      (config.pageAccessToken && config.pageId) || connectedPages.length > 0;
 
-    if (!config.pageAccessToken || !config.pageId) {
+    if (!canSync) {
       return NextResponse.json(
         {
           success: false,
@@ -63,12 +169,27 @@ export async function POST(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const limit = Number(searchParams.get("limit")) || 60;
-    const updatedStore = await syncConversationsFromMeta(limit);
+    const merged = await syncConversationsFromMeta(limit);
+    // Dong bo binh luan luon (force, bo qua cooldown 10 phut) — nut Dong bo
+    // tay phai dua ca binh luan moi ve kho.
+    const commentSync = await syncCommentsFromMeta(true);
+    // Sau dong bo, tra initial load moi (frontend fetch lai bang since=0).
+    const delta = await getInitialConversations(100);
 
     return NextResponse.json({
       success: true,
-      count: updatedStore.conversations.length,
-      data: updatedStore,
+      count: merged,
+      commentThreads: commentSync.threads,
+      commentCount: commentSync.comments,
+      hasMore: delta.conversations.length >= 100,
+      conversations: delta.conversations,
+      messages: delta.messages,
+      customers: delta.customers,
+      data: {
+        conversations: delta.conversations,
+        customers: delta.customers,
+        messages: delta.messages,
+      },
       pageName: config.pageName,
     });
   } catch (error: any) {

@@ -4,20 +4,20 @@
 
 :root {
   /* UI/UX Pro Max - Design System Tokens: CRM & Client Management */
-  --color-primary: #2563eb;
-  --color-primary-hover: #1d4ed8;
+  --color-primary: #0071E3;
+  --color-primary-hover: #0077ED;
   --color-secondary: #3b82f6;
   --color-accent: #059669;
   --color-accent-hover: #047857;
-  --color-background: #f8fafc;
-  --color-foreground: #0f172a;
-  --color-card: #ffffff;
-  --color-card-foreground: #0f172a;
-  --color-muted: #f1f5f9;
-  --color-muted-foreground: #64748b;
-  --color-border: #e2e8f0;
+  --color-background: #FFFFFF;
+  --color-foreground: #1D1D1F;
+  --color-card: #F5F5F7;
+  --color-card-foreground: #1D1D1F;
+  --color-muted: #F5F5F7;
+  --color-muted-foreground: #6E6E73;
+  --color-border: #D2D2D7;
   --color-destructive: #dc2626;
-  --color-ring: #2563eb;
+  --color-ring: #0071E3;
 
   /* Density 8/10 - Dense / Dashboard tokens */
   --space-xs: 2px;
@@ -29,10 +29,34 @@
   --table-row-height: 38px;
 }
 
+/* shadcn/ui tokens — dang Tailwind 3 (HSL), them vao chu khong sua token cu ben tren. */
+:root {
+  --background: 0 0% 100%;
+  --foreground: 222.2 84% 4.9%;
+  --card: 0 0% 100%;
+  --card-foreground: 222.2 84% 4.9%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222.2 84% 4.9%;
+  --primary: 222.2 47.4% 11.2%;
+  --primary-foreground: 210 40% 98%;
+  --secondary: 210 40% 96.1%;
+  --secondary-foreground: 222.2 47.4% 11.2%;
+  --muted: 210 40% 96.1%;
+  --muted-foreground: 215.4 16.3% 46.9%;
+  --accent: 210 40% 96.1%;
+  --accent-foreground: 222.2 47.4% 11.2%;
+  --destructive: 0 84.2% 60.2%;
+  --destructive-foreground: 210 40% 98%;
+  --border: 214.3 31.8% 91.4%;
+  --input: 214.3 31.8% 91.4%;
+  --ring: 222.2 84% 4.9%;
+  --radius: 0.5rem;
+}
+
 body {
   color: var(--color-foreground);
   background: var(--color-background);
-  font-family: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -42,6 +66,11 @@ body {
 h1, h2, h3, h4, h5, h6 {
   text-wrap: balance;
   letter-spacing: -0.02em;
+}
+
+/* Apple: surfaces are colour changes, not boxes — cards sit on #F5F5F7 without border/shadow */
+.apple-surface {
+  background: #F5F5F7;
 }
 
 p, span, label, td, th {
@@ -87,4 +116,13 @@ a, button {
 
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
+}
+
+/* Làm mềm: chữ đậm <strong>/<b> chỉ còn medium, vùng bôi đen nhạt thay cho xanh đậm */
+strong, b {
+  font-weight: 500;
+}
+::selection {
+  background: #e2e8f0;
+  color: #0f172a;
 }

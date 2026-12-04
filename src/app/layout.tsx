@@ -1,14 +1,8 @@
-import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AppNavbar } from "@/components/layout/AppNavbar";
-
-const inter = Inter({
-  subsets: ["latin", "vietnamese"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-sans",
-  display: "swap",
-});
+import { MobileTabBar } from "@/components/layout/MobileTabBar";
 
 const mono = JetBrains_Mono({
   subsets: ["latin"],
@@ -18,8 +12,15 @@ const mono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "OmniCRM & POS - Quản lý Bán hàng & Hội thoại Đa Kênh",
+  title: "OmniCRM - Quản lý Bán hàng & Hội thoại Đa Kênh",
   description: "Hệ thống quản lý tin nhắn, đơn hàng và kho bán lẻ đa kênh Facebook chuẩn UI/UX Pro Max",
+};
+
+// Viewport cho dien thoai: dung do rong thiet bi, khong phong to mac dinh.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
@@ -28,10 +29,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="vi" className={`${inter.variable} ${mono.variable}`}>
-      <body className="antialiased min-h-screen flex flex-col bg-slate-50 font-sans text-slate-900 selection:bg-blue-600 selection:text-white">
+    <html lang="vi" className={`${mono.variable}`}>
+      <body className="antialiased min-h-dvh flex flex-col bg-white font-sans text-sm text-[#1D1D1F] selection:bg-[#E8E8ED] selection:text-[#1D1D1F]">
         <AppNavbar />
-        <main className="flex-1 w-full">{children}</main>
+        <main className="flex-1 min-h-0 w-full min-w-0 overflow-x-hidden flex flex-col">{children}</main>
+        <MobileTabBar />
       </body>
     </html>
   );

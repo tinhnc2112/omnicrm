@@ -179,6 +179,202 @@ export class MetaFacebookClient {
 
     return allConversations;
   }
+
+  /**
+   * 6. Lấy bài viết của Fanpage
+   * GET https://graph.facebook.com/v21.0/{page_id}/posts?fields=id,message,created_time,permalink_url,full_picture,likes.summary(true),comments.summary(true)
+   * Cần quyền pages_read_engagement trên Page Access Token.
+   */
+  async getPagePosts(pageId: string, pageAccessToken: string, limit = 50) {
+    // KHÔI PHỤC 02/12 ~15:00: token Trang đổi lại lúc 14:54 đã có đủ 2 quyền
+    // (kiểm chứng Graph trực tiếp: /posts kèm likes.summary(true),
+    // comments.summary(true) trả HTTP 200; đọc /{post-id}/comments trả 200).
+    // likes.summary(true) cần pages_read_engagement, comments.summary(true)
+    // cần pages_read_user_content — thêm lại 2 trường để bảng hiện số thật.
+    // Trước đây bỏ 2 trường vì token cũ thiếu quyền, cả lệnh /posts fail (#10).
+    // Nâng cấp tab Bài viết 02/12: thêm from (người tạo), status_type +
+    // attachments (phân loại ảnh/video). Trường "type" đã bỏ vì Meta báo
+    // lỗi #12 (deprecated từ v3.3); "shares" cũng lỗi #12 nên không lấy.
+    const fields = "id,message,created_time,permalink_url,full_picture,is_published,from{id,name,picture},status_type,attachments{type,media_type},likes.summary(true),comments.summary(true)";
+    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/posts?fields=${fields}&limit=${limit}&access_token=${pageAccessToken}`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không đọc được bài viết từ Facebook");
+    }
+    return data.data || [];
+  }
+
+  /**
+   * 6b. Lấy bài viết của Fanpage KÈM bài chưa đăng (dark post dùng chạy ads).
+   * GET .../{page_id}/posts?include_hidden=true — bai quang cao an (dark post,
+   * is_published=false, khong hien tren timeline Trang) chi lo dien qua
+   * tham so nay. Cung fields nhu getPagePosts de dong bo binh luan giong
+   * het bai thuong. Chi goi 1 lan moi dot dong bo binh luan.
+   */
+  async getPagePostsIncludingHidden(pageId: string, pageAccessToken: string, limit = 100) {
+    const fields = "id,message,created_time,permalink_url,full_picture,is_published,from{id,name,picture},status_type,attachments{type,media_type},likes.summary(true),comments.summary(true)";
+    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/posts?fields=${fields}&include_hidden=true&limit=${limit}&access_token=${pageAccessToken}`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không đọc được bài viết (kèm bài ẩn) từ Facebook");
+    }
+    return data.data || [];
+  }
+
+  /**
+   * 6c. Lấy 1 bài viết/video theo ID (dung cho bai ads lay tu creative).
+   * Tra null thay vi throw khi khong doc duoc (vd bai cua Trang khac) de
+   * dong bo bo qua bai do thay vi dung ca dot.
+   */
+  async getPostById(postId: string, pageAccessToken: string) {
+    const fields = "id,message,created_time,permalink_url,full_picture,is_published,from{id,name,picture},status_type,attachments{type,media_type},comments.summary(true)";
+    const url = `${this.baseUrl}/${this.apiVersion}/${postId}?fields=${fields}&access_token=${pageAccessToken}`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) {
+      console.error(`Không đọc được bài ${postId}:`, data.error?.message);
+      return null;
+    }
+    return data;
+  }
+
+  /**
+   * 6d. Lấy post/video ID cua cac quang cao dang ACTIVE trong 1 ad account.
+   * GET /act_{ad_account_id}/ads?filtering=effective_status IN [ACTIVE],
+   * fields creative{effective_object_story_id,object_story_id}.
+   * CAN QUYEN ads_read tren USER token — Page Access Token KHONG co quyen
+   * nay (goi bang Page token tra #200/#10). Chi dung khi da cau hinh
+   * fb_ads_account_id + fb_ads_user_token (user token co ads_read) trong
+   * AppConfig; chua cau hinh thi dong bo binh luan bo qua buoc nay.
+   */
+  async getActiveAdStoryIds(
+    adAccountId: string,
+    userAccessToken: string
+  ): Promise<{ adId: string; adName: string; storyId: string }[]> {
+    const filtering = encodeURIComponent(
+      JSON.stringify([{ field: "ad.effective_status", operator: "IN", value: ["ACTIVE"] }])
+    );
+    const fields = "id,name,effective_status,creative{effective_object_story_id,object_story_id}";
+    const url = `${this.baseUrl}/${this.apiVersion}/act_${adAccountId}/ads?fields=${fields}&filtering=${filtering}&limit=100&access_token=${encodeURIComponent(userAccessToken)}`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không đọc được danh sách quảng cáo đang chạy");
+    }
+    const out: { adId: string; adName: string; storyId: string }[] = [];
+    for (const ad of data.data || []) {
+      const storyId = ad.creative?.effective_object_story_id || ad.creative?.object_story_id;
+      if (storyId) out.push({ adId: String(ad.id), adName: String(ad.name || ""), storyId: String(storyId) });
+    }
+    return out;
+  }
+
+  /**
+   * 7. Lấy bình luận của một bài viết
+   * GET https://graph.facebook.com/v21.0/{post_id}/comments?fields=id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent&order=reverse_chronological
+   * Cần quyền pages_read_user_content trên Page Access Token.
+   */
+  async getPostComments(postId: string, pageAccessToken: string, limit = 50, includeReplies = false) {
+    const fields = "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent";
+    // filter=stream tra ca binh luan tra loi (reply) long nhau; mac dinh chi
+    // tra binh luan goc. Hop thu can ca reply cua Trang nen dung stream.
+    const filter = includeReplies ? "&filter=stream" : "";
+    const url = `${this.baseUrl}/${this.apiVersion}/${postId}/comments?fields=${fields}${filter}&order=reverse_chronological&limit=${limit}&access_token=${pageAccessToken}`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không đọc được bình luận từ Facebook");
+    }
+    return data.data || [];
+  }
+
+  /**
+   * 7b. Lấy toàn bộ bình luận của một bài viết (theo phân trang, tối đa max).
+   * Dùng cho các thao tác hàng loạt: ẩn tất cả, ẩn bình luận có SĐT, tải xuống.
+   */
+  async getAllPostComments(postId: string, pageAccessToken: string, max = 500) {
+    const fields = "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent";
+    const all: any[] = [];
+    let nextUrl: string | null = `${this.baseUrl}/${this.apiVersion}/${postId}/comments?fields=${fields}&order=reverse_chronological&limit=100&access_token=${pageAccessToken}`;
+    while (nextUrl && all.length < max) {
+      const res = await fetch(nextUrl);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || "Không đọc được bình luận từ Facebook");
+      }
+      const batch = data.data || [];
+      if (batch.length === 0) break;
+      all.push(...batch);
+      nextUrl = data.paging?.next || null;
+    }
+    return all.slice(0, max);
+  }
+
+  /**
+   * 8. Ẩn / hiện bình luận
+   * POST https://graph.facebook.com/v21.0/{comment_id}?is_hidden=true|false
+   */
+  async setCommentHidden(commentId: string, pageAccessToken: string, hidden: boolean) {
+    const url = `${this.baseUrl}/${this.apiVersion}/${commentId}?is_hidden=${hidden}&access_token=${pageAccessToken}`;
+    const res = await fetch(url, { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không ẩn/hiện được bình luận");
+    }
+    return data;
+  }
+
+  /**
+   * 9. Thích bình luận
+   * POST https://graph.facebook.com/v21.0/{comment_id}/likes
+   */
+  async likeComment(commentId: string, pageAccessToken: string) {
+    const url = `${this.baseUrl}/${this.apiVersion}/${commentId}/likes?access_token=${pageAccessToken}`;
+    const res = await fetch(url, { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không thích được bình luận");
+    }
+    return data;
+  }
+
+  /**
+   * 10. Trả lời một bình luận
+   * POST https://graph.facebook.com/v21.0/{comment_id}/comments?message=...
+   */
+  async replyToComment(commentId: string, pageAccessToken: string, message: string) {
+    const url = `${this.baseUrl}/${this.apiVersion}/${commentId}/comments?access_token=${pageAccessToken}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: message.trim() }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không trả lời được bình luận");
+    }
+    return data;
+  }
+
+  /**
+   * 11. Bình luận lên bài viết
+   * POST https://graph.facebook.com/v21.0/{post_id}/comments?message=...
+   */
+  async commentOnPost(postId: string, pageAccessToken: string, message: string) {
+    const url = `${this.baseUrl}/${this.apiVersion}/${postId}/comments?access_token=${pageAccessToken}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: message.trim() }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không bình luận được lên bài viết");
+    }
+    return data;
+  }
 }
 
 export const metaClient = new MetaFacebookClient();

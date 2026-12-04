@@ -1,19 +1,137 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
-import { Plus, Minus, Trash2, ExternalLink, X, User, Phone, MapPin } from "lucide-react";
+import { Plus, Minus, Trash2, ExternalLink, X, User, Phone, MapPin, RefreshCw, Copy, Check, Truck, Package } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider, Order, Product, ProductVariant } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
-import { getFacebookProfileOrSearchUrl, isPureNumericPsid } from "@/lib/facebookUrlHelper";
+import { getFacebookProfileOrSearchUrl } from "@/lib/facebookUrlHelper";
+import { parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
+import { baseProductName } from "@/lib/utils";
 import { OrderPancakeDetailModal } from "../modals/OrderPancakeDetailModal";
+import { SpxLabelPrintModal } from "../modals/SpxLabelPrintModal";
+
+// ---------- Đơn hàng của khách + hành trình SPX trong cuộc trò chuyện ----------
+// (kiểu Pancake: mở hội thoại là thấy ngay đơn + hành trình của khách đó.)
+// Bản sao y hệt logic cột Hành trình ở tab Đơn hàng (app/orders/page.tsx):
+// route track bắt buộc có orderId; mốc mới nhất lấy tracking_name;
+// giờ SPX là timestamp "giờ treo tường" nên format theo UTC, KHÔNG cộng 7h.
+type SpxJourneyEvent = { desc: string; time: string };
+type SpxJourneyInfo = {
+  latest: SpxJourneyEvent;
+  events: SpxJourneyEvent[];
+  fetchedAt: number;
+  error?: string;
+};
+const JOURNEY_TRACKABLE_STATUSES = ["WAITING_SHIPPER", "SHIPPED", "DELIVERED"];
+const JOURNEY_AUTOFETCH_MAX = 5;
+const JOURNEY_AUTOFETCH_GAP_MS = 500;
+
+function formatJourneyTime(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("vi-VN", {
+      timeZone: "UTC",
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(d);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
+    return `${get("day")}/${get("month")} ${get("hour")}:${get("minute")}`;
+  } catch {
+    const dd = String(d.getUTCDate()).padStart(2, "0");
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const hh = String(d.getUTCHours()).padStart(2, "0");
+    const mi = String(d.getUTCMinutes()).padStart(2, "0");
+    return `${dd}/${mm} ${hh}:${mi}`;
+  }
+}
+
+function normalizeJourneyEvents(data: any): SpxJourneyEvent[] {
+  const raw: any[] = Array.isArray(data?.events)
+    ? data.events
+    : Array.isArray(data?.tracking_info)
+      ? data.tracking_info
+      : [];
+  const events: SpxJourneyEvent[] = [];
+  for (const e of raw) {
+    const desc = String(
+      e.status || e.tracking_name || e.description || e.milestone_name || ""
+    ).trim();
+    if (!desc) continue;
+    let time = "";
+    if (typeof e.time === "string" && e.time) time = e.time;
+    else if (typeof e.timeUnix === "number" && e.timeUnix) time = new Date(e.timeUnix * 1000).toISOString();
+    else if (typeof e.actual_time === "number" && e.actual_time) time = new Date(e.actual_time * 1000).toISOString();
+    else if (typeof e.time === "number" && e.time) time = new Date(e.time * 1000).toISOString();
+    if (!time || isNaN(new Date(time).getTime())) continue;
+    events.push({ desc, time });
+  }
+  events.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
+  return events;
+}
+
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  NEW: "Mới",
+  PENDING_STOCK: "Chờ hàng",
+  CONFIRMED: "Đã xác nhận",
+  PACKING: "Đang đóng hàng",
+  WAITING_SHIPPER: "Chờ chuyển hàng",
+  SHIPPED: "Đã gửi hàng",
+  DELIVERED: "Đã nhận",
+  PAID: "Đã thu tiền",
+  RETURNING: "Đang hoàn",
+  EXCHANGING: "Đang đổi",
+  PARTIAL_RETURN: "Hoàn 1 phần",
+  RETURNED: "Đã hoàn",
+  CANCELLED: "Đã hủy",
+};
+
+const CARRIER_SHORT_LABEL: Record<string, string> = {
+  SPX: "SPX",
+  GHN: "GHN",
+  GHTK: "GHTK",
+  VIETTEL_POST: "Viettel",
+  JT_EXPRESS: "J&T",
+};
+
+function formatOrderDate(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("vi-VN", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(d);
+  } catch {
+    return "";
+  }
+}
+
+// So SĐT: bỏ ký tự không phải số, 84 -> 0, so 9 số cuối (khách có thể lưu
+// 84... trong đơn nhưng 0... trong hồ sơ khách, hoặc ngược lại).
+function normPhone(p?: string): string {
+  const d = (p || "").replace(/\D/g, "").replace(/^84/, "0");
+  return d.length >= 9 ? d.slice(-9) : d;
+}
 
 export function PosOrderRightColumn() {
   const {
     conversations,
     selectedConversationId,
     customers,
+    messages,
+    applyDetectedAddressToCustomer,
     updateCustomer,
     warehouses,
     products,
@@ -26,19 +144,41 @@ export function PosOrderRightColumn() {
     updateOrderItemPrice,
     removeOrderItem,
     submitCreateOrder,
-    resolveCustomerFacebookProfile,
+    orders,
+    fetchOrders,
   } = useCrmStore();
 
   const [productSearch, setProductSearch] = useState("");
   const [createdOrderCode, setCreatedOrderCode] = useState<string | null>(null);
   const [viewingOrder, setViewingOrder] = useState<Order | null>(null);
+  // In don = in nhan van don SPX theo mau Pancake (mo tu chi tiet don).
+  const [labelPrintOrder, setLabelPrintOrder] = useState<Order | null>(null);
+  // Hành trình SPX của đơn khách (mốc thật từ POST /api/spx action "track").
+  const [journeyByOrder, setJourneyByOrder] = useState<Record<string, SpxJourneyInfo>>({});
+  const [journeyLoadingIds, setJourneyLoadingIds] = useState<Record<string, boolean>>({});
+  const [copiedTrackingId, setCopiedTrackingId] = useState<string | null>(null);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const journeyFetchingRef = useRef<Set<string>>(new Set());
+  const journeyFetchedIdsRef = useRef<Set<string>>(new Set());
+  const ordersFetchedRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isResolvingProfile, setIsResolvingProfile] = useState(false);
+  const [showAddressSuggest, setShowAddressSuggest] = useState(false);
+
+  // Ghi chú khách hàng: gõ nháp ở local, tự lưu debounce 700ms + lưu ngay khi rời ô
+  // (trước đây PATCH từng phím — vừa nhiều request vừa dễ lệch thứ tự khi gõ nhanh
+  // rồi chuyển hội thoại ngay, có thể mất chữ cuối).
+  const [notesDraft, setNotesDraft] = useState("");
+  const [notesSavedTick, setNotesSavedTick] = useState(false);
+  const notesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const notesSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Modal chỉnh sửa thông tin khách hàng
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [modalCustomerName, setModalCustomerName] = useState("");
   const [modalCustomerPhone, setModalCustomerPhone] = useState("");
+  const [modalCustomerEmail, setModalCustomerEmail] = useState("");
+  const [modalCustomerDob, setModalCustomerDob] = useState("");
+  const [modalCustomerGender, setModalCustomerGender] = useState<"Nữ" | "Nam" | "Khác">("Nữ");
   const [modalCustomerAddress, setModalCustomerAddress] = useState("");
   const [modalCustomerNotes, setModalCustomerNotes] = useState("");
 
@@ -46,6 +186,9 @@ export function PosOrderRightColumn() {
     if (!customer) return;
     setModalCustomerName(customer.name || "");
     setModalCustomerPhone(customer.phone || "");
+    setModalCustomerEmail(customer.email || "");
+    setModalCustomerDob(customer.dob || "");
+    setModalCustomerGender(customer.gender === "MALE" ? "Nam" : customer.gender === "OTHER" ? "Khác" : "Nữ");
     setModalCustomerAddress(customer.fullAddress || customer.detailAddress || "");
     setModalCustomerNotes(customer.notes || "");
     setIsCustomerModalOpen(true);
@@ -57,6 +200,9 @@ export function PosOrderRightColumn() {
     updateCustomer(customer.id, {
       name: modalCustomerName.trim(),
       phone: modalCustomerPhone.trim(),
+      email: modalCustomerEmail.trim(),
+      dob: modalCustomerDob.trim(),
+      gender: modalCustomerGender === "Nam" ? "MALE" : modalCustomerGender === "Khác" ? "OTHER" : "FEMALE",
       fullAddress: modalCustomerAddress.trim(),
       detailAddress: modalCustomerAddress.trim(),
       notes: modalCustomerNotes.trim(),
@@ -83,6 +229,9 @@ export function PosOrderRightColumn() {
     const items: SearchItemResult[] = [];
 
     products.forEach((p) => {
+      // Chi cho chon san pham dang ban; san pham INACTIVE (vd placeholder
+      // import cho san pham da xoa) khong duoc dua vao don.
+      if ((p as any).status === "INACTIVE") return;
       if (p.variants && p.variants.length > 0) {
         p.variants.forEach((v) => {
           const vSku = (v.sku || "").trim().toLowerCase();
@@ -176,56 +325,200 @@ export function PosOrderRightColumn() {
       }
     : null;
 
+  // Ghi chú khách hàng: đồng bộ bản nháp khi đổi khách; lưu debounce + lưu khi rời ô.
+  useEffect(() => {
+    if (notesTimerRef.current) clearTimeout(notesTimerRef.current);
+    setNotesDraft(customer?.notes || "");
+    setNotesSavedTick(false);
+  }, [customer?.id]);
+
+  const saveCustomerNotes = (value: string) => {
+    if (!customer) return;
+    if (value === (customer.notes || "")) return;
+    updateCustomer(customer.id, { notes: value });
+    setNotesSavedTick(true);
+    if (notesSavedTimerRef.current) clearTimeout(notesSavedTimerRef.current);
+    notesSavedTimerRef.current = setTimeout(() => setNotesSavedTick(false), 2000);
+  };
+
+  // Dia chi khach da gui trong tin nhan (kieu Pancake): bam vao o dia chi
+  // khi tao don se hien danh sach nay, bam 1 dong la tu dien day du.
+  const detectedAddresses = useMemo(() => {
+    if (!activeConv) return [];
+    const convMessages = messages[activeConv.id] || [];
+    const seen = new Set<string>();
+    const list: Array<{
+      detail: string;
+      ward: string;
+      district: string;
+      province: string;
+      fullText: string;
+      snippet: string;
+    }> = [];
+    for (let i = convMessages.length - 1; i >= 0; i--) {
+      const m: any = convMessages[i];
+      if (m.senderType !== "CUSTOMER") continue;
+      const d = m.detectedAddress;
+      let parsed: { detail: string; ward: string; district: string; province: string; fullText: string } | null = null;
+      // Luon tach lai tai cho bang bo tach hien tai: dia chi da luu tu truoc
+      // co the do bo tach cu (ban 1) tao ra, kem sach hon (lan ca cau dat
+      // hang, so dien thoai, tinh mac dinh sai). Chi dung ban da luu khi
+      // tach lai khong ra ket qua.
+      if (m.content) {
+        parsed = parseVietnameseAddress(m.content);
+      }
+      if (!parsed && d?.parsed) {
+        const parts = [d.parsed.detail, d.parsed.ward, d.parsed.district, d.parsed.province].filter(Boolean);
+        parsed = { ...d.parsed, fullText: d.fullText || parts.join(", ") };
+      } else if (!parsed && d?.fullText) {
+        parsed = d;
+      }
+      if (!parsed || !parsed.fullText) continue;
+      if (seen.has(parsed.fullText)) continue;
+      seen.add(parsed.fullText);
+      list.push({ ...parsed, snippet: m.content });
+      if (list.length >= 5) break;
+    }
+    return list;
+  }, [messages, activeConv]);
+
+  useEffect(() => {
+    setShowAddressSuggest(false);
+  }, [activeConv?.id]);
+
+  // ---- Đơn hàng của khách (kiểu Pancake): tất cả đơn của khách đó, mới
+  // nhất trước. Khớp theo customerId trước (đơn tạo từ hội thoại/POS lưu
+  // đúng customerId của hội thoại); đơn tạo tay ở tab Đơn hàng có
+  // customerId dạng cust_* nên khớp thêm theo SĐT.
+  const customerOrders = useMemo(() => {
+    if (!customer) return [];
+    const cid = customer.id;
+    const phone = normPhone(customer.phone);
+    const list = (orders || []).filter((o) => {
+      if (cid && o.customerId && o.customerId === cid) return true;
+      const op = normPhone(o.customerPhone);
+      if (phone && op && phone === op) return true;
+      return false;
+    });
+    return list.sort(
+      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
+  }, [orders, customer]);
+
+  // Tab Đơn hàng mới tải đơn; Hộp thư thì chưa — tải 1 lần khi mở Hộp thư.
+  useEffect(() => {
+    if (ordersFetchedRef.current) return;
+    if ((orders || []).length > 0) {
+      ordersFetchedRef.current = true;
+      return;
+    }
+    ordersFetchedRef.current = true;
+    setOrdersLoading(true);
+    fetchOrders().finally(() => setOrdersLoading(false));
+  }, [orders, fetchOrders]);
+
+  // Tra hành trình SPX cho 1 đơn (y hệt tab Đơn hàng; route track bắt buộc
+  // có orderId để tìm đơn + lưu spxStatusText mới vào DB).
+  const fetchOrderJourney = useCallback(async (order: Order, force?: boolean) => {
+    const trackingNo = (order.carrierTrackingCode || "").trim();
+    if (!trackingNo) return;
+    const key = `${order.id}:${trackingNo}`;
+    if (!force && journeyFetchedIdsRef.current.has(key)) return;
+    if (journeyFetchingRef.current.has(order.id)) return;
+    journeyFetchingRef.current.add(order.id);
+    journeyFetchedIdsRef.current.add(key);
+    setJourneyLoadingIds((m) => ({ ...m, [order.id]: true }));
+    try {
+      const res = await fetch("/api/spx", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "track", orderId: order.id, trackingNo }),
+      });
+      const j = await res.json();
+      if (!j.success) throw new Error(j.error || "SPX báo lỗi");
+      const events = normalizeJourneyEvents(j.data);
+      if (events.length === 0) {
+        setJourneyByOrder((m) => ({
+          ...m,
+          [order.id]: { latest: { desc: "", time: "" }, events: [], fetchedAt: Date.now(), error: "SPX chưa trả mốc hành trình" },
+        }));
+        return;
+      }
+      setJourneyByOrder((m) => ({
+        ...m,
+        [order.id]: { latest: events[0], events, fetchedAt: Date.now() },
+      }));
+    } catch (err: any) {
+      setJourneyByOrder((m) => ({
+        ...m,
+        [order.id]: { latest: { desc: "", time: "" }, events: [], fetchedAt: Date.now(), error: err?.message || "Không tra được hành trình" },
+      }));
+    } finally {
+      journeyFetchingRef.current.delete(order.id);
+      setJourneyLoadingIds((m) => {
+        const n = { ...m };
+        delete n[order.id];
+        return n;
+      });
+    }
+  }, []);
+
+  // Tự tra hành trình khi mở hội thoại của khách có đơn SPX đang vận
+  // chuyển/đã giao (mỗi đơn 1 lần; gọi nối tiếp, cách 500ms để khỏi dồn
+  // dập SPX; tối đa 5 đơn/lượt mở). Đổi mã vận đơn thì tra lại (key theo
+  // mã vận đơn nên đơn vừa đẩy xong sẽ được tra ngay).
+  useEffect(() => {
+    const targets = customerOrders
+      .filter((o) => (o.carrierTrackingCode || "").trim())
+      .filter(
+        (o) =>
+          (o.carrierProvider || "").toUpperCase() === "SPX" ||
+          (o.carrierTrackingCode || "").trim().toUpperCase().startsWith("SPX")
+      )
+      .filter((o) => JOURNEY_TRACKABLE_STATUSES.includes(o.status as any))
+      .filter((o) => !journeyFetchedIdsRef.current.has(`${o.id}:${(o.carrierTrackingCode || "").trim()}`))
+      .slice(0, JOURNEY_AUTOFETCH_MAX);
+    if (targets.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const o of targets) {
+        if (cancelled) return;
+        await fetchOrderJourney(o);
+        await new Promise((r) => setTimeout(r, JOURNEY_AUTOFETCH_GAP_MS));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [customerOrders, fetchOrderJourney]);
+
+  const handleCopyTrackingCode = async (orderId: string, tracking: string) => {
+    const code = (tracking || "").trim();
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedTrackingId(orderId);
+      setTimeout(() => setCopiedTrackingId((cur) => (cur === orderId ? null : cur)), 2000);
+    } catch {
+      // Clipboard bị chặn: không báo lỗi, người dùng vẫn thấy mã để chép tay.
+    }
+  };
+
+  // Đóng modal chi tiết đơn thì tải lại đơn để cột phải cập nhật trạng
+  // thái/mã vận đơn mới (vd vừa đẩy đơn xong trong modal).
+  const handleCloseViewingOrder = useCallback(() => {
+    setViewingOrder(null);
+    fetchOrders();
+  }, [fetchOrders]);
+
   const profileSearchUrl = getFacebookProfileOrSearchUrl(
     customer?.fbProfileUrl || activeConv?.customerFbProfileUrl,
     customer?.name
   );
 
-  const handleOpenProfile = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    if (!customer) return;
-
-    if (
-      customer.fbProfileUrl &&
-      !customer.fbProfileUrl.includes("search/people") &&
-      !isPureNumericPsid(customer.fbProfileUrl)
-    ) {
-      window.open(customer.fbProfileUrl, "_blank", "noopener,noreferrer");
-      return;
-    }
-
-    const newTab = window.open("about:blank", "_blank");
-    setIsResolvingProfile(true);
-
-    try {
-      const threadMatch = activeConv?.customerFbThreadUrl?.match(/\/inbox\/(\d+)/);
-      const threadId = threadMatch ? threadMatch[1] : undefined;
-      const pageId = activeConv?.channelId ? activeConv.channelId.replace(/^fb_/, "") : undefined;
-
-      const resolvedUrl = await resolveCustomerFacebookProfile({
-        customerId: customer.id,
-        pageId,
-        threadId,
-        customerPsid: customer.fbUserPsid,
-        customerName: customer.name,
-      });
-
-      if (newTab) {
-        newTab.location.href = resolvedUrl;
-      } else {
-        window.open(resolvedUrl, "_blank", "noopener,noreferrer");
-      }
-    } catch {
-      if (newTab) newTab.location.href = profileSearchUrl;
-      else window.open(profileSearchUrl, "_blank", "noopener,noreferrer");
-    } finally {
-      setIsResolvingProfile(false);
-    }
-  };
-
   if (!activeConv || !customer) {
     return (
-      <div className="w-[30%] min-w-[320px] max-w-[380px] h-full bg-white flex items-center justify-center text-xs text-zinc-400">
+      <div className="hidden md:flex w-[30%] min-w-[320px] max-w-[380px] h-full bg-white items-center justify-center text-sm text-[#86868B]">
         Chưa chọn khách hàng
       </div>
     );
@@ -251,25 +544,25 @@ export function PosOrderRightColumn() {
   };
 
   return (
-    <div className="w-[30%] min-w-[320px] max-w-[380px] h-full bg-white flex flex-col select-none border-l border-zinc-200">
+    <div className="hidden md:flex w-[30%] min-w-[320px] max-w-[380px] h-full bg-white flex-col select-none border-l border-[#D2D2D7]">
       {/* Tabs */}
-      <div className="h-14 border-b border-zinc-200 flex items-center px-3 bg-white space-x-1 shrink-0">
+      <div className="h-16 border-b border-[#D2D2D7] flex items-center px-3 bg-white space-x-1 shrink-0">
         <button
           onClick={() => setActiveRightTab("INFO")}
-          className={`flex-1 py-1.5 text-xs rounded-lg active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer font-medium ${
+          className={`flex-1 h-9 text-sm rounded-lg active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer font-medium border ${
             activeRightTab === "INFO"
-              ? "bg-zinc-900 text-white font-semibold"
-              : "text-zinc-600 hover:bg-zinc-100"
+              ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+              : "text-[#515154] hover:bg-white border-transparent"
           }`}
         >
           Thông tin khách
         </button>
         <button
           onClick={() => setActiveRightTab("ORDER")}
-          className={`flex-1 py-1.5 text-xs rounded-lg active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer font-medium ${
+          className={`flex-1 h-9 text-sm rounded-lg active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer font-medium border ${
             activeRightTab === "ORDER"
-              ? "bg-zinc-900 text-white font-semibold"
-              : "text-zinc-600 hover:bg-zinc-100"
+              ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+              : "text-[#515154] hover:bg-white border-transparent"
           }`}
         >
           Tạo đơn POS {draftOrder.items.length > 0 && `(${draftOrder.items.length})`}
@@ -279,11 +572,11 @@ export function PosOrderRightColumn() {
       {createdOrderCode && (
         <div
           onClick={() => setViewingOrder(viewingOrder)}
-          className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold text-center cursor-pointer flex items-center justify-center space-x-1.5 transition-colors"
+          className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium text-center cursor-pointer flex items-center justify-center space-x-1.5 transition-colors"
           title="Bấm để mở và sửa toàn bộ thông tin chi tiết đơn hàng chuẩn Pancake"
         >
           <span>Đã tạo thành công đơn: #{createdOrderCode} (Bấm xem chi tiết)</span>
-          <ExternalLink className="w-3.5 h-3.5" />
+          <ExternalLink className="w-4 h-4" />
         </div>
       )}
 
@@ -291,9 +584,9 @@ export function PosOrderRightColumn() {
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {activeRightTab === "INFO" ? (
           /* TAB 1: THÔNG TIN KHÁCH */
-          <div className="space-y-3.5 text-xs">
+          <div className="space-y-3.5 text-sm">
             {/* Customer Avatar & Profile Link Card */}
-            <div className="p-3 bg-zinc-50 border border-zinc-200/80 rounded-xl flex items-center space-x-3">
+            <div className="p-3 bg-[#F5F5F7] border border-[#D2D2D7]/80 rounded-[18px] flex items-center space-x-3">
               <CustomerAvatar
                 name={customer.name}
                 avatar={customer.avatar}
@@ -306,62 +599,35 @@ export function PosOrderRightColumn() {
                 clickable={true}
               />
               <div className="min-w-0 flex-1 leading-tight">
-                <h4 className="font-semibold text-zinc-900 truncate text-sm">
+                <h4 className="font-medium text-[#1D1D1F] truncate text-sm">
                   {customer.name}
                 </h4>
-                <div className="mt-1.5">
-                  <button
-                    onClick={handleOpenProfile}
-                    disabled={isResolvingProfile}
-                    title="Mở trực tiếp trang cá nhân Facebook của khách hàng"
-                    className="inline-flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 px-2.5 py-1 rounded-md border border-blue-200/60 font-medium transition-colors cursor-pointer active:scale-[0.98]"
-                  >
-                    <ExternalLink className={`w-3 h-3 ${isResolvingProfile ? "animate-spin" : ""}`} />
-                    <span>{isResolvingProfile ? "Đang mở..." : "Mở trang cá nhân Facebook"}</span>
-                  </button>
-                </div>
               </div>
             </div>
 
             <div>
-              <label className="text-zinc-500 text-xs block mb-1">Tên khách hàng</label>
+              <label className="text-xs font-medium text-[#6E6E73] block mb-1">Tên khách hàng</label>
               <input
                 type="text"
                 value={customer.name}
                 onChange={(e) => updateCustomer(customer.id, { name: e.target.value })}
-                className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 transition-colors"
+                className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] focus:bg-white focus:outline-hidden focus:border-zinc-400 text-[#1D1D1F] transition-colors"
               />
             </div>
 
             <div>
-              <label className="text-zinc-500 text-xs block mb-1">Số điện thoại</label>
+              <label className="text-xs font-medium text-[#6E6E73] block mb-1">Số điện thoại</label>
               <input
                 type="text"
                 value={customer.phone}
                 onChange={(e) => updateCustomer(customer.id, { phone: e.target.value })}
                 placeholder="Nhập số điện thoại..."
-                className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 tabular-nums transition-colors"
+                className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] focus:bg-white focus:outline-hidden focus:border-zinc-400 text-[#1D1D1F] tabular-nums transition-colors"
               />
             </div>
 
             <div>
-              <div className="flex justify-between items-center mb-1">
-                <label className="text-zinc-500 text-xs">Link Facebook cá nhân</label>
-                {customer.fbProfileUrl && !customer.fbProfileUrl.includes("search/people") && (
-                  <span className="text-[10px] text-emerald-600 font-medium">✓ Đã lưu link trực tiếp</span>
-                )}
-              </div>
-              <input
-                type="text"
-                value={customer.fbProfileUrl && !customer.fbProfileUrl.includes("search/people") ? customer.fbProfileUrl : ""}
-                onChange={(e) => updateCustomer(customer.id, { fbProfileUrl: e.target.value })}
-                placeholder="Dán link facebook cá nhân (VD: https://facebook.com/username)..."
-                className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 transition-colors"
-              />
-            </div>
-
-            <div>
-              <label className="text-zinc-500 text-xs block mb-1">Địa chỉ giao hàng</label>
+              <label className="text-xs font-medium text-[#6E6E73] block mb-1">Địa chỉ giao hàng</label>
               <textarea
                 rows={2}
                 value={customer.fullAddress || customer.detailAddress}
@@ -372,33 +638,194 @@ export function PosOrderRightColumn() {
                   })
                 }
                 placeholder="Số nhà, đường, phường xã, quận huyện, tỉnh..."
-                className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 transition-colors"
+                className="w-full px-3 py-2.5 border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] focus:bg-white focus:outline-hidden focus:border-zinc-400 text-[#1D1D1F] transition-colors"
               />
             </div>
 
             <div>
-              <label className="text-zinc-500 text-xs block mb-1">Ghi chú khách hàng</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium text-[#6E6E73]">Ghi chú khách hàng</label>
+                {notesSavedTick && (
+                  <span className="text-[10px] text-emerald-600">Đã lưu ✓</span>
+                )}
+              </div>
               <textarea
                 rows={2}
-                value={customer.notes || ""}
-                onChange={(e) => updateCustomer(customer.id, { notes: e.target.value })}
+                value={notesDraft}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setNotesDraft(v);
+                  setNotesSavedTick(false);
+                  if (notesTimerRef.current) clearTimeout(notesTimerRef.current);
+                  notesTimerRef.current = setTimeout(() => saveCustomerNotes(v), 700);
+                }}
+                onBlur={() => {
+                  if (notesTimerRef.current) {
+                    clearTimeout(notesTimerRef.current);
+                    notesTimerRef.current = null;
+                  }
+                  saveCustomerNotes(notesDraft);
+                }}
                 placeholder="Sở thích, lưu ý giao hàng..."
-                className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 transition-colors"
+                className="w-full px-3 py-2.5 border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] focus:bg-white focus:outline-hidden focus:border-zinc-400 text-[#1D1D1F] transition-colors"
               />
+            </div>
+
+            {/* Đơn hàng của khách (kiểu Pancake): tất cả đơn, mới nhất trước,
+                kèm hành trình SPX để theo dõi ngay trong cuộc trò chuyện.
+                Bấm vào 1 đơn thì mở chi tiết đơn để xem/sửa/đẩy/in. */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium text-[#6E6E73]">
+                  Đơn hàng của khách ({customerOrders.length})
+                </label>
+                {customerOrders.length > 0 && (
+                  <Link href="/orders" className="text-xs text-[#0071E3] font-medium">
+                    Xem tất cả
+                  </Link>
+                )}
+              </div>
+              {ordersLoading && customerOrders.length === 0 ? (
+                <div className="p-3 bg-[#F5F5F7] border border-[#D2D2D7]/80 rounded-[18px] text-center text-xs text-[#86868B]">
+                  Đang tải đơn hàng...
+                </div>
+              ) : customerOrders.length === 0 ? (
+                <div className="p-3 bg-[#F5F5F7] border border-[#D2D2D7]/80 rounded-[18px] text-center text-xs text-[#86868B]">
+                  Khách chưa có đơn hàng nào
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {customerOrders.map((o) => {
+                    const orderCode = o.code || (o as any).orderCode || o.id;
+                    const itemsText = (o.items || [])
+                      .map((it) => `${baseProductName(it.productName)} ×${it.quantity}`)
+                      .join(", ");
+                    const tracking = (o.carrierTrackingCode || "").trim();
+                    const isSpx = (o.carrierProvider || "").toUpperCase() === "SPX" || tracking.toUpperCase().startsWith("SPX");
+                    const journeyInfo = journeyByOrder[o.id];
+                    const journeyLatest =
+                      journeyInfo && journeyInfo.events.length > 0 ? journeyInfo.latest : null;
+                    const journeyTooltip = journeyLatest
+                      ? [`Mã vận đơn: ${tracking}`, ...journeyInfo.events.map((e) => `${formatJourneyTime(e.time)} — ${e.desc}`)].join("\n")
+                      : tracking
+                        ? `${tracking}${o.spxStatusText ? ` — ${o.spxStatusText}` : ""}`
+                        : "Chưa đẩy ĐVVC";
+                    return (
+                      <div
+                        key={o.id}
+                        onClick={() => setViewingOrder(o)}
+                        className="p-3 bg-[#F5F5F7] border border-[#D2D2D7]/80 rounded-[18px] cursor-pointer hover:bg-[#F5F5F7]/60 space-y-1.5"
+                        title="Bấm để mở chi tiết đơn hàng"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#1D1D1F] text-sm">#{orderCode}</span>
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-white border border-[#D2D2D7] text-[#424245] shrink-0">
+                            {ORDER_STATUS_LABELS[o.status] || o.status}
+                          </span>
+                        </div>
+                        <div className="text-xs text-[#6E6E73]">
+                          {formatOrderDate(o.createdAt)}
+                          {itemsText ? ` · ${itemsText}` : ""}
+                        </div>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-[#6E6E73]">Tổng tiền</span>
+                          <span className="font-semibold text-[#1D1D1F] tabular-nums">
+                            {(o.totalAmount ?? 0).toLocaleString("vi-VN")}₫
+                          </span>
+                        </div>
+                        {tracking ? (
+                          <div className="pt-1 border-t border-[#D2D2D7]/60 space-y-1">
+                            <div className="flex items-center gap-1.5 text-xs">
+                              <Truck className="w-3.5 h-3.5 text-[#0071E3] shrink-0" />
+                              <span className="font-mono font-medium text-[#1D1D1F] truncate tabular-nums" title={tracking}>
+                                {tracking}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCopyTrackingCode(o.id, tracking);
+                                }}
+                                className="ml-auto shrink-0 w-6 h-6 flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] cursor-pointer"
+                                title="Sao chép mã vận đơn"
+                              >
+                                {copiedTrackingId === o.id ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                            <div className="flex items-start gap-1.5 text-xs text-[#424245]" title={journeyTooltip}>
+                              <Package className="w-3.5 h-3.5 text-[#6E6E73] shrink-0 mt-0.5" />
+                              {journeyLatest ? (
+                                <>
+                                  <span className="flex-1 min-w-0">
+                                    <span className="font-medium text-[#1D1D1F]">{journeyLatest.desc}</span>
+                                    <span className="text-[#6E6E73]"> · {formatJourneyTime(journeyLatest.time)}</span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      fetchOrderJourney(o, true);
+                                    }}
+                                    className="shrink-0 w-6 h-6 flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] cursor-pointer"
+                                    title="Tải lại hành trình"
+                                  >
+                                    <RefreshCw className={`w-3.5 h-3.5 ${journeyLoadingIds[o.id] ? "animate-spin" : ""}`} />
+                                  </button>
+                                </>
+                              ) : journeyLoadingIds[o.id] ? (
+                                <span className="text-[#6E6E73]">Đang tra hành trình...</span>
+                              ) : journeyInfo?.error ? (
+                                <>
+                                  <span className="flex-1 min-w-0 text-[#6E6E73]">{journeyInfo.error}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      fetchOrderJourney(o, true);
+                                    }}
+                                    className="shrink-0 w-6 h-6 flex items-center justify-center text-[#86868B] hover:text-[#1D1D1F] cursor-pointer"
+                                    title="Thử lại"
+                                  >
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="text-[#6E6E73]">
+                                  {o.spxStatusText || (isSpx ? "Đang chờ cập nhật hành trình" : "Chưa đẩy ĐVVC")}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="pt-1 border-t border-[#D2D2D7]/60 text-xs text-[#6E6E73]">
+                            {o.carrierProvider
+                              ? `Đơn vị vận chuyển: ${CARRIER_SHORT_LABEL[o.carrierProvider] || o.carrierProvider} — chưa có mã vận đơn`
+                              : "Chưa đẩy ĐVVC"}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <button
               onClick={() => setActiveRightTab("ORDER")}
-              className="w-full py-2 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              className="w-full h-9 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white rounded-full text-sm font-medium cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
             >
               Chuyển sang Tạo đơn hàng
             </button>
           </div>
         ) : (
           /* TAB 2: TẠO ĐƠN HÀNG */
-          <div className="space-y-4 text-xs">
+          <div className="space-y-4 text-sm">
             {/* Customer Box in POS: Direct editing + Click to open detailed modal */}
-            <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2.5 text-xs">
+            <div className="p-3 bg-[#F5F5F7] border border-[#D2D2D7] rounded-[18px] space-y-2.5 text-sm">
               <div className="flex items-center justify-between">
                 <div
                   onClick={openCustomerModal}
@@ -417,48 +844,55 @@ export function PosOrderRightColumn() {
                     clickable={false}
                   />
                   <div className="min-w-0">
-                    <span className="font-bold text-zinc-900 group-hover:text-blue-600 transition-colors truncate max-w-[150px] block">
+                    <span className="font-semibold text-[#1D1D1F] group-hover:text-[#424245] transition-colors truncate max-w-[150px] block">
                       {customer.name}
                     </span>
-                    <span className="text-[10px] text-zinc-500">Bấm để mở chi tiết</span>
+                    <span className="text-xs text-[#6E6E73]">Bấm để mở chi tiết</span>
                   </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={openCustomerModal}
-                  className="px-2.5 py-1 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-md text-[11px] font-semibold text-zinc-700 cursor-pointer transition-colors shadow-2xs"
+                  className="h-9 px-3.5 bg-white hover:bg-white border border-[#D2D2D7] rounded-full text-sm font-medium text-[#424245] cursor-pointer transition-colors shadow-none"
                 >
                   Chi tiết
                 </button>
               </div>
 
               {/* Direct editable inputs for Name, Phone, and Address in POS */}
-              <div className="space-y-1.5 pt-1.5 border-t border-zinc-200/80">
+              <div className="space-y-1.5 pt-1.5 border-t border-[#D2D2D7]/80">
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
-                    <label className="text-[10px] text-zinc-500 font-semibold block mb-0.5">Tên khách</label>
+                    <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Tên khách</label>
                     <input
                       type="text"
                       value={customer.name}
                       onChange={(e) => updateCustomer(customer.id, { name: e.target.value })}
                       placeholder="Tên khách hàng..."
-                      className="w-full px-2 py-1 bg-white border border-zinc-200 rounded-md text-xs font-semibold text-zinc-900 focus:outline-hidden focus:border-blue-500"
+                      className="w-full px-3 h-10 bg-white border border-[#D2D2D7] rounded-md text-sm font-medium text-[#1D1D1F] focus:outline-hidden focus:border-blue-500"
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-zinc-500 font-semibold block mb-0.5">Số điện thoại</label>
+                    <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Số điện thoại</label>
                     <input
                       type="text"
                       value={customer.phone}
                       onChange={(e) => updateCustomer(customer.id, { phone: e.target.value })}
                       placeholder="Số điện thoại..."
-                      className="w-full px-2 py-1 bg-white border border-zinc-200 rounded-md text-xs font-semibold text-zinc-900 tabular-nums focus:outline-hidden focus:border-blue-500"
+                      className="w-full px-3 h-10 bg-white border border-[#D2D2D7] rounded-md text-xs font-medium text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-blue-500"
                     />
                   </div>
                 </div>
-                <div>
-                  <label className="text-[10px] text-zinc-500 font-semibold block mb-0.5">Địa chỉ giao hàng</label>
+                <div className="relative">
+                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">
+                    Địa chỉ giao hàng
+                    {detectedAddresses.length > 0 && (
+                      <span className="text-[#0071E3] font-normal">
+                        {" "}· {detectedAddresses.length} địa chỉ từ tin nhắn
+                      </span>
+                    )}
+                  </label>
                   <textarea
                     rows={2}
                     value={customer.fullAddress !== undefined ? customer.fullAddress : (customer.detailAddress || "")}
@@ -468,20 +902,53 @@ export function PosOrderRightColumn() {
                         detailAddress: e.target.value,
                       })
                     }
+                    onFocus={() => setShowAddressSuggest(true)}
                     placeholder="Số nhà, đường, phường xã, quận huyện, tỉnh..."
-                    className="w-full px-2 py-1 bg-white border border-zinc-200 rounded-md text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 resize-none leading-relaxed"
+                    className="w-full px-3 py-2 bg-white border border-[#D2D2D7] rounded-md text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 resize-none leading-relaxed"
                   />
+                  {showAddressSuggest && (
+                    <>
+                      <div className="fixed inset-0 z-20" onClick={() => setShowAddressSuggest(false)} />
+                      <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#D2D2D7] rounded-lg shadow-lg z-30 max-h-56 overflow-y-auto divide-y divide-slate-100">
+                        {detectedAddresses.length === 0 ? (
+                          <div className="p-3 text-center text-[#86868B] text-xs">
+                            Không phát hiện địa chỉ nào trong tin nhắn của khách
+                          </div>
+                        ) : (
+                          detectedAddresses.map((a, idx) => (
+                            <div
+                              key={`${a.fullText}-${idx}`}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                if (customer) applyDetectedAddressToCustomer(customer.id, a);
+                                setShowAddressSuggest(false);
+                              }}
+                              className="p-2.5 hover:bg-[#F5F5F7] cursor-pointer"
+                            >
+                              <div className="flex items-start space-x-1.5">
+                                <MapPin className="w-3.5 h-3.5 text-[#0071E3] shrink-0 mt-0.5" />
+                                <div className="min-w-0">
+                                  <span className="font-medium text-[#1D1D1F] text-sm block">{a.fullText}</span>
+                                  <span className="text-xs text-[#6E6E73] block truncate">Tin nhắn: {a.snippet}</span>
+                                </div>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
 
             {/* Warehouse select */}
             <div>
-              <label className="text-zinc-500 text-xs block mb-1">Kho xuất hàng</label>
+              <label className="text-xs font-medium text-[#6E6E73] block mb-1">Kho xuất hàng</label>
               <select
                 value={draftOrder.warehouseId}
                 onChange={(e) => setDraftField("warehouseId", e.target.value)}
-                className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-white text-zinc-800 outline-hidden"
+                className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg text-sm bg-white text-[#1D1D1F] outline-hidden"
               >
                 {warehouses.length === 0 ? (
                   <option value="">Kho mặc định</option>
@@ -498,21 +965,21 @@ export function PosOrderRightColumn() {
             {/* Product Search & Select */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <label className="text-zinc-500 text-xs">Chọn sản phẩm</label>
+                <label className="text-xs font-medium text-[#6E6E73]">Chọn sản phẩm</label>
                 <Link
                   href="/products"
-                  className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+                  className="text-xs text-[#424245] hover:text-[#1D1D1F] font-medium"
                 >
                   + Thêm sản phẩm
                 </Link>
               </div>
 
               {products.length === 0 ? (
-                <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-lg text-center space-y-1.5">
-                  <p className="text-zinc-500 text-xs">Chưa có sản phẩm nào trong kho</p>
+                <div className="p-3 bg-[#F5F5F7] border border-[#D2D2D7] rounded-lg text-center space-y-1.5">
+                  <p className="text-xs font-medium text-[#6E6E73]">Chưa có sản phẩm nào trong kho</p>
                   <Link
                     href="/products"
-                    className="inline-block px-3 py-1.5 bg-zinc-900 text-white rounded-lg text-xs font-semibold"
+                    className="inline-flex items-center h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] text-white rounded-lg text-sm font-medium"
                   >
                     Tạo sản phẩm đầu tiên
                   </Link>
@@ -525,12 +992,12 @@ export function PosOrderRightColumn() {
                     onChange={(e) => setProductSearch(e.target.value)}
                     onKeyDown={handleSearchKeyDown}
                     placeholder="Nhập mã SKU (VD: BH-100G) rồi nhấn Enter..."
-                    className="w-full p-2 border border-zinc-200 rounded-lg text-xs bg-zinc-50 focus:bg-white focus:border-zinc-400 outline-hidden font-medium transition-colors"
+                    className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] focus:bg-white focus:border-zinc-400 outline-hidden font-medium transition-colors"
                   />
                   {productSearch && (
-                    <div className="max-h-56 overflow-y-auto border border-zinc-200 rounded-lg bg-white divide-y divide-zinc-100 shadow-md">
+                    <div className="max-h-56 overflow-y-auto border border-[#D2D2D7] rounded-lg bg-white divide-y divide-[#E8E8ED] shadow-none">
                       {matchingItems.length === 0 ? (
-                        <p className="p-3 text-zinc-400 text-center text-xs">
+                        <p className="p-3 text-[#86868B] text-center text-xs">
                           Không tìm thấy mẫu mã &quot;{productSearch}&quot;
                         </p>
                       ) : (
@@ -541,29 +1008,29 @@ export function PosOrderRightColumn() {
                               addOrderItem(item.product, 1, item.variant);
                               setProductSearch("");
                             }}
-                            className={`p-2.5 hover:bg-blue-50 cursor-pointer flex justify-between items-center transition-colors ${
-                              idx === 0 ? "bg-zinc-50/80" : ""
+                            className={`p-2.5 hover:bg-[#F5F5F7] cursor-pointer flex justify-between items-center transition-colors ${
+                              idx === 0 ? "bg-[#F5F5F7]/80" : ""
                             }`}
                           >
                             <div className="min-w-0 pr-2">
-                              <p className="font-semibold text-zinc-900 text-xs truncate">
+                              <p className="font-medium text-[#1D1D1F] text-xs truncate">
                                 {item.displayName}
                               </p>
-                              <div className="flex items-center space-x-2 mt-0.5 text-[11px] text-zinc-500">
-                                <span className="font-mono bg-zinc-100 px-1 py-0.2 rounded text-zinc-700">
+                              <div className="flex items-center space-x-2 mt-0.5 text-xs text-[#6E6E73]">
+                                <span className="font-mono bg-[#F5F5F7] px-1 py-0.2 rounded text-[#424245]">
                                   {item.sku}
                                 </span>
                                 {item.stock !== undefined && (
-                                  <span>Tồn: <strong className="text-zinc-700">{item.stock}</strong></span>
+                                  <span>Tồn: <strong className="text-[#424245]">{item.stock}</strong></span>
                                 )}
                               </div>
                             </div>
                             <div className="text-right shrink-0">
-                              <span className="font-bold text-zinc-900 text-xs tabular-nums block">
+                              <span className="font-semibold text-[#1D1D1F] text-xs tabular-nums block">
                                 {Number(item.price).toLocaleString("vi-VN")}₫
                               </span>
                               {idx === 0 && (
-                                <span className="text-[10px] text-blue-600 bg-blue-100/60 px-1.5 py-0.5 rounded font-medium">
+                                <span className="text-xs text-[#424245] bg-[#F5F5F7]/60 px-1.5 py-0.5 rounded font-medium">
                                   Enter để chọn
                                 </span>
                               )}
@@ -581,21 +1048,21 @@ export function PosOrderRightColumn() {
             {draftOrder.items.length > 0 && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-zinc-600 text-xs font-semibold">
+                  <label className="text-sm font-medium text-[#1D1D1F]">
                     Sản phẩm trong đơn ({draftOrder.items.length})
                   </label>
-                  <span className="text-[10px] text-blue-600 font-medium">Bấm vào ô giá để sửa</span>
+                  <span className="text-xs text-[#424245] font-medium">Bấm vào ô giá để sửa</span>
                 </div>
-                <div className="border border-zinc-200 rounded-xl divide-y divide-zinc-100 overflow-hidden bg-white shadow-2xs">
+                <div className="border border-[#D2D2D7] rounded-[18px] divide-y divide-[#E8E8ED] overflow-hidden bg-white shadow-none">
                   {draftOrder.items.map((it, idx) => (
-                    <div key={it.id} className="p-2.5 space-y-2 hover:bg-zinc-50/50 transition-colors">
+                    <div key={it.id} className="p-2.5 space-y-2 hover:bg-[#F5F5F7]/50 transition-colors">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <p className="font-semibold text-zinc-900 truncate text-xs">
+                          <p className="font-medium text-[#1D1D1F] truncate text-xs">
                             {it.productName}
                           </p>
                           {it.sku && (
-                            <span className="text-[10px] font-mono text-zinc-400 bg-zinc-100 px-1 py-0.2 rounded mt-0.5 inline-block">
+                            <span className="text-xs font-mono text-[#86868B] bg-[#F5F5F7] px-1 py-0.2 rounded mt-0.5 inline-block">
                               Mã: {it.sku}
                             </span>
                           )}
@@ -604,10 +1071,10 @@ export function PosOrderRightColumn() {
                         <button
                           type="button"
                           onClick={() => removeOrderItem(idx)}
-                          className="text-zinc-400 hover:text-rose-600 p-1 cursor-pointer transition-colors"
+                          className="w-9 h-9 flex items-center justify-center text-[#86868B] hover:text-rose-600 cursor-pointer transition-colors"
                           title="Xóa khỏi đơn"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
 
@@ -615,7 +1082,7 @@ export function PosOrderRightColumn() {
                       <div className="flex items-center justify-between gap-1 pt-1 border-t border-zinc-100">
                         {/* Editable Unit Price */}
                         <div className="flex items-center space-x-1">
-                          <span className="text-[11px] text-zinc-400 font-medium">Giá:</span>
+                          <span className="text-xs text-[#86868B] font-medium">Giá:</span>
                           <div className="relative">
                             <input
                               type="number"
@@ -623,11 +1090,11 @@ export function PosOrderRightColumn() {
                               step="1000"
                               value={it.unitPrice}
                               onChange={(e) => updateOrderItemPrice(idx, Number(e.target.value) || 0)}
-                              className="w-20 px-1.5 py-1 border border-zinc-300 rounded text-xs font-bold text-zinc-900 bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                              className="w-20 px-1.5 py-1 border border-zinc-300 rounded text-sm font-semibold text-[#1D1D1F] bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                               title="Bấm vào để chỉnh sửa giá tiền sản phẩm này"
                             />
                           </div>
-                          <span className="text-xs text-zinc-500 font-bold">₫</span>
+                          <span className="text-xs text-[#6E6E73] font-semibold">₫</span>
                         </div>
 
                         {/* Quantity Controls */}
@@ -635,29 +1102,29 @@ export function PosOrderRightColumn() {
                           <button
                             type="button"
                             onClick={() => updateOrderItemQty(idx, it.quantity - 1)}
-                            className="w-6 h-6 rounded border border-zinc-200 flex items-center justify-center hover:bg-zinc-100 active:scale-95 transition-all cursor-pointer"
+                            className="w-6 h-6 rounded border border-[#D2D2D7] flex items-center justify-center hover:bg-[#F5F5F7] active:scale-95 transition-all cursor-pointer"
                           >
-                            <Minus className="w-3 h-3 text-zinc-600" />
+                            <Minus className="w-3 h-3 text-[#515154]" />
                           </button>
                           <input
                             type="number"
                             min="1"
                             value={it.quantity}
                             onChange={(e) => updateOrderItemQty(idx, Math.max(1, Number(e.target.value) || 1))}
-                            className="w-9 h-6 border border-zinc-200 rounded text-center text-xs font-bold text-zinc-900 tabular-nums focus:outline-hidden focus:border-blue-500"
+                            className="w-9 h-6 border border-[#D2D2D7] rounded text-center text-sm font-semibold text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-blue-500"
                           />
                           <button
                             type="button"
                             onClick={() => updateOrderItemQty(idx, it.quantity + 1)}
-                            className="w-6 h-6 rounded border border-zinc-200 flex items-center justify-center hover:bg-zinc-100 active:scale-95 transition-all cursor-pointer"
+                            className="w-6 h-6 rounded border border-[#D2D2D7] flex items-center justify-center hover:bg-[#F5F5F7] active:scale-95 transition-all cursor-pointer"
                           >
-                            <Plus className="w-3 h-3 text-zinc-600" />
+                            <Plus className="w-3 h-3 text-[#515154]" />
                           </button>
                         </div>
 
                         {/* Line Total */}
                         <div className="text-right pl-1">
-                          <span className="text-xs font-bold text-blue-700 tabular-nums">
+                          <span className="text-xs font-semibold text-[#1D1D1F] tabular-nums">
                             {(it.unitPrice * it.quantity).toLocaleString("vi-VN")}₫
                           </span>
                         </div>
@@ -669,37 +1136,37 @@ export function PosOrderRightColumn() {
             )}
 
             {/* Payment & Calculation */}
-            <div className="space-y-2 pt-2 border-t border-zinc-200 text-xs">
-              <div className="flex justify-between text-zinc-500">
+            <div className="space-y-2 pt-2 border-t border-[#D2D2D7] text-sm">
+              <div className="flex justify-between text-[#6E6E73]">
                 <span>Tiền hàng:</span>
-                <span className="font-semibold text-zinc-800 tabular-nums">
+                <span className="font-medium text-[#1D1D1F] tabular-nums">
                   {subtotal.toLocaleString("vi-VN")}₫
                 </span>
               </div>
 
-              <div className="flex justify-between items-center text-zinc-500">
+              <div className="flex justify-between items-center text-[#6E6E73]">
                 <span>Phí giao hàng:</span>
                 <input
                   type="number"
                   value={draftOrder.shippingFee}
                   onChange={(e) => setDraftField("shippingFee", Number(e.target.value) || 0)}
-                  className="w-24 p-1.5 text-right border border-zinc-200 rounded-lg text-xs bg-zinc-50 tabular-nums font-medium"
+                  className="w-28 h-10 px-3 text-right border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] tabular-nums font-medium"
                 />
               </div>
 
-              <div className="flex justify-between items-center text-zinc-500">
+              <div className="flex justify-between items-center text-[#6E6E73]">
                 <span>Giảm giá:</span>
                 <input
                   type="number"
                   value={draftOrder.discount}
                   onChange={(e) => setDraftField("discount", Number(e.target.value) || 0)}
-                  className="w-24 p-1.5 text-right border border-zinc-200 rounded-lg text-xs bg-zinc-50 tabular-nums font-medium"
+                  className="w-28 h-10 px-3 text-right border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] tabular-nums font-medium"
                 />
               </div>
 
-              <div className="flex justify-between items-center pt-2 border-t border-zinc-200 font-medium">
-                <span className="text-zinc-900 font-semibold">Tổng thu hộ (COD):</span>
-                <span className="text-sm font-bold text-zinc-900 tabular-nums">
+              <div className="flex justify-between items-center pt-2 border-t border-[#D2D2D7] font-medium">
+                <span className="text-[#1D1D1F] font-medium">Tổng thu hộ (COD):</span>
+                <span className="text-sm font-semibold text-[#1D1D1F] tabular-nums">
                   {codAmount.toLocaleString("vi-VN")}₫
                 </span>
               </div>
@@ -709,10 +1176,10 @@ export function PosOrderRightColumn() {
             <button
               onClick={handleCreateOrder}
               disabled={isSubmitting || draftOrder.items.length === 0}
-              className={`w-full py-2.5 rounded-lg text-xs font-semibold active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-xs ${
+              className={`w-full h-10 rounded-lg text-sm font-medium active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-none ${
                 draftOrder.items.length > 0 && !isSubmitting
-                  ? "bg-zinc-900 hover:bg-zinc-800 text-white"
-                  : "bg-zinc-100 text-zinc-400 cursor-not-allowed"
+                  ? "bg-[#0071E3] hover:bg-[#0077ED] text-white"
+                  : "bg-[#F5F5F7] text-[#86868B] cursor-not-allowed"
               }`}
             >
               {isSubmitting ? "Đang lưu đơn hàng..." : "Lưu / Tạo đơn hàng"}
@@ -724,19 +1191,20 @@ export function PosOrderRightColumn() {
       {/* Modal Chỉnh Sửa Chi Tiết Thông Tin Khách Hàng */}
       {isCustomerModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl shadow-2xl border border-zinc-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-[20px] shadow-none-2xl border border-[#D2D2D7] w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
             {/* Header */}
-            <div className="px-5 py-4 border-b border-zinc-100 flex items-center justify-between bg-zinc-50/70">
+            <div className="px-5 py-4 border-b border-zinc-100 flex items-center justify-between bg-[#F5F5F7]/70">
               <div className="flex items-center space-x-2">
-                <User className="w-4 h-4 text-blue-600" />
-                <h3 className="font-bold text-sm text-zinc-900">
+                <User className="w-4 h-4 text-[#424245]" />
+                <h3 className="font-semibold text-sm text-[#1D1D1F]">
                   Chỉnh sửa thông tin khách hàng
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsCustomerModalOpen(false)}
-                className="text-zinc-400 hover:text-zinc-600 p-1 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+                className="w-9 h-9 flex items-center justify-center text-[#86868B] hover:text-[#515154] rounded-full hover:bg-[#F5F5F7] transition-colors cursor-pointer"
+                title="Đóng"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -745,41 +1213,82 @@ export function PosOrderRightColumn() {
             {/* Form */}
             <form onSubmit={handleSaveCustomerModal} className="p-5 space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                <label className="block text-xs font-medium text-[#6E6E73] mb-1">
                   Tên khách hàng <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
-                  <User className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <User className="w-3.5 h-3.5 text-[#86868B] absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
                     value={modalCustomerName}
                     onChange={(e) => setModalCustomerName(e.target.value)}
                     placeholder="Nhập họ và tên..."
-                    className="w-full pl-8 pr-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    className="w-full pl-8 pr-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm font-medium text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                <label className="block text-xs font-medium text-[#6E6E73] mb-1">
                   Số điện thoại <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
-                  <Phone className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Phone className="w-3.5 h-3.5 text-[#86868B] absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
                     value={modalCustomerPhone}
                     onChange={(e) => setModalCustomerPhone(e.target.value)}
                     placeholder="Ví dụ: 0987654321..."
-                    className="w-full pl-8 pr-3 py-2 bg-white border border-zinc-300 rounded-lg text-xs font-semibold text-zinc-900 tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    className="w-full pl-8 pr-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm font-medium text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                <label className="block text-xs font-medium text-[#6E6E73] mb-1">
+                  Email
+                </label>
+                <input
+                  type="email"
+                  value={modalCustomerEmail}
+                  onChange={(e) => setModalCustomerEmail(e.target.value)}
+                  placeholder="vd: khach@email.com"
+                  className="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#6E6E73] mb-1">
+                    Ngày sinh
+                  </label>
+                  <input
+                    type="date"
+                    value={modalCustomerDob}
+                    onChange={(e) => setModalCustomerDob(e.target.value)}
+                    className="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#6E6E73] mb-1">
+                    Giới tính
+                  </label>
+                  <select
+                    value={modalCustomerGender}
+                    onChange={(e) => setModalCustomerGender(e.target.value as "Nữ" | "Nam" | "Khác")}
+                    className="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  >
+                    <option value="Nữ">Nữ</option>
+                    <option value="Nam">Nam</option>
+                    <option value="Khác">Khác</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#6E6E73] mb-1">
                   Địa chỉ nhận hàng đầy đủ
                 </label>
                 <textarea
@@ -787,12 +1296,12 @@ export function PosOrderRightColumn() {
                   value={modalCustomerAddress}
                   onChange={(e) => setModalCustomerAddress(e.target.value)}
                   placeholder="Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố..."
-                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none leading-relaxed"
+                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none leading-relaxed"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                <label className="block text-xs font-medium text-[#6E6E73] mb-1">
                   Ghi chú khách hàng
                 </label>
                 <textarea
@@ -800,7 +1309,7 @@ export function PosOrderRightColumn() {
                   value={modalCustomerNotes}
                   onChange={(e) => setModalCustomerNotes(e.target.value)}
                   placeholder="Ghi chú về khách (giờ nhận hàng, dặn dò ship...)"
-                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-xs text-zinc-900 focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
+                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
                 />
               </div>
 
@@ -809,13 +1318,13 @@ export function PosOrderRightColumn() {
                 <button
                   type="button"
                   onClick={() => setIsCustomerModalOpen(false)}
-                  className="px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 rounded-lg cursor-pointer"
+                  className="h-9 px-4 text-sm font-medium text-[#515154] hover:bg-[#F5F5F7] rounded-full cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-semibold rounded-lg shadow-xs cursor-pointer transition-all"
+                  className="h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white text-sm font-medium rounded-full shadow-none cursor-pointer transition-all"
                 >
                   Lưu thay đổi
                 </button>
@@ -830,9 +1339,16 @@ export function PosOrderRightColumn() {
         <OrderPancakeDetailModal
           isOpen={!!viewingOrder}
           order={viewingOrder}
-          onClose={() => setViewingOrder(null)}
+          onClose={handleCloseViewingOrder}
+          onPrintSpxLabel={(o) => setLabelPrintOrder(o)}
         />
       )}
+
+      {/* Modal In nhan van don SPX theo mau Pancake */}
+      <SpxLabelPrintModal
+        order={labelPrintOrder}
+        onClose={() => setLabelPrintOrder(null)}
+      />
     </div>
   );
 }

@@ -1,0 +1,1233 @@
+// Client SPX qua COOKIE PHIÊN ĐĂNG NHẬP trên portal web (spx.vn / account.spx.vn)
+// — ĐƯỜNG TẠM THỜI trong lúc chờ API chính thức (app-id/app-secret).
+// CHỈ chạy phía server. Cookie là phiên đăng nhập của shop, KHÔNG BAO GIỜ
+// được trả về client, không commit lên Git, không gửi qua chat.
+// Cookie lấy ở đâu: đăng nhập portal SPX trên trình duyệt → DevTools →
+// Network → copy header Cookie → dán vào .env.local (SPX_COOKIE=...).
+// Xem hướng dẫn: ~/workspace/fbcrm_probe/spx-cookie-guide.md
+//
+// ✅ ENDPOINT ĐÃ XÁC MINH (03/12/2026) — tìm trong file JS bundle của portal
+// (remoteEntry.js + __federation_expose_apis + pages-order-creation...,
+// tải bằng cookie thật) và KIỂM CHỨNG LIVE bằng cookie thật:
+//   - GET  /shipment/order/logistic/order/get_order_info?spx_tn=...&language_code=vi
+//          → HTTP 200 {retcode:0, data:{...}} với mã thật của shop (14 mốc
+//          hành trình trong sls_tracking_info.records); mã SPX-VNDH84912052
+//          (đơn 0001 trong app) trả retcode 1000 "data not found in db" và
+//          list_all_order total:0 → mã đó KHÔNG phải đơn thật của shop này.
+//   - POST /shipment/order/logistic/order/list_all_order
+//          → HTTP 200 {retcode:0, data:{total:95, list:[...]}} (khớp đúng
+//          95 đơn trên portal). Dùng để kiểm tra phiên.
+//   - POST /shipment/order/logistic/order/batch_check_order (KIỂM TRA +
+//          ƯỚC TÍNH PHÍ — portal gọi khi bấm "Tạo đơn", TRƯỚC khi tạo).
+//          Body {list:[order]} (cùng cấu trúc payload tạo đơn). Trả
+//          data.list[0] = khối phí (esf_info, estimated_shipping_fee,
+//          basic_shipping_fee, vat_fee, ...) — PHẢI gộp vào payload tạo
+//          đơn, thiếu khối này thì create trả 2002 "parse param failed"
+//          (xác minh 03/12/2026 bằng cách trừ dần khối phí). Header
+//          X-Nonce-Token (lấy từ get_nonce_token) như create.
+//          GỬI KÈM voucher_code + account_voucher_id:"0" trong từng order
+//          thì check trả phí SAU giảm (estimated 11000 thay vì 15000).
+//   - POST /shipment/promotion/logistic/voucher/list_voucher
+//          → LIỆT KÊ MÃ GIẢM của shop cho 1 đơn (portal gọi khi mở form
+//          tạo đơn). Body {order_info:{product_id, weight (kg),
+//          express_insured_value, pickup_info:{state,city,detail_address,
+//          address_version:2}, pickup_postcode:"", deliver_info:{state,
+//          city,detail_address,address_version:2}, deliver_phone (9 số
+//          KHÔNG mã nước 84), payment_role:1, delivery_postcode:"",
+//          collect_type:1, allow_mutual_check:0, allow_try_on:0,
+//          allow_partial_delivery:0, allow_exchange:0,
+//          rider_call_before_partial_delivery:1, vas_info:{},
+//          insurance_collect:1}}. Trả data.{voucher_list,
+//          available_voucher_list:[{voucher_code, account_voucher_id:"0",
+//          shipping_fee_voucher:"4000", voucher_name, min_spend:"15000",
+//          discount_amount:"4000", start_time, end_time, ...}]}.
+//          MÃ XOAY THEO THÁNG (11/2026 VOCMKT257_Nov_TrialPrice_4000ST,
+//          12/2026 VOCMKT297_Dec_TrialPrice1_4000ST) — KHÔNG hardcode mã,
+//          luôn hỏi list_voucher trước mỗi lần tạo/check. Mã trial giảm
+//          4000đ, yêu cầu phí gốc >= min_spend 15000 (tuyến ngắn/phí gốc
+//          dưới 15000 thì available_voucher_list rỗng → tạo không mã).
+//          KIỂM CHỨNG LIVE 03/12/2026: list_voucher trả đúng mã tháng 12
+//          ("Giảm 4.000Đ đơn từ 15.000Đ"); check CÓ mã → estimated 11000
+//          (voucher 4000), check KHÔNG mã → 15000. Endpoint
+//          batch_check_voucher KHÔNG phải chỗ liệt kê (chỉ trả
+//          draft_id_list) — đừng dùng nhầm.
+//   - POST /shipment/promotion/logistic/voucher/check_voucher
+//          → kiểm tra 1 mã có áp được cho đơn không. Body {voucher_code,
+//          account_voucher_id:"0", order_info:<như list_voucher>}.
+//          Trả data.{voucher_instance_id}. BẮT BUỘC trước khi tạo: create
+//          PHẢI gửi kèm voucher_instance_id này thì SPX mới trừ mã, thiếu
+//          là create trả 500 "voucher info invalid" (gặp 03/12/2026 khi
+//          tạo đơn test 0004 chỉ gửi voucher_code). Mã instance id này
+//          khác mỗi lần gọi check_voucher nên phải gọi mới cho từng đơn,
+//          không cache/dùng lại mã của đơn khác.
+//   - GET  /shipment/merchant/open/location/v2/detail_address_fuzzy_search
+//          ?input=...&country=VN&language=vi&address_version=2
+//          → phân giải địa chỉ text thô thành tỉnh/phường + SĐT + địa chỉ
+//          chi tiết (địa giới MỚI 2 cấp). Dùng khi dán địa chỉ vào form.
+//   - GET  /shipment/merchant/open/location/getLocationId
+//          ?location_name=Tỉnh,Phường&country=VN&address_version=2
+//          → đổi tên tỉnh/phường thành location_id.
+//   - POST /shipment/account/api/address/create (type 1 = người gửi,
+//          type 2 = người nhận) → lưu địa chỉ vào sổ, lấy address_id.
+//          Trùng thì trả 30010 (đã tồn tại) — khi đó tìm lại bằng
+//          condition_search.
+//   - POST /shipment/account/api/address/condition_search
+//          body {type, query_type:2} → danh sách địa chỉ đã lưu trong sổ.
+//   - POST /shipment/order/logistic/order/batch_create_order (v1 —
+//          endpoint trang tao don 1 don cua portal dung, ĐÃ KIỂM CHỨNG
+//          LIVE 03/12/2026: body thật bắt bằng CDP, retcode 0, đơn test
+//          VN265032273570896M / SPXVN06380046353C tạo thành công rồi hủy
+//          ngay. Header X-Nonce-Token (lấy từ
+//          GET /shipment/order/common/get_nonce_token → data.nonce_token),
+//          Content-Type application/json;charset=UTF-8.
+//          LƯU Ý: v2 (POST .../v2/batch_create_order) KHÔNG phải endpoint
+//          trang tạo đơn 1 đơn dùng — v2 trả 2001 "param is invalid" với
+//          mọi payload đã thử 03/12/2026 (kể cả payload gần như sao y đơn
+//          thật). ĐÃ ĐỔI VỀ v1 03/12/2026 sau khi bắt được body thật.
+//          Tạo đơn BẮT BUỘC có address_id + location_id (phân giải địa
+//          chỉ) VÀ khối phí (từ batch_check_order) — thiếu 1 trong 2 thì
+//          trả 2002 "parse param failed" (xác minh 03/12/2026).
+//   - POST /shipment/order/logistic/order/batch_cancel_order
+//          body {list:[order_sn]} (mảng chuỗi order_sn, KHÔNG phải tracking_no).
+//          Trả data = {fail_list:[{order_sn}], list:[...]}.
+// Envelope trả chung: {retcode, message, detail, debug, data}.
+// retcode 0 = thành công; 1000 = không tìm thấy; 10010 = hết phiên (Unauthorized).
+//
+// TẦN SUẤT GỌI: chỉ gọi khi người dùng bấm tạo đơn / tra hành trình / hủy đơn
+// / kiểm tra phiên. TUYỆT ĐỐI KHÔNG poll tự động — gọi dồn dập có thể bị SPX
+// chặn hoặc khóa tạm.
+
+import { SPX_ORDER_STATUS_TEXT } from "./spxClient";
+import type { SpxCreateInput } from "./spxClient";
+import type { SpxSenderInfo } from "./spxConfig";
+
+export class SpxCookieSessionExpiredError extends Error {
+  code = "SPX_COOKIE_EXPIRED";
+  constructor(message?: string) {
+    super(
+      message ||
+        "Phiên SPX hết hạn — đăng nhập lại portal SPX và cập nhật cookie trong .env.local (SPX_COOKIE)."
+    );
+    this.name = "SpxCookieSessionExpiredError";
+  }
+}
+
+export class SpxCookieNotConfiguredError extends Error {
+  code = "SPX_COOKIE_NOT_CONFIGURED";
+  constructor(message?: string) {
+    super(
+      message ||
+        "Chưa cấu hình đường cookie SPX (thiếu SPX_COOKIE trong .env.local) — xem hướng dẫn lấy cookie."
+    );
+    this.name = "SpxCookieNotConfiguredError";
+  }
+}
+
+const SPX_WEB_BASE = "https://spx.vn";
+const SPX_WEB_REFERER = "https://spx.vn/spx-admin";
+
+// Endpoint đã xác minh trên portal thật (03/12/2026). Vẫn cho ghi đè qua
+// .env.local (SPX_WEB_<KIND>_PATH) nếu SPX đổi đường — nhưng mặc định đã đúng,
+// không cần cấu hình thêm mới chạy được.
+const SPX_WEB_DEFAULT_PATHS: Record<string, string> = {
+  // Tao don dung v1 — v1 moi la endpoint trang tao don 1 don cua portal
+  // dung (pages-order-creation-v2 goi batchCreateOrderV2 NHUNG POST toi
+  // .../batch_create_order — bat duoc bang CDP 03/12/2026, retcode 0).
+  // v2 tra 2001 "param is invalid" voi moi payload da thu (03/12/2026).
+  create: "/shipment/order/logistic/order/batch_create_order",
+  // Kiem tra + uoc tinh phi TRUOC KHI tao (portal goi khi bam "Tao don").
+  // Tra ve khoi phi (esf_info, estimated_shipping_fee, ...) — BAT BUOC
+  // phai gop vao payload tao don, thieu khoi nay thi create tra 2002
+  // "parse param failed" (xac minh 03/12/2026 bang cach tru dan khoi phi).
+  check: "/shipment/order/logistic/order/batch_check_order",
+  // Liệt kê mã giảm của shop cho 1 đơn — xem ghi chú endpoint ở đầu file.
+  // KHÔNG cần header X-Nonce-Token (kiểm chứng live 03/12/2026).
+  voucherList: "/shipment/promotion/logistic/voucher/list_voucher",
+  // Kiểm tra 1 mã + lấy voucher_instance_id (bắt buộc để tạo đơn có mã).
+  voucherCheck: "/shipment/promotion/logistic/voucher/check_voucher",
+  track: "/shipment/order/logistic/order/get_order_info",
+  cancel: "/shipment/order/logistic/order/batch_cancel_order",
+  list: "/shipment/order/logistic/order/list_all_order",
+  nonce: "/shipment/order/common/get_nonce_token",
+  // Phan giai dia chi (portal dung khi dan dia chi vao form tao don):
+  // fuzzy_search tach dia chi thanh tinh/phuong + SĐT; getLocationId doi
+  // ten tinh/phuong thanh location_id; address/create luu vao so dia chi
+  // de lay address_id; condition_search tim address_id da luu.
+  fuzzySearch: "/shipment/merchant/open/location/v2/detail_address_fuzzy_search",
+  locationId: "/shipment/merchant/open/location/getLocationId",
+  addressCreate: "/shipment/account/api/address/create",
+  addressSearch: "/shipment/account/api/address/condition_search",
+};
+
+// Mã sản phẩm của gói Standard Service trên portal (đơn thật trả về
+// base_info.product_id = 53001, order_type = 1, create_method = 1;
+// order_source KHONG gui trong request — server tu gan).
+const SPX_WEB_PRODUCT_ID = 53001;
+
+// Cookie lấy từ .env.local trên máy chạy app (server-only). Không đọc từ DB,
+// không nhận từ client — cookie hết hạn thường xuyên, nhập tay qua file env
+// là cách an toàn nhất, tránh lộ phiên đăng nhập qua giao diện web.
+export function getSpxCookieConfig(): { cookie: string } | null {
+  const cookie = (process.env.SPX_COOKIE || "").trim();
+  if (!cookie) return null;
+  return { cookie };
+}
+
+export function isSpxCookieConfigured(): boolean {
+  return !!getSpxCookieConfig();
+}
+
+function getSpxWebEndpoint(kind: "create" | "check" | "track" | "cancel" | "list" | "nonce" | "fuzzySearch" | "locationId" | "addressCreate" | "addressSearch" | "voucherList" | "voucherCheck"): string {
+  const key = `SPX_WEB_${kind.toUpperCase()}_PATH`;
+  const path = (process.env[key] || "").trim() || SPX_WEB_DEFAULT_PATHS[kind];
+  const p = path.startsWith("/") ? path : `/${path}`;
+  return `${SPX_WEB_BASE}${p}`;
+}
+
+// Một số portal dùng token CSRF: cookie XSRF-TOKEN (hoặc csrf_token) + header
+// X-XSRF-TOKEN. Hàm này bóc token từ chuỗi cookie nếu có; không có thì thôi
+// (portal SPX không thấy bắt buộc — giữ để phòng thủ).
+function extractCsrfToken(cookie: string): string | undefined {
+  const m = cookie.match(/(?:XSRF-TOKEN|csrf_token|xsrf_token|spx_csrf)=([^;]+)/i);
+  if (!m) return undefined;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return m[1];
+  }
+}
+
+function isLoginPage(text: string): boolean {
+  const t = (text || "").toLowerCase();
+  return (
+    t.includes("đăng nhập với sms") ||
+    t.includes("authenticate/login") ||
+    t.includes("account.spx.vn") ||
+    (t.includes("<html") && t.includes("đăng nhập"))
+  );
+}
+
+async function spxWebFetch(
+  url: string,
+  opts: { method?: string; body?: any; cookie: string; nonce?: string }
+): Promise<any> {
+  const csrf = extractCsrfToken(opts.cookie);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: opts.method || "POST",
+      headers: {
+        "Content-Type": "application/json;charset=UTF-8",
+        Accept: "application/json, text/plain, */*",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Referer: SPX_WEB_REFERER,
+        Origin: SPX_WEB_BASE,
+        "X-Requested-With": "XMLHttpRequest",
+        ...(csrf ? { "X-XSRF-TOKEN": csrf } : {}),
+        ...(opts.nonce ? { "X-Nonce-Token": opts.nonce } : {}),
+        Cookie: opts.cookie,
+      },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      redirect: "manual",
+    });
+  } catch (e: any) {
+    throw new Error(`Không gọi được portal SPX: ${e.message || e}`);
+  }
+
+  // Portal hết phiên thường trả redirect về trang đăng nhập (302) hoặc trả
+  // thẳng trang HTML đăng nhập (200). Cả hai đều nghĩa là cookie đã hết hạn.
+  const loc = res.headers.get("location") || "";
+  if ((res.status === 301 || res.status === 302 || res.status === 303 || res.status === 307) && /login|authenticate/i.test(loc)) {
+    throw new SpxCookieSessionExpiredError();
+  }
+  const text = await res.text();
+  if (isLoginPage(text)) {
+    throw new SpxCookieSessionExpiredError();
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new SpxCookieSessionExpiredError(
+      `Portal SPX từ chối phiên (HTTP ${res.status}) — có thể cookie đã hết hạn hoặc thiếu token CSRF. Đăng nhập lại và cập nhật cookie.`
+    );
+  }
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`Portal SPX trả về không phải JSON (HTTP ${res.status}).`);
+  }
+  // Envelope thật của portal: {retcode, message, detail, debug, data}.
+  // retcode 0 = thành công; 10010 = hết phiên; 1000 = không tìm thấy.
+  const code = json.retcode ?? json.ret_code ?? json.code ?? json.status;
+  if (code === 10010) {
+    throw new SpxCookieSessionExpiredError(
+      "Portal SPX báo hết phiên (retcode 10010) — đăng nhập lại và cập nhật cookie."
+    );
+  }
+  if (typeof code === "number" && code !== 0) {
+    const msg = json.message || json.msg || `Portal SPX báo lỗi (retcode ${code}).`;
+    throw new Error(code === 1000 ? `Không tìm thấy trên SPX: ${msg}` : msg);
+  }
+  if (json.success === false) {
+    throw new Error(json.message || json.msg || "Portal SPX báo thất bại.");
+  }
+  return json.data ?? json;
+}
+
+// Lấy nonce token để tạo đơn (portal bắt header X-Nonce-Token khi tạo đơn).
+// GET /shipment/order/common/get_nonce_token → data.nonce_token.
+async function getNonceToken(cookie: string): Promise<string> {
+  const data = await spxWebFetch(getSpxWebEndpoint("nonce"), { method: "GET", cookie });
+  const token = data?.nonce_token || data?.nonceToken;
+  if (!token) throw new Error("Portal SPX không trả về nonce token để tạo đơn.");
+  return token;
+}
+
+// ---------- Chuẩn hóa SĐT cho PORTAL (khác API chính thức) ----------
+// Đơn thật trả về từ get_order_info lưu SĐT dạng 11 số có mã nước 84:
+//   sender_phone "84702287597", deliver_phone "84915143831".
+// API chính thức dùng dạng 9 số bỏ 0 đầu (normalizeVnPhone trong
+// spxClient.ts) — nhưng portal KHÔNG chấp nhận dạng đó, gửi 9 số thì
+// SPX trả "parse param failed" (03/12/2026, đơn 0001). Portal cần 84.
+// (03/12/2026) — sửa sau khi đối chiếu đơn thật SPXVN06394765410C.
+export function normalizePortalPhone(phone: string): string {
+  const d = (phone || "").replace(/\D/g, "");
+  if (d.length === 11 && d.startsWith("84")) return d;
+  if (d.length === 10 && d.startsWith("0")) return "84" + d.slice(1);
+  if (d.length === 9) return "84" + d;
+  return d;
+}
+
+// ---------- Phân giải địa chỉ theo portal (BẮT BUỘC trước khi tạo đơn) ----------
+// Portal KHÔNG gửi địa chỉ dạng text thô: nó phân giải địa chỉ qua
+// fuzzy_search (tách tỉnh/phường + SĐT), đổi tên tỉnh/phường thành
+// location_id qua getLocationId, rồi lưu vào sổ địa chỉ để lấy address_id.
+// Cả batch_check_order và batch_create_order đều BẮT BUỘC có address_id +
+// location_id — thiếu thì trả 2002 "parse param failed" (xác minh
+// 03/12/2026: chỉ location_id không đủ; chỉ item_id cũng không đủ).
+// Ngoài ra tên phường/xã PHẢI KHỚP với address_id: gửi phường "Xã Nam
+// Chính" với address_id của "Xã Trần Phú" thì check trả 120018
+// "NotSupportPickupAddressErrorCode" — nên app phải dùng đúng địa chỉ
+// mà fuzzy_search trả về (kể cả khi nó đoán khác địa chỉ cũ trong app).
+export interface SpxResolvedAddress {
+  addressId: string;
+  addressPkId?: number;
+  state: string; // tỉnh/thành, vd "Tỉnh Gia Lai" / "Thành phố Hải Phòng"
+  stateLocationId: number;
+  city: string; // phường/xã, vd "Phường Hội Phú" / "Xã Trần Phú"
+  cityLocationId: number;
+  detailAddress: string;
+  phone: string; // dạng 84 + 9 số
+  addressUncertainTag: number;
+}
+
+function last9Digits(phone: string): string {
+  const d = (phone || "").replace(/\D/g, "");
+  return d.length >= 9 ? d.slice(-9) : d;
+}
+
+// Đổi tên tỉnh/phường thành location_id (GET, không cần nonce).
+async function spxWebGetLocationIds(cookie: string, provinceName: string, cityName: string): Promise<{ stateLocationId: number; cityLocationId: number }> {
+  const q = new URLSearchParams({
+    location_name: `${provinceName},${cityName}`,
+    country: "VN",
+    address_version: "2",
+  });
+  const data = await spxWebFetch(`${getSpxWebEndpoint("locationId")}?${q.toString()}`, { method: "GET", cookie });
+  const list = Array.isArray(data) ? data : data?.list || [];
+  let stateLocationId = 0;
+  let cityLocationId = 0;
+  for (const it of list) {
+    if (it?.level === 0 && it?.location_id) stateLocationId = Number(it.location_id);
+    if (it?.level === 1 && it?.location_id) cityLocationId = Number(it.location_id);
+  }
+  if (!stateLocationId || !cityLocationId) {
+    throw new Error(`Không phân giải được mã địa giới SPX cho "${provinceName}, ${cityName}".`);
+  }
+  return { stateLocationId, cityLocationId };
+}
+
+// Tìm address_id đã lưu trong sổ địa chỉ (khớp SĐT + địa chỉ chi tiết).
+// type: 1 = địa chỉ người gửi, 2 = địa chỉ người nhận.
+async function spxWebFindAddressId(
+  cookie: string,
+  type: 1 | 2,
+  phone9: string,
+  detailAddress: string
+): Promise<{ addressId: string; addressPkId?: number } | null> {
+  const data = await spxWebFetch(getSpxWebEndpoint("addressSearch"), {
+    method: "POST",
+    body: { type, query_type: 2 },
+    cookie,
+  });
+  const list = Array.isArray(data?.list) ? data.list : [];
+  const normDetail = (detailAddress || "").toLowerCase().replace(/[^a-z0-9à-ỹđ ]/gi, " ").replace(/\s+/g, " ").trim();
+  for (const it of list) {
+    const itPhone = last9Digits(String(it?.contact_phone || ""));
+    if (phone9 && itPhone && itPhone !== phone9) continue;
+    const itDetail = String(it?.detail || "").toLowerCase().replace(/[^a-z0-9à-ỹđ ]/gi, " ").replace(/\s+/g, " ").trim();
+    // Khớp khi chi tiết trùng hẳn, hoặc một bên chứa bên còn lại.
+    const match = itDetail && normDetail && (itDetail === normDetail || itDetail.includes(normDetail) || normDetail.includes(itDetail));
+    if (match && it?.address_id) {
+      return { addressId: String(it.address_id), addressPkId: it?.id ? Number(it.id) : undefined };
+    }
+  }
+  return null;
+}
+
+// Lưu địa chỉ vào sổ địa chỉ, trả address_id. Nếu đã tồn tại (30010)
+// thì tìm lại trong sổ. Trả null khi không lấy được address_id.
+async function spxWebSaveAddress(
+  cookie: string,
+  type: 1 | 2,
+  resolved: { state: string; stateLocationId: number; city: string; cityLocationId: number; detailAddress: string; phone: string },
+  contactName: string,
+  isDefault: boolean
+): Promise<{ addressId: string; addressPkId?: number } | null> {
+  const phone9 = last9Digits(resolved.phone);
+  try {
+    const data = await spxWebFetch(getSpxWebEndpoint("addressCreate"), {
+      method: "POST",
+      body: {
+        type,
+        contact_name: contactName,
+        contact_phone: phone9,
+        province: resolved.state,
+        province_id: resolved.stateLocationId,
+        district: resolved.city,
+        district_id: resolved.cityLocationId,
+        postal_code: "",
+        detail: resolved.detailAddress,
+        is_default: isDefault,
+        is_default_return_address: isDefault,
+        detail_address_instruction: "",
+        unit_no: "",
+        address_version: 2,
+      },
+      cookie,
+    });
+    const created = data || {};
+    const addressId = created?.address_id || created?.data?.address_id;
+    if (addressId) {
+      const pk = created?.id || created?.data?.id;
+      return { addressId: String(addressId), addressPkId: pk ? Number(pk) : undefined };
+    }
+  } catch (e: any) {
+    // 30010 = địa chỉ đã tồn tại — không phải lỗi, đi tìm trong sổ.
+    const msg = String(e?.message || "");
+    if (!/30010|already exists/i.test(msg)) throw e;
+  }
+  return spxWebFindAddressId(cookie, type, phone9, resolved.detailAddress);
+}
+
+// Phân giải 1 địa chỉ text thô thành địa chỉ SPX đầy đủ (có address_id +
+// location_id). rawText dạng portal dán: "Tên, SĐT, số nhà đường, phường, quận, tỉnh".
+// type: 1 = người gửi (lưu mặc định), 2 = người nhận.
+export async function spxWebResolveAddress(
+  cookie: string,
+  rawText: string,
+  type: 1 | 2,
+  contactName: string,
+  isDefault: boolean
+): Promise<SpxResolvedAddress> {
+  const q = new URLSearchParams({
+    input: rawText,
+    country: "VN",
+    language: "vi",
+    address_version: "2",
+  });
+  const data = await spxWebFetch(`${getSpxWebEndpoint("fuzzySearch")}?${q.toString()}`, { method: "GET", cookie });
+  const d = data || {};
+  const state = String(d.province || "").trim();
+  const city = String(d.city || "").trim();
+  const detailAddress = String(d.detailed_address || "").trim();
+  const phone = normalizePortalPhone(String(d.phone || ""));
+  if (!state || !city || !detailAddress) {
+    throw new Error(`Portal SPX không phân giải được địa chỉ: "${rawText}". Kiểm tra lại địa chỉ.`);
+  }
+  const { stateLocationId, cityLocationId } = await spxWebGetLocationIds(cookie, state, city);
+  const saved = await spxWebSaveAddress(
+    cookie,
+    type,
+    { state, stateLocationId, city, cityLocationId, detailAddress, phone },
+    contactName,
+    isDefault
+  );
+  if (!saved) {
+    throw new Error(`Không lấy được mã địa chỉ SPX (address_id) cho "${detailAddress}, ${city}, ${state}".`);
+  }
+  return {
+    addressId: saved.addressId,
+    addressPkId: saved.addressPkId,
+    state,
+    stateLocationId,
+    city,
+    cityLocationId,
+    detailAddress,
+    phone,
+    addressUncertainTag: Number(d.address_uncertain_tag || 0),
+  };
+}
+
+// ---------- Kiểm tra + ước tính phí (batch_check_order) ----------
+// Portal gọi khi bấm "Tạo đơn", TRƯỚC khi tạo. Trả về khối phí
+// (esf_info, estimated_shipping_fee, ...) — phải gộp vào payload tạo
+// đơn thì create mới parse được (thiếu là 2002). Gửi đúng 1 đơn dịch vụ
+// Standard (53001); portal gửi thêm cả Instant (51019) nhưng chỉ dùng
+// kết quả Standard. Trả về entry fee của product 53001.
+export async function spxWebCheckOrder(cookie: string, payload: any): Promise<any> {
+  const nonce = await getNonceToken(cookie);
+  const data = await spxWebFetch(getSpxWebEndpoint("check"), {
+    method: "POST",
+    body: { list: [payload] },
+    cookie,
+    nonce,
+  });
+  const list = Array.isArray(data?.list) ? data.list : [];
+  const entry = list.find((e: any) => Number(e?.product_id) === SPX_WEB_PRODUCT_ID) || list[0];
+  if (!entry) throw new Error("Portal SPX không trả về kết quả kiểm tra phí.");
+  if (typeof entry.retcode === "number" && entry.retcode !== 0) {
+    throw new Error(entry.message || `Portal SPX từ chối kiểm tra phí (retcode ${entry.retcode}).`);
+  }
+  return entry;
+}
+
+// Gộp khối phí từ batch_check_order vào payload tạo đơn (đúng các trường
+// portal gộp — xem body thật bắt bằng CDP 03/12/2026).
+export function mergeSpxFeeIntoPayload(payload: any, fee: any): any {
+  const out = JSON.parse(JSON.stringify(payload));
+  const pick = (k: string) => (fee?.[k] !== undefined ? fee[k] : undefined);
+  const feeFields = [
+    "estimated_shipping_fee", "basic_shipping_fee", "cod_service_fee",
+    "insurance_service_fee", "vat_fee", "esf_info", "estimated_distance",
+    "need_peak_time_fee", "remote_area_fee", "discount_shipping_fee",
+    "shipping_fee_voucher", "basic_shipping_fee_without_discount",
+    "estimated_shipping_fee_without_voucher", "total_bsf",
+    "additional_service_fee", "mutual_check_service_fee",
+    "try_on_service_fee", "partial_delivery_service_fee", "coin_tag",
+    "edt_info", "voucher_code", "account_voucher_id", "payment_role",
+    "payment_type", "scfs_order_id", "is_address_adjustment",
+    "estimated_total_discount", "exchange_service_fee",
+  ];
+  for (const k of feeFields) {
+    const v = pick(k);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+// ---------- Mã giảm phí vận chuyển SPX (voucher) ----------
+// Portal tự áp mã giảm trial tháng của shop khi tạo đơn (giảm 4000đ,
+// vd tháng 12/2026 mã VOCMKT297... — KHÔNG hardcode mã nào ở đây, mã lấy
+// từ list_voucher trước mỗi lần tạo/check). Cơ chế đã kiểm chứng live
+// 03/12/2026: list_voucher → available_voucher_list → gửi voucher_code +
+// account_voucher_id:"0" kèm payload check → check trả phí SAU giảm
+// (estimated 11000, shipping_fee_voucher "4000") → gộp khối phí vào payload
+// tạo (mergeSpxFeeIntoPayload đã copy sẵn voucher_code) → tạo ra vận đơn
+// phí thực thu 11000. Mã hết hạn/không hợp lệ SPX trả retcode 20402 —
+// khi đó RƠI VỀ tạo không mã (phí đủ 15000), TUYỆT ĐỐI không làm hỏng
+// tạo vận đơn vì mã giảm.
+export interface SpxVoucher {
+  voucherCode: string;
+  accountVoucherId: string;
+  shippingFeeVoucher: number;
+  voucherName?: string;
+  discountAmount?: number;
+  endTime?: number;
+  // Mã instance của riêng đơn này (lấy từ check_voucher) — create BẮT
+  // BUỘC phải gửi kèm, thiếu là SPX báo "voucher info invalid".
+  instanceId?: string;
+}
+
+// Đổi payload check/tạo đơn sang dạng order_info mà list_voucher /
+// check_voucher cần (khác cấu trúc payload tạo đơn: pickup_info +
+// deliver_info lồng nhau, SĐT người nhận 9 số KHÔNG mã nước 84 —
+// portal gửi "907070454" cho SĐT 84907070454).
+export function buildVoucherOrderInfo(payload: any): any {
+  const sender = payload?.sender_info || {};
+  const deliver = payload?.deliver_info || {};
+  const parcel = payload?.parcel_info || {};
+  const fulfill = payload?.fulfillment_info || {};
+  const phone9 = (p: string) => {
+    const d = String(p || "").replace(/\D/g, "");
+    if (d.startsWith("84") && d.length > 9) return d.slice(2);
+    if (d.startsWith("0")) return d.slice(1);
+    return d;
+  };
+  return {
+    product_id: SPX_WEB_PRODUCT_ID,
+    weight: Number(parcel.parcel_weight) || 0,
+    express_insured_value: Number(parcel.express_insured_value) || 0,
+    pickup_info: {
+      state: sender.sender_state || "",
+      city: sender.sender_city || "",
+      detail_address: sender.sender_detail_address || "",
+      address_version: 2,
+    },
+    pickup_postcode: "",
+    deliver_info: {
+      state: deliver.deliver_state || "",
+      city: deliver.deliver_city || "",
+      detail_address: deliver.deliver_detail_address || "",
+      address_version: 2,
+    },
+    deliver_phone: phone9(deliver.deliver_phone || ""),
+    payment_role: 1,
+    delivery_postcode: "",
+    collect_type: Number(fulfill.collect_type) || 1,
+    allow_mutual_check: Number(fulfill.allow_mutual_check) || 0,
+    allow_try_on: Number(fulfill.allow_try_on) || 0,
+    allow_partial_delivery: Number(fulfill.allow_partial_delivery) || 0,
+    allow_exchange: Number(fulfill.allow_exchange) || 0,
+    rider_call_before_partial_delivery:
+      fulfill.rider_call_before_partial_delivery === undefined
+        ? 1
+        : Number(fulfill.rider_call_before_partial_delivery) || 0,
+    vas_info: {},
+    insurance_collect: Number(fulfill.insurance_collection) || 1,
+  };
+}
+
+// Hỏi SPX mã giảm đang áp được cho đơn này. KHÔNG BAO GIỜ throw —
+// lỗi/mất mạng/hết mã thì trả [] để luồng tạo đơn chạy tiếp không mã.
+export async function spxWebListAvailableVouchers(
+  cookie: string,
+  orderInfo: any
+): Promise<SpxVoucher[]> {
+  try {
+    const data = await spxWebFetch(getSpxWebEndpoint("voucherList"), {
+      method: "POST",
+      body: { order_info: orderInfo },
+      cookie,
+    });
+    const list = Array.isArray(data?.available_voucher_list)
+      ? data.available_voucher_list
+      : [];
+    return list
+      .map((v: any) => ({
+        voucherCode: String(v?.voucher_code || ""),
+        accountVoucherId: String(v?.account_voucher_id ?? "0"),
+        shippingFeeVoucher: Number(v?.shipping_fee_voucher) || 0,
+        voucherName: v?.voucher_name ? String(v.voucher_name) : undefined,
+        discountAmount: Number(v?.discount_amount) || undefined,
+        endTime: Number(v?.end_time) || undefined,
+      }))
+      .filter((v: SpxVoucher) => !!v.voucherCode);
+  } catch (e) {
+    console.warn("[SPX voucher] list_voucher thất bại, tạo đơn không mã:", (e as any)?.message || e);
+    return [];
+  }
+}
+
+// Kiểm tra 1 mã có áp được cho đơn này không + lấy voucher_instance_id
+// (create bắt buộc gửi kèm). Throw khi mã không áp được — caller tự rơi
+// về luồng không mã.
+export async function spxWebCheckVoucher(
+  cookie: string,
+  voucher: SpxVoucher,
+  orderInfo: any
+): Promise<string> {
+  const data = await spxWebFetch(getSpxWebEndpoint("voucherCheck"), {
+    method: "POST",
+    body: {
+      voucher_code: voucher.voucherCode,
+      account_voucher_id: voucher.accountVoucherId,
+      order_info: orderInfo,
+    },
+    cookie,
+  });
+  const instanceId = String(data?.voucher_instance_id || "");
+  if (!instanceId) {
+    throw new Error("Portal SPX không trả về voucher_instance_id cho mã giảm.");
+  }
+  return instanceId;
+}
+
+// Chọn mã tốt nhất: giảm phí ship nhiều nhất. Chỉ lấy mã còn giảm được
+// tiền ship (shipping_fee_voucher > 0) và còn hạn (nếu SPX trả end_time).
+export function pickBestSpxVoucher(list: SpxVoucher[]): SpxVoucher | null {
+  const now = Math.floor(Date.now() / 1000);
+  const usable = (list || []).filter(
+    (v) =>
+      v &&
+      v.voucherCode &&
+      v.shippingFeeVoucher > 0 &&
+      (!v.endTime || v.endTime > now)
+  );
+  if (!usable.length) return null;
+  usable.sort((a, b) => b.shippingFeeVoucher - a.shippingFeeVoucher);
+  return usable[0];
+}
+
+// Lỗi có liên quan tới mã giảm không (mã hết hạn/không hợp lệ: 20402).
+export function isVoucherError(e: any): boolean {
+  const s = String((e as any)?.message || e || "");
+  return s.includes("20402") || /voucher/i.test(s);
+}
+
+// Khối phí check có thực sự được giảm không (tránh trường hợp check echo
+// lại mã nhưng không trừ tiền — khi đó bỏ mã khỏi payload tạo).
+export function feeHasVoucherDiscount(fee: any): boolean {
+  if (!fee) return false;
+  return (
+    Number(fee.shipping_fee_voucher) > 0 ||
+    Number(fee.estimated_total_discount) > 0 ||
+    (Number(fee.estimated_shipping_fee) > 0 &&
+      Number(fee.basic_shipping_fee) > 0 &&
+      Number(fee.estimated_shipping_fee) < Number(fee.basic_shipping_fee))
+  );
+}
+
+// ---------- Payload tạo đơn — KHỚP BODY THẬT PORTAL ----------
+// Body thật portal gửi khi tạo 1 đơn trên trang single-order/create —
+// BẮT ĐƯỢC bằng CDP 03/12/2026 (đơn test VN265032273570896M /
+// SPXVN06380046353C, retcode 0, đã hủy ngay sau đó). Endpoint V1.
+// Các điểm KHÁC với bản cũ (nguyên nhân 2001 "param is invalid"):
+//  1) Endpoint v1, KHÔNG phải v2 (v2 là luồng khác, body khác).
+//  2) create_method = 1 (bản cũ gửi 0).
+//  3) KHÔNG gửi order_source (bản cũ gửi 100008).
+//  4) payment_role = 1 (bản cũ gửi 2).
+//  5) COD: body test bắt được gửi cod_collection = 0, cod_amount = 0 vì
+//     đơn test đó tạo không kèm COD. Tài khoản shop HỖ TRỢ COD thật
+//     (13/20 đơn SPX gần nhất có cod_collection = 1). Xem SPX_COD_SUPPORTED.
+//  6) Địa chỉ dạng MỚI 2 cấp (address_version = 2): state = tỉnh/thành
+//     (có tiền tố "Tỉnh"/"Thành phố"), city = phường/xã, KHÔNG có
+//     district. Bản cũ gửi dạng cũ 3 cấp (address_version = 0).
+//  7) customer_tracking_no = "" (bản cũ gửi mã đơn "0001").
+//  8) item_weight là chuỗi SỐ NGUYÊN "100" (bản cũ "100.0").
+//  9) parcel_item_name = tên món ĐẦU TIÊN (bản cũ nối tên + số lượng).
+// 10) KHÔNG gửi kích thước kiện (parcel_length/width/height/volume),
+//     payment_method_forward/rts, actual_collect_type,
+//     high_value_processing_collection (portal không gửi).
+// 11) Thêm: parcel_category = 0, vas_info = {}, pickup_time_range,
+//     rider_call_before_partial_delivery = 1, deliver_instruction = "",
+//     address_uncertain_tag = 0, deliver_unit_no/sender_unit_no = "".
+// 12) KHÔNG gửi location_id/address_id (portal có từ auto-fill, app
+//     không có — SPX tự phân giải từ tên tỉnh/phường + địa chỉ chi tiết;
+//     nếu SPX bắt buộc thì cần thêm bước tra địa chỉ trước khi tạo đơn).
+// SĐT chuẩn hóa dạng 84 + 9 số (11 số) như portal lưu. Cân nặng parcel
+// tính bằng kg (số thập phân). item_list: item_weight/item_price là CHUỖI.
+
+// Shop ĐÃ hỗ trợ COD trên tài khoản SPX — xác minh 03/12/2026: 13/20 đơn
+// SPX thật gần nhất có cod_collection = 1, cod_amount 96.000–222.000đ
+// (tra list_all_order; các đơn này có order_source = 100008,
+// create_method = 0 — luồng qua Pancake/API chính thức). NHƯNG đường
+// portal/cookie của app HIỆN KHÔNG tạo được đơn COD: SPX trả
+// "Can not create COD order due to bank not verified" (đã thử cả
+// create_method = 1 lẫn 0 + order_source = 100008, đều lỗi y hệt).
+// Nguyên nhân: trên portal SPX tài khoản này CHƯA có tài khoản ngân
+// hàng nào (bank_info/search total = 0). Đơn COD trên Pancake vẫn chạy
+// vì Pancake đi đường API chính thức, không qua kiểm tra này của portal.
+// Để true: app gửi cod_collection = 1, cod_amount = tiền COD của đơn —
+// đơn COD đẩy từ app sẽ BÁO LỖI RÕ (không tạo vận đơn) thay vì lẳng lặng
+// tạo thành đơn không thu hộ. Khi anh đã thêm + xác minh tài khoản ngân
+// hàng trên portal SPX thì đường này mới tạo được đơn COD.
+// (cod_collection = 1, cod_amount = tiền COD của đơn).
+const SPX_COD_SUPPORTED = true;
+
+// Tỉnh/thành phố trực thuộc TW (tiền tố "Thành phố"), còn lại là "Tỉnh".
+const SPX_CENTRAL_CITIES = ["Hà Nội", "Hải Phòng", "Đà Nẵng", "Hồ Chí Minh", "Cần Thơ"];
+// Địa giới cũ đã sáp nhập 07/2025 → tên mới (portal dùng tên mới).
+const SPX_PROVINCE_RENAME: Record<string, string> = {
+  "Hải Dương": "Hải Phòng",
+};
+
+// Tỉnh/thành dạng portal: tên mới + tiền tố "Tỉnh"/"Thành phố".
+// VD: "Hải Dương" -> "Thành phố Hải Phòng"; "Gia Lai" -> "Tỉnh Gia Lai".
+function toPortalProvince(name: string): string {
+  const raw = (name || "").trim().replace(/^(Tỉnh|Thành phố|TP\.?)\s+/i, "");
+  const renamed = SPX_PROVINCE_RENAME[raw] || raw;
+  if (!renamed) return "";
+  return SPX_CENTRAL_CITIES.includes(renamed) ? `Thành phố ${renamed}` : `Tỉnh ${renamed}`;
+}
+
+// Phường/xã dạng portal: giữ nguyên tên (đã có tiền tố "Phường"/"Xã").
+function toPortalWard(name: string): string {
+  return (name || "").trim();
+}
+
+// Nối địa chỉ chi tiết kiểu portal: [số nhà/đường, phường/xã, quận/huyện]
+// (portal đưa cả phần hành chính vào detail_address), tránh trùng lặp.
+function joinDetail(parts: string[]): string {
+  const out: string[] = [];
+  for (const p of parts) {
+    const t = (p || "").trim();
+    if (!t) continue;
+    const lower = t.toLowerCase();
+    if (out.some((o) => o.toLowerCase().includes(lower) || lower.includes(o.toLowerCase()))) continue;
+    out.push(t);
+  }
+  return out.join(", ");
+}
+
+export function buildWebCreatePayload(
+  input: SpxCreateInput,
+  sender: SpxSenderInfo,
+  pickupTime?: number,
+  resolved?: { sender: SpxResolvedAddress; deliver: SpxResolvedAddress }
+) {
+  const firstItemName = input.items[0]?.name || "Hàng hóa";
+  // Giá trị bưu gửi = tổng giá trị hàng (portal gửi 101000 = 55000+46000
+  // dù COD = 0 — giá trị bảo hiểm độc lập với COD).
+  const insuredValue = input.items.reduce(
+    (s, it) => s + Math.round(it.price) * (Number(it.quantity) || 1),
+    0
+  );
+  const parcelValue = insuredValue > 0 ? insuredValue : Math.round(input.codAmount || 0);
+  const useCod = SPX_COD_SUPPORTED && input.isCod && Number(input.codAmount || 0) > 0;
+  // Địa chỉ: ƯU TIÊN dùng địa chỉ đã phân giải qua portal (có address_id
+  // + location_id, tên phường/xã khớp address_id). Chưa phân giải thì dùng
+  // cách map text cũ (chỉ để test/kiểm tra payload — KHÔNG đủ để tạo đơn
+  // thật vì thiếu address_id).
+  const senderState = resolved?.sender.state || toPortalProvince(sender.state);
+  const senderWard = resolved?.sender.city || toPortalWard(sender.district || sender.city);
+  const deliverState = resolved?.deliver.state || toPortalProvince(input.deliverState);
+  const deliverWard = resolved?.deliver.city || toPortalWard(input.deliverDistrict || input.deliverCity);
+  return {
+    base_info: {
+      order_type: 1,
+      product_id: SPX_WEB_PRODUCT_ID,
+      three_pl_name: "SPX",
+      product_name: "Standard Service",
+      create_method: 1,
+    },
+    sender_info: {
+      sender_name: sender.name,
+      sender_phone: resolved?.sender.phone || normalizePortalPhone(sender.phone),
+      sender_country: "VN",
+      sender_state: senderState,
+      ...(resolved?.sender.stateLocationId ? { sender_state_location_id: resolved.sender.stateLocationId } : {}),
+      sender_city: senderWard,
+      ...(resolved?.sender.cityLocationId ? { sender_city_location_id: resolved.sender.cityLocationId } : {}),
+      ...(resolved?.sender.addressId ? { sender_address_id: resolved.sender.addressId } : {}),
+      sender_post_code: "",
+      sender_detail_address: resolved?.sender.detailAddress || joinDetail([sender.detailAddress, sender.district, sender.city]),
+      sender_unit_no: "",
+      sender_address_version: 2,
+    },
+    fulfillment_info: {
+      cod_collection: useCod ? 1 : 0,
+      cod_amount: useCod ? Math.round(input.codAmount) : 0,
+      collect_type: 1,
+      deliver_type: 1,
+      insurance_collection: 1,
+      is_pickup_weight: 1,
+      payment_role: 1,
+      allow_partial_delivery: 0,
+      allow_exchange: 0,
+      rider_call_before_partial_delivery: 1,
+      allow_try_on: 0,
+      allow_mutual_check: 0,
+      pickup_time: pickupTime ?? Math.floor(Date.now() / 1000) + 24 * 3600,
+      pickup_time_range_id: 1,
+      pickup_time_range: "10h đến trước 18h",
+    },
+    deliver_info: {
+      deliver_name: input.customerName,
+      deliver_phone: resolved?.deliver.phone || normalizePortalPhone(input.customerPhone),
+      deliver_country: "VN",
+      deliver_state: deliverState,
+      ...(resolved?.deliver.stateLocationId ? { deliver_state_location_id: resolved.deliver.stateLocationId } : {}),
+      deliver_city: deliverWard,
+      ...(resolved?.deliver.cityLocationId ? { deliver_city_location_id: resolved.deliver.cityLocationId } : {}),
+      ...(resolved?.deliver.addressId ? { deliver_address_id: resolved.deliver.addressId } : {}),
+      deliver_post_code: "",
+      deliver_detail_address: resolved?.deliver.detailAddress || joinDetail([input.deliverDetail, input.deliverCity]),
+      deliver_unit_no: "",
+      deliver_address_version: 2,
+      deliver_instruction: input.deliverInstruction ? input.deliverInstruction.slice(0, 256) : "",
+      address_uncertain_tag: resolved?.deliver.addressUncertainTag ?? 0,
+    },
+    parcel_info: {
+      parcel_category: 0,
+      parcel_weight: input.totalWeightGrams / 1000,
+      parcel_item_quantity: 1,
+      customer_tracking_no: "",
+      parcel_item_name: firstItemName,
+      express_insured_value: parcelValue,
+      item_list: input.items.map((it) => ({
+        item_name: it.name,
+        // Portal gửi item_weight dạng chuỗi SỐ NGUYÊN "100" (không ".0").
+        item_weight: String(Math.round(it.weightGrams)),
+        item_price: String(Math.round(it.price)),
+        item_quantity: Number(it.quantity) || 1,
+        item_picture: "",
+        item_code: "",
+      })),
+    },
+    vas_info: {},
+  };
+}
+
+export interface SpxCookieCreateResult {
+  trackingNo: string;
+  orderSn?: string;
+  fee?: number;
+  basicFee?: number;
+  // Mã giảm đã áp thành công (nếu có) + số tiền được giảm — để route/modal
+  // hiện cho anh thấy phí đã trừ mã. Không có mã thì 2 trường này rỗng/0.
+  voucherCode?: string;
+  voucherDiscount?: number;
+  trackingLink?: string;
+  raw: any;
+}
+
+export interface SpxCookieFeeResult {
+  fee: any; // khối phí thô từ batch_check_order (estimated/basic/vat/...)
+  voucherCode?: string;
+  voucherDiscount?: number;
+}
+
+// Phân giải địa chỉ + dựng payload tạo đơn (dùng chung cho tạo đơn và
+// ước tính phí — để 2 đường không lệch nhau).
+async function resolveAndBuildPayload(
+  cookie: string,
+  input: SpxCreateInput,
+  sender: SpxSenderInfo,
+  pickupTime?: number
+): Promise<any> {
+  const senderRaw = [sender.name, sender.phone, sender.detailAddress, sender.district, sender.city, sender.state]
+    .filter(Boolean)
+    .join(", ");
+  const deliverRaw = [input.customerName, input.customerPhone, input.deliverDetail, input.deliverDistrict, input.deliverCity, input.deliverState]
+    .filter(Boolean)
+    .join(", ");
+  const [senderResolved, deliverResolved] = await Promise.all([
+    spxWebResolveAddress(cookie, senderRaw, 1, sender.name, true),
+    spxWebResolveAddress(cookie, deliverRaw, 2, input.customerName, false),
+  ]);
+  return buildWebCreatePayload(input, sender, pickupTime, {
+    sender: senderResolved,
+    deliver: deliverResolved,
+  });
+}
+
+// Kiểm tra + lấy khối phí CÓ ÁP MÃ GIẢM (nếu có mã khả dụng cho đơn này).
+// Luồng: list_voucher → gắn mã vào payload check → check. Mã lỗi/hết hạn
+// (20402) hoặc check không trừ tiền thì rơi về check không mã — phí tính
+// phí vẫn trả về, không throw vì mã giảm.
+async function checkOrderWithVoucher(
+  cookie: string,
+  payload: any
+): Promise<{ fee: any; voucher: SpxVoucher | null }> {
+  let voucher: SpxVoucher | null = null;
+  try {
+    const list = await spxWebListAvailableVouchers(cookie, buildVoucherOrderInfo(payload));
+    voucher = pickBestSpxVoucher(list);
+  } catch {
+    voucher = null;
+  }
+  const withVoucher = voucher
+    ? { ...payload, voucher_code: voucher.voucherCode, account_voucher_id: voucher.accountVoucherId }
+    : payload;
+  let fee: any;
+  try {
+    fee = await spxWebCheckOrder(cookie, withVoucher);
+  } catch (e) {
+    if (voucher && isVoucherError(e)) {
+      console.warn("[SPX voucher] check có mã lỗi, thử lại không mã:", (e as any)?.message || e);
+      voucher = null;
+      fee = await spxWebCheckOrder(cookie, payload);
+    } else {
+      throw e;
+    }
+  }
+  // Check echo mã nhưng không trừ tiền → coi như không có mã.
+  if (voucher && !feeHasVoucherDiscount(fee)) {
+    console.warn("[SPX voucher] check không trừ tiền dù đã gửi mã, bỏ mã khỏi payload tạo.");
+    voucher = null;
+  }
+  // Check có trừ tiền thì lấy thêm voucher_instance_id (create bắt buộc
+  // gửi kèm, thiếu là SPX báo "voucher info invalid"). Lấy không được
+  // thì bỏ mã, check lại không mã để có khối phí sạch.
+  if (voucher) {
+    try {
+      const orderInfo = buildVoucherOrderInfo(payload);
+      voucher.instanceId = await spxWebCheckVoucher(cookie, voucher, orderInfo);
+    } catch (e) {
+      console.warn("[SPX voucher] check_voucher lỗi, bỏ mã:", (e as any)?.message || e);
+      voucher = null;
+      fee = await spxWebCheckOrder(cookie, payload);
+    }
+  }
+  return { fee, voucher };
+}
+
+// Ước tính phí cho 1 đơn (nút "Phí SPX ước tính" trong modal chi tiết đơn).
+// Chạy đúng luồng check có mã giảm như khi tạo đơn thật, nhưng KHÔNG tạo.
+export async function spxCookieCheckFee(
+  input: SpxCreateInput,
+  sender: SpxSenderInfo,
+  pickupTime?: number
+): Promise<SpxCookieFeeResult> {
+  const cfg = getSpxCookieConfig();
+  if (!cfg) throw new SpxCookieNotConfiguredError();
+  const cookie = cfg.cookie;
+  const payload = await resolveAndBuildPayload(cookie, input, sender, pickupTime);
+  const { fee, voucher } = await checkOrderWithVoucher(cookie, payload);
+  return {
+    fee,
+    voucherCode: voucher?.voucherCode,
+    voucherDiscount: voucher
+      ? Number(fee?.shipping_fee_voucher) || Number(fee?.estimated_total_discount) || voucher.shippingFeeVoucher
+      : 0,
+  };
+}
+
+// Tạo đơn qua portal (v1 — endpoint trang tao don 1 don cua portal dung).
+// Luồng đầy đủ như portal (xác minh 03/12/2026):
+//  1) Phân giải địa chỉ người gửi + người nhận qua portal (fuzzy_search
+//     + getLocationId + lưu/tìm trong sổ địa chỉ) để có address_id +
+//     location_id — thiếu là create/check trả 2002 "parse param failed".
+//  2) Hỏi list_voucher + gọi batch_check_order CÓ MÃ GIẢM để lấy khối phí
+//     (esf_info, ...) — phí trả về đã trừ mã (vd 11000 thay vì 15000) —
+//     rồi gọi check_voucher lấy voucher_instance_id (create bắt buộc gửi
+//     kèm, thiếu là SPX báo "voucher info invalid"). Mã lỗi/hết hạn thì
+//     rơi về check không mã (xem checkOrderWithVoucher).
+//  3) Gộp khối phí vào payload rồi POST
+//     /shipment/order/logistic/order/batch_create_order, body {list:[order]},
+//     header X-Nonce-Token. Trả data.list[0] = {order_sn, spx_tn, ...}.
+//     Nếu create báo lỗi mã giảm (20402) thì tạo lại 1 lần không mã.
+// ĐÃ KIỂM CHỨNG LIVE 03/12/2026 bằng body thật bắt từ portal (retcode 0).
+export async function spxCookieCreateOrder(
+  input: SpxCreateInput,
+  sender: SpxSenderInfo,
+  pickupTime?: number
+): Promise<SpxCookieCreateResult> {
+  const cfg = getSpxCookieConfig();
+  if (!cfg) throw new SpxCookieNotConfiguredError();
+  const cookie = cfg.cookie;
+  // 1) Phân giải địa chỉ (dạng text thô như portal dán vào form).
+  const payload = await resolveAndBuildPayload(cookie, input, sender, pickupTime);
+  // 2) Kiểm tra + lấy khối phí CÓ MÃ GIẢM (bắt buộc — thiếu là create 2002).
+  const { fee, voucher } = await checkOrderWithVoucher(cookie, payload);
+  const withVoucher = voucher
+    ? { ...payload, voucher_code: voucher.voucherCode, account_voucher_id: voucher.accountVoucherId }
+    : payload;
+  const fullPayload = mergeSpxFeeIntoPayload(withVoucher, fee);
+  // Gắn đủ bộ 3 thông tin mã giảm vào payload tạo (merge chỉ copy
+  // voucher_code/account_voucher_id từ khối phí; voucher_instance_id
+  // lấy từ check_voucher, khối phí không có trường này).
+  if (voucher) {
+    fullPayload.voucher_code = voucher.voucherCode;
+    fullPayload.account_voucher_id = voucher.accountVoucherId;
+    if (voucher.instanceId) fullPayload.voucher_instance_id = voucher.instanceId;
+  }
+  // 3) Tạo đơn.
+  const createOnce = async (p: any) => {
+    const nonce = await getNonceToken(cookie);
+    const data = await spxWebFetch(getSpxWebEndpoint("create"), {
+      method: "POST",
+      body: { list: [p] },
+      cookie,
+      nonce,
+    });
+    return Array.isArray(data?.list) ? data.list[0] : data?.order || data;
+  };
+  let created = await createOnce(fullPayload);
+  let usedVoucher = voucher;
+  // Create báo lỗi mã giảm (20402) → tạo lại 1 lần không mã (check lại
+  // không mã để có khối phí sạch, rồi tạo). Lỗi khác thì báo thẳng.
+  if (usedVoucher && !created?.spx_tn && !created?.tracking_no) {
+    const code = Number(created?.retcode);
+    const msg = String(created?.message || created?.detail || "");
+    if (code === 20402 || /voucher/i.test(msg)) {
+      console.warn("[SPX voucher] tạo có mã lỗi 20402, tạo lại không mã.");
+      usedVoucher = null;
+      const fee2 = await spxWebCheckOrder(cookie, payload);
+      const fullPayload2 = mergeSpxFeeIntoPayload(payload, fee2);
+      created = await createOnce(fullPayload2);
+    }
+  }
+  const trackingNo = created?.spx_tn || created?.tracking_no || "";
+  const orderSn = created?.order_sn || "";
+  if (!trackingNo) {
+    throw new Error("Portal SPX không trả về mã vận đơn — kiểm tra lại endpoint/payload.");
+  }
+  const feeValue =
+    created?.estimated_shipping_fee ?? created?.total_shipping_fee ?? created?.basic_shipping_fee;
+  return {
+    trackingNo,
+    orderSn: orderSn || undefined,
+    fee: feeValue,
+    // Phi goc TRUOC giam lay tu khoi phi check (entry tra ve khi tao
+    // khong co basic_shipping_fee o cap ngoai — lay o day se nham 11000).
+    basicFee: fee?.basic_shipping_fee ?? feeValue,
+    voucherCode: usedVoucher?.voucherCode,
+    voucherDiscount: usedVoucher
+      ? Number(fee?.shipping_fee_voucher) || Number(fee?.estimated_total_discount) || usedVoucher.shippingFeeVoucher
+      : 0,
+    trackingLink: created?.tracking_link || created?.trackingLink || "",
+    raw: created,
+  };
+}
+
+// ---------- Tra cứu hành trình ----------
+// GET /shipment/order/logistic/order/get_order_info?spx_tn=...&language_code=vi
+// — ĐÃ KIỂM CHỨNG LIVE bằng mã thật của shop (retcode 0, 14 mốc hành trình).
+// Response data là object đơn đầy đủ: order_info (order_sn, spx_tn, sls_tn,
+// tracking_code vd "F510", tracking_code_group/subgroup + tên), sls_tracking_info
+// .records[] (milestone_code, milestone_name, tracking_code, tracking_name,
+// actual_time unix), tracking_info (pickup/delivered/returned/canceled_time,
+// reason_code, tracking_url).
+export interface SpxCookieTrackEvent {
+  time?: string;
+  timeUnix?: number;
+  status?: string;
+  description?: string;
+  code?: string;
+  location?: string;
+}
+
+export interface SpxCookieTrackResult {
+  orderStatus?: number;
+  statusText?: string;
+  trackingCode?: string;
+  trackingCodeGroup?: number;
+  trackingCodeGroupName?: string;
+  trackingCodeSubgroupName?: string;
+  orderSn?: string;
+  spxTn?: string;
+  slsTn?: string;
+  trackingUrl?: string;
+  deliveredTime?: number;
+  pickupTime?: number;
+  canceledTime?: number;
+  returnedTime?: number;
+  reasonCode?: number;
+  events?: SpxCookieTrackEvent[];
+  raw: any;
+}
+
+export async function spxCookieTrackOrder(trackingNo: string): Promise<SpxCookieTrackResult> {
+  const cfg = getSpxCookieConfig();
+  if (!cfg) throw new SpxCookieNotConfiguredError();
+  const url =
+    `${getSpxWebEndpoint("track")}` +
+    `?spx_tn=${encodeURIComponent(trackingNo)}&language_code=vi`;
+  const data = await spxWebFetch(url, { method: "GET", cookie: cfg.cookie });
+  const info = data || {};
+  const oi = info.order_info || {};
+  const sti = info.sls_tracking_info || {};
+  const ti = info.tracking_info || {};
+  const records = Array.isArray(sti.records) ? sti.records : [];
+  const groupName = oi.tracking_code_group_name || "";
+  const subName = oi.tracking_code_subgroup_name || "";
+  const latest = records[0];
+  return {
+    // KHÔNG map tracking_code_group (portal) sang mã trạng thái số của API
+    // chính thức — hai bảng mã khác nhau, map bừa sẽ sai trạng thái đơn.
+    statusText:
+      [groupName, subName].filter(Boolean).join(" — ") ||
+      latest?.tracking_name ||
+      undefined,
+    trackingCode: oi.tracking_code || undefined,
+    trackingCodeGroup: typeof oi.tracking_code_group === "number" ? oi.tracking_code_group : undefined,
+    trackingCodeGroupName: groupName || undefined,
+    trackingCodeSubgroupName: subName || undefined,
+    orderSn: oi.order_sn || undefined,
+    spxTn: oi.spx_tn || undefined,
+    slsTn: oi.sls_tn || undefined,
+    trackingUrl: ti.tracking_url || undefined,
+    deliveredTime: ti.delivered_time || undefined,
+    pickupTime: ti.pickup_time || undefined,
+    canceledTime: ti.canceled_time || undefined,
+    returnedTime: ti.returned_time || undefined,
+    reasonCode: typeof ti.reason_code === "number" ? ti.reason_code : undefined,
+    events: records.map((e: any) => ({
+      time: e.actual_time ? new Date(e.actual_time * 1000).toISOString() : undefined,
+      timeUnix: e.actual_time || undefined,
+      status: e.tracking_name || e.milestone_name || undefined,
+      description: e.milestone_name || e.description || undefined,
+      code: e.tracking_code || undefined,
+      location: e.current_location || undefined,
+    })),
+    raw: data,
+  };
+}
+
+// ---------- Mã phân loại (SORT_CODE) cho nhãn vận đơn ----------
+// get_order_info KHÔNG bao giờ trả sort_code_info (đã kiểm chứng 03/12/2026:
+// cả đơn mới tạo lẫn đơn đã giao đều null) — chỉ list_all_order mới có
+// (sort_code_info.r_first_sort_code). Hàm này tra 1 lần qua list (100 đơn
+// gần nhất), lỗi thì trả "" (nhãn để trống ô SORT_CODE).
+export async function spxCookieGetSortCode(trackingNo: string): Promise<string> {
+  const cfg = getSpxCookieConfig();
+  if (!cfg) return "";
+  try {
+    const data = await spxWebFetch(getSpxWebEndpoint("list"), {
+      method: "POST",
+      body: { offset: 0, page_size: 100, date_range_list: [] },
+      cookie: cfg.cookie,
+    });
+    const list = Array.isArray((data as any)?.list) ? (data as any).list : [];
+    for (const it of list) {
+      if (it?.order_info?.spx_tn === trackingNo) {
+        const sci = it?.sort_code_info || {};
+        return sci.r_first_sort_code || sci.r_third_sort_code || "";
+      }
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+// ---------- Hủy đơn ----------
+// POST /shipment/order/logistic/order/batch_cancel_order, body {list:[order_sn]}
+// — list là mảng CHUỖI order_sn (đã xác minh trong JS bundle: portal gọi
+// batchCancelOrder([order_sn])). Trả data = {fail_list:[{order_sn}], list:[...]}.
+// Hàm này nhận mã vận đơn (spx_tn) rồi tự tra order_sn qua get_order_info;
+// nếu gọi với order_sn sẵn thì dùng luôn. Phân biệt: mã vận đơn bắt đầu
+// bằng "SPX" (vd SPXVN06916659868C), order_sn bắt đầu bằng "VN" (vd
+// VN260025370164962H). SỬA 03/12/2026: tiền tố cũ "SPX-" SAI (mã vận đơn
+// thật không có gạch ngang) nên hủy bằng mã vận đơn bị trả 20005
+// "order sn invalid" — đã đổi thành "SPX".
+export async function spxCookieCancelOrder(
+  trackingNoOrOrderSn: string,
+  _reason = 2
+): Promise<{ failed: string[]; succeeded: any[]; raw: any }> {
+  const cfg = getSpxCookieConfig();
+  if (!cfg) throw new SpxCookieNotConfiguredError();
+  let orderSn = trackingNoOrOrderSn;
+  if (trackingNoOrOrderSn.startsWith("SPX")) {
+    const info = await spxCookieTrackOrder(trackingNoOrOrderSn);
+    if (!info.orderSn) {
+      throw new Error(`Không tìm thấy order_sn cho mã ${trackingNoOrOrderSn} nên không hủy được.`);
+    }
+    orderSn = info.orderSn;
+  }
+  const data = await spxWebFetch(getSpxWebEndpoint("cancel"), {
+    method: "POST",
+    body: { list: [orderSn] },
+    cookie: cfg.cookie,
+  });
+  const failed = Array.isArray(data.fail_list)
+    ? data.fail_list.map((f: any) => f.order_sn).filter(Boolean)
+    : [];
+  return { failed, succeeded: Array.isArray(data.list) ? data.list : [], raw: data };
+}
+
+// Kiểm tra phiên cookie còn sống không (chỉ gọi khi người dùng bấm kiểm tra).
+// POST list_all_order, page_size 1, khoảng ngày 30 ngày gần nhất — đã kiểm
+// chứng live (retcode 0, total 95).
+export async function spxCookieCheckSession(): Promise<{ ok: boolean; detail: string }> {
+  const cfg = getSpxCookieConfig();
+  if (!cfg) return { ok: false, detail: "Chưa cấu hình SPX_COOKIE." };
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    await spxWebFetch(getSpxWebEndpoint("list"), {
+      method: "POST",
+      body: {
+        offset: 0,
+        page_size: 1,
+        date_range_list: [{ type: 1, start: now - 30 * 24 * 3600, end: now }],
+      },
+      cookie: cfg.cookie,
+    });
+    return { ok: true, detail: "Phiên cookie SPX còn sống (gọi danh sách đơn thành công)." };
+  } catch (e: any) {
+    if (e instanceof SpxCookieSessionExpiredError) return { ok: false, detail: e.message };
+    return { ok: false, detail: `Không kiểm tra được phiên: ${e.message || e}` };
+  }
+}

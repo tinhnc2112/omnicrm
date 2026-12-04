@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getProducts, saveProducts, getWarehouses, saveWarehouses } from "@/lib/dataStorage";
+import { getProducts, saveProducts, deleteProductById, getWarehouses, saveWarehouses } from "@/lib/dataStorage";
 import { Product } from "@/types";
 
 export async function GET() {
-  const products = getProducts();
+  const products = await getProducts();
   return NextResponse.json({ success: true, data: products });
 }
 
@@ -34,8 +34,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Tên sản phẩm không được để trống" }, { status: 400 });
     }
 
-    const current = getProducts();
-    const warehouses = getWarehouses();
+    const current = await getProducts();
+    const warehouses = await getWarehouses();
     const targetWh = warehouses.find((w) => w.id === warehouseId) || warehouses[0];
     const initialStock = Number(stock) || 0;
     const finalPrice = Number(basePrice ?? price) || 0;
@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
     };
 
     current.unshift(newProduct);
-    saveProducts(current);
+    await saveProducts(current);
 
     return NextResponse.json({ success: true, data: newProduct });
   } catch (error: any) {
@@ -114,7 +114,7 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Thiếu ID sản phẩm" }, { status: 400 });
     }
 
-    const current = getProducts();
+    const current = await getProducts();
     const index = current.findIndex((p) => p.id === id);
     if (index === -1) {
       return NextResponse.json({ error: "Không tìm thấy sản phẩm" }, { status: 404 });
@@ -157,7 +157,7 @@ export async function PUT(req: NextRequest) {
       status: status || prod.status,
     };
 
-    saveProducts(current);
+    await saveProducts(current);
     return NextResponse.json({ success: true, data: current[index] });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -173,9 +173,17 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Thiếu ID sản phẩm cần xóa" }, { status: 400 });
     }
 
-    const current = getProducts();
-    const filtered = current.filter((p) => p.id !== id);
-    saveProducts(filtered);
+    const current = await getProducts();
+    if (!current.some((p) => p.id === id)) {
+      return NextResponse.json({ error: "Không tìm thấy sản phẩm" }, { status: 404 });
+    }
+
+    // Xoa truc tiep (khong qua saveProducts): chan ro rang khi san pham da co
+    // trong don hang thay vi tra 500 chung chung.
+    const result = await deleteProductById(id);
+    if (!result.ok) {
+      return NextResponse.json({ success: false, error: result.reason }, { status: 400 });
+    }
 
     return NextResponse.json({ success: true, message: "Đã xóa sản phẩm" });
   } catch (error: any) {

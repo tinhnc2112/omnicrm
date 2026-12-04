@@ -11,20 +11,66 @@ import {
   Paperclip,
   Image as ImageIcon,
   X,
-  ThumbsUp,
   FileText,
   Loader2,
   Zap,
+  ChevronLeft,
+  ChevronUp,
+  ChevronDown,
+  MessageSquare,
+  Search,
+  Tag,
+  Menu,
+  Plus,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { VIETNAMESE_PHONE_REGEX } from "@/lib/vietnameseAddressParser";
 import { CustomerAvatar } from "./CustomerAvatar";
+import { CreateOrderDedicatedModal } from "@/components/modals/CreateOrderDedicatedModal";
+import { OrderPancakeDetailModal } from "@/components/modals/OrderPancakeDetailModal";
+import { ChatActionDrawer } from "./ChatActionDrawer";
 import { getFacebookProfileOrSearchUrl, isPureNumericPsid } from "@/lib/facebookUrlHelper";
-import { MessageAttachment, QuickReply } from "@/types";
+import { formatMessageTooltip, resolveMessageDate } from "@/lib/messageTime";
+import { MessageAttachment, QuickReply, Order } from "@/types";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
 import { QuickReplySlashMenu } from "./QuickReplySlashMenu";
 
-export function ChatMiddleColumn() {
+function getSafeAttachmentUrl(url?: string): string {
+  if (!url) return "#";
+  const trimmed = url.trim();
+  if (
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("/uploads/")
+  ) {
+    return trimmed;
+  }
+  return "#";
+}
+
+// Tin he thong Meta gui khi Trang tra loi binh luan tren bai viet:
+// "Bạn đang phản hồi bình luận của người dùng về bài viết trên Trang
+// của mình. Xem bình luận.(https://facebook.com/...)".
+// Tra ve URL binh luan goc neu dung mau nay, khong thi tra null.
+// Hien thi dang the he thong (khong phai bong bong chat) + link "Xem
+// bình luận" bam duoc.
+const COMMENT_REPLY_NOTICE_PREFIX =
+  "Bạn đang phản hồi bình luận của người dùng về bài viết trên Trang của mình.";
+function parseCommentReplyNotice(content: string): string | null {
+  if (!content.startsWith(COMMENT_REPLY_NOTICE_PREFIX)) return null;
+  const m = content.match(/https?:\/\/[^\s)]+/);
+  return m ? m[0] : null;
+}
+
+export function ChatMiddleColumn({
+  className,
+  onBackToList,
+}: {
+  // className them tu trang cha (vd "hidden md:flex" khi mobile dang xem
+  // danh sach). onBackToList: nut quay lai danh sach (chi hien tren mobile).
+  className?: string;
+  onBackToList?: () => void;
+}) {
   const {
     conversations,
     selectedConversationId,
@@ -32,6 +78,7 @@ export function ChatMiddleColumn() {
     customers,
     tags,
     sendMessage,
+    fetchConversationMessages,
     toggleTagOnConversation,
     toggleConversationReadStatus,
     toggleMessageReaction,
@@ -40,6 +87,9 @@ export function ChatMiddleColumn() {
     fetchQuickReplies,
     applyDetectedPhoneToCustomer,
     setActiveRightTab,
+    orders,
+    fetchOrders,
+    setSearchQuery,
   } = useCrmStore();
 
   const [inputContent, setInputContent] = useState("");
@@ -54,6 +104,32 @@ export function ChatMiddleColumn() {
 
   // Trạng thái giữ thanh thả cảm xúc khi click
   const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null);
+
+  // Tooltip ngay gio khi CHAM vao tin (mobile khong co hover).
+  // Bam vao tin thi hien, bam lai / bam tin khac thi tat / doi.
+  const [activeTooltipMsgId, setActiveTooltipMsgId] = useState<string | null>(null);
+
+  // Modal Tao don tren dien thoai (desktop dung cot phai "Tao don POS").
+  const [isCreateOrderOpen, setIsCreateOrderOpen] = useState(false);
+
+  // Man 2 mobile kieu Pancake: menu hanh dong truot tu phai, hang the
+  // (an tren mobile, bat bang icon the o header), chi tiet don mo tu
+  // menu, toast nhe thay alert(), tim kiem trong hoi thoai.
+  const [isActionDrawerOpen, setIsActionDrawerOpen] = useState(false);
+  const [mobileTagsOpen, setMobileTagsOpen] = useState(false);
+  const [viewingOrder, setViewingOrder] = useState<Order | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3500);
+  };
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [chatSearchIdx, setChatSearchIdx] = useState(0);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const ordersFetchedRef = useRef(false);
 
   useEffect(() => {
     const handleDocumentClick = (e: MouseEvent) => {
@@ -88,6 +164,10 @@ export function ChatMiddleColumn() {
 
   const activeConv =
     conversations.find((c) => c.id === selectedConversationId) || conversations[0];
+  // Hoi thoai binh luan (1 hoi thoai / 1 bai viet) — khung chat hien khoi
+  // nguon bai viet/video va tat o gui tin (tra loi binh luan chua ho tro).
+  const isComment = activeConv?.kind === "comment";
+  const sourceTypeLabel = activeConv?.adInfo?.type === "video" ? "Video" : "Bài viết";
   const activeCustomer = activeConv
     ? customers[activeConv.customerId] || {
         id: activeConv.customerId,
@@ -109,18 +189,105 @@ export function ChatMiddleColumn() {
     : null;
   const conversationMessages = activeConv ? messages[activeConv.id] || [] : [];
 
+  // Dau "Da xem" (read receipt): chi hien duoi tin Trang gui cuoi cung khi
+  // moc khach doc >= moc tin Trang gui moi nhat.
+  const lastAgentMessageAt = activeConv?.lastAgentMessageAt || 0;
+  const lastReadAt = activeConv?.lastReadAt || 0;
+  const isLastAgentSeen =
+    lastAgentMessageAt > 0 && lastReadAt > 0 && lastReadAt >= lastAgentMessageAt;
+  const seenTime = isLastAgentSeen
+    ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(
+        new Date(lastReadAt)
+      )
+    : "";
+
   const profileSearchUrl = getFacebookProfileOrSearchUrl(
     activeCustomer?.fbProfileUrl || activeConv?.customerFbProfileUrl,
     activeCustomer?.name
   );
 
+  // Don hang cua khach (giong he cot phai PosOrderRightColumn): khop
+  // theo customerId truoc, roi theo SDT — dung cho muc "DON HANG GAN
+  // DAY" trong menu hanh dong mobile.
+  const normPhone = (p?: string) => {
+    const d = (p || "").replace(/\D/g, "").replace(/^84/, "0");
+    return d.length >= 9 ? d.slice(-9) : d;
+  };
+  const customerOrders = useMemo(() => {
+    if (!activeCustomer) return [];
+    const cid = activeCustomer.id;
+    const phone = normPhone(activeCustomer.phone);
+    const list = (orders || []).filter((o) => {
+      if (cid && o.customerId && o.customerId === cid) return true;
+      const op = normPhone(o.customerPhone);
+      if (phone && op && phone === op) return true;
+      return false;
+    });
+    return list.sort(
+      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orders, activeCustomer?.id, activeCustomer?.phone]);
+
+  // Chi tai don khi mo menu hanh dong (khong tai them moi lan mo chat).
+  useEffect(() => {
+    if (!isActionDrawerOpen) return;
+    if (ordersFetchedRef.current) return;
+    if ((orders || []).length > 0) {
+      ordersFetchedRef.current = true;
+      return;
+    }
+    ordersFetchedRef.current = true;
+    setOrdersLoading(true);
+    fetchOrders().finally(() => setOrdersLoading(false));
+  }, [isActionDrawerOpen, orders, fetchOrders]);
+
+  // Tim kiem trong hoi thoai (menu hanh dong > Tim kiem): loc tin chua
+  // tu khoa, nut len/xuong nhay toi tung ket qua + to sang bong bong.
+  const chatSearchQ = chatSearchQuery.trim().toLowerCase();
+  const chatSearchMatches = useMemo(
+    () =>
+      chatSearchQ
+        ? conversationMessages.filter((m) => (m.content || "").toLowerCase().includes(chatSearchQ))
+        : [],
+    [conversationMessages, chatSearchQ]
+  );
+  const activeSearchMsg =
+    chatSearchMatches.length > 0
+      ? chatSearchMatches[chatSearchIdx % chatSearchMatches.length]
+      : null;
+  useEffect(() => {
+    setChatSearchIdx(0);
+  }, [chatSearchQuery]);
+  useEffect(() => {
+    if (!activeSearchMsg) return;
+    document
+      .querySelector(`[data-msg-id="${activeSearchMsg.id}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [activeSearchMsg]);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [conversationMessages.length, selectedConversationId]);
 
+  // Luoi an toan: neu hoi thoai dang mo chua co tin (vd duoc chon bang
+  // duong khac ngoai bam danh sach), tai tin cua no. Ham trong store tu
+  // chong goi trung lap / goi lai khi da co tin.
+  useEffect(() => {
+    if (activeConv && (messages[activeConv.id]?.length || 0) === 0) {
+      void fetchConversationMessages(activeConv.id);
+    }
+    // Chi chay khi doi hoi thoai dang mo (khong chay lai khi tin ve).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeConv?.id]);
+
   if (!activeConv || !activeCustomer) {
     return (
-      <div className="flex-1 h-full flex items-center justify-center bg-white text-zinc-400 text-xs">
+      <div
+        className={`flex-1 h-full flex items-center justify-center bg-white text-[#86868B] text-sm ${
+          className || ""
+        }`}
+      >
         Chọn một cuộc hội thoại từ danh sách bên trái
       </div>
     );
@@ -180,10 +347,6 @@ export function ChatMiddleColumn() {
     setInputContent("");
     setPendingAttachments([]);
     setIsEmojiOpen(false);
-  };
-
-  const handleSendThumbsUp = () => {
-    sendMessage(activeConv.id, "👍");
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -262,56 +425,121 @@ export function ChatMiddleColumn() {
     }
   };
 
+  // Hien thi noi dung tin nhan: linkify URL (mo tab moi) + nut SDT.
+  // Tach 2 luot: URL truoc (de SDT nam trong duong dan khong bi cat
+  // roi khoi URL), roi SDT trong tung doan text con lai.
   const renderMessageContent = (content: string, isAgent: boolean) => {
-    const parts: React.ReactNode[] = [];
-    let lastIndex = 0;
-    const regex = new RegExp(VIETNAMESE_PHONE_REGEX);
-    let match: RegExpExecArray | null;
+    const phoneButton = (phoneText: string, key: string) => (
+      <button
+        key={key}
+        onClick={(e) => {
+          e.stopPropagation();
+          applyDetectedPhoneToCustomer(activeCustomer.id, phoneText);
+          setActiveRightTab("ORDER");
+        }}
+        className={`inline-flex items-center space-x-1 mx-1 px-1.5 py-0.5 rounded text-xs font-medium cursor-pointer transition-colors ${
+          isAgent
+            ? "bg-white/20 hover:bg-white/30 text-white underline"
+            : "bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300"
+        }`}
+        title="Bấm để lấy SĐT điền vào đơn hàng"
+      >
+        <Phone className="w-4 h-4" />
+        <span>{phoneText}</span>
+      </button>
+    );
 
-    while ((match = regex.exec(content)) !== null) {
-      const start = match.index;
-      const end = start + match[0].length;
-
-      if (start > lastIndex) {
-        parts.push(content.slice(lastIndex, start));
+    const renderTextWithPhones = (text: string, keyPrefix: string) => {
+      const nodes: React.ReactNode[] = [];
+      const regex = new RegExp(VIETNAMESE_PHONE_REGEX);
+      let lastIndex = 0;
+      let match: RegExpExecArray | null;
+      let k = 0;
+      while ((match = regex.exec(text)) !== null) {
+        const start = match.index;
+        const end = start + match[0].length;
+        if (start > lastIndex) nodes.push(text.slice(lastIndex, start));
+        nodes.push(phoneButton(match[0], `${keyPrefix}-phone-${k++}`));
+        lastIndex = end;
       }
+      if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+      return nodes;
+    };
 
-      const phoneText = match[0];
+    const parts: React.ReactNode[] = [];
+    const urlRegex = /https?:\/\/[^\s]+/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    let k = 0;
+    while ((match = urlRegex.exec(content)) !== null) {
+      const start = match.index;
+      if (start > lastIndex) {
+        parts.push(...renderTextWithPhones(content.slice(lastIndex, start), `t${k}`));
+      }
+      // Cat ky tu ket thuc khong thuoc URL (vd ")" dong ngoac "(URL)",
+      // dau cau cuoi cau). Chi cat ")" khi URL khong chua "(".
+      let url = match[0];
+      let trailing = "";
+      const tail = url.match(/^(.*?)([.,;:!?)]+)$/);
+      if (tail && !(tail[2].includes(")") && tail[1].includes("("))) {
+        url = tail[1];
+        trailing = tail[2];
+      }
       parts.push(
-        <button
-          key={`phone-${start}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            applyDetectedPhoneToCustomer(activeCustomer.id, phoneText);
-            setActiveRightTab("ORDER");
-          }}
-          className={`inline-flex items-center space-x-1 mx-1 px-1.5 py-0.5 rounded text-xs font-semibold cursor-pointer transition-colors ${
-            isAgent
-              ? "bg-white/20 hover:bg-white/30 text-white underline"
-              : "bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300"
+        <a
+          key={`url-${k++}`}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          title={url}
+          className={`underline break-all ${
+            isAgent ? "text-white" : "text-[#0071E3]"
           }`}
-          title="Bấm để lấy SĐT điền vào đơn hàng"
         >
-          <Phone className="w-2.5 h-2.5" />
-          <span>{phoneText}</span>
-        </button>
+          {url}
+        </a>
       );
-
-      lastIndex = end;
+      if (trailing) parts.push(trailing);
+      lastIndex = start + match[0].length;
     }
-
     if (lastIndex < content.length) {
-      parts.push(content.slice(lastIndex));
+      parts.push(...renderTextWithPhones(content.slice(lastIndex), `t${k}`));
     }
-
     return parts.length > 0 ? parts : content;
   };
 
   return (
-    <div className="flex-1 h-full bg-white flex flex-col min-w-0 border-r border-zinc-200">
+    <>
+    <div
+      className={`flex-1 h-full bg-white flex flex-col min-w-0 border-r border-[#D2D2D7] ${
+        className || ""
+      }`}
+    >
       {/* 1. Header */}
-      <div className="h-14 px-4 border-b border-zinc-200 flex items-center justify-between shrink-0 bg-white">
-        <div className="flex items-center space-x-3 min-w-0">
+      <div className="h-16 px-3 md:px-4 border-b border-[#D2D2D7] flex items-center justify-between shrink-0 bg-white">
+        <div className="flex items-center space-x-2 md:space-x-3 min-w-0">
+          {/* Nut quay lai danh sach — chi hien tren dien thoai */}
+          {onBackToList && (
+            <button
+              type="button"
+              onClick={onBackToList}
+              className="md:hidden w-11 h-11 -ml-2 flex items-center justify-center rounded-full text-[#424245] hover:bg-[#F5F5F7] active:scale-95 cursor-pointer shrink-0"
+              title="Quay lại danh sách"
+              aria-label="Quay lại danh sách"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+          )}
+          {/* Badge so tin chua doc cua hoi thoai (kieu Pancake, chi mobile) */}
+          {activeConv.unreadCount > 0 && (
+            <span
+              className="md:hidden w-6 h-6 shrink-0 rounded-full bg-[#0071E3] text-white text-xs font-semibold flex items-center justify-center tabular-nums"
+              title={`${activeConv.unreadCount} tin chưa đọc`}
+            >
+              {activeConv.unreadCount > 9 ? "9+" : activeConv.unreadCount}
+            </span>
+          )}
           <CustomerAvatar
             name={activeCustomer.name}
             avatar={activeCustomer.avatar}
@@ -324,63 +552,269 @@ export function ChatMiddleColumn() {
             clickable={true}
           />
           <div className="min-w-0 leading-tight">
-            <h3 className="text-sm font-semibold text-zinc-900 truncate">
+            <h3 className="text-sm font-medium text-[#1D1D1F] truncate">
               {activeCustomer.name}
             </h3>
-            <span className="text-xs text-zinc-500 block truncate mt-0.5">
-              Chỉ định cuộc trò chuyện này • {activeConv.channelName || "Facebook Messenger"}
+            {/* Mobile kieu Pancake: dong trang thai "Da xem luc HH:MM"
+                (neu khach da xem tin Trang gui cuoi); chua xem thi hien
+                kenh. Desktop giu dong mo ta cu. */}
+            <span className="text-xs text-[#6E6E73] block truncate mt-0.5 md:hidden">
+              {isLastAgentSeen
+                ? `Đã xem lúc ${seenTime}`
+                : isComment
+                  ? "Bình luận trên bài viết"
+                  : activeConv.channelName || "Facebook Messenger"}
+            </span>
+            <span className="text-xs text-[#6E6E73] hidden md:block truncate mt-0.5">
+              {isComment
+                ? `Bình luận trên bài viết • ${activeConv.channelName || "Facebook"}`
+                : `Chỉ định cuộc trò chuyện này • ${activeConv.channelName || "Facebook Messenger"}`}
             </span>
           </div>
         </div>
 
         <div className="flex items-center space-x-2">
-          {activeCustomer.phone && (
-            <span className="text-xs text-zinc-700 font-medium px-2.5 py-1 bg-zinc-100 rounded-md tabular-nums border border-zinc-200/60">
-              {activeCustomer.phone}
-            </span>
-          )}
-
+          {/* Nut Tao don o header da bo tren mobile (man 2 theo mau
+              Pancake: Tao don nam trong menu hanh dong); desktop dung
+              cot phai "Tao don POS" nen khong can nut nay. */}
           <button
             onClick={() => toggleConversationReadStatus(activeConv.id, false)}
-            className="px-2.5 py-1.5 text-xs text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 border border-zinc-200 rounded-lg flex items-center space-x-1.5 cursor-pointer transition-all active:scale-[0.98]"
+            className="hidden md:flex h-11 w-11 md:h-9 md:w-auto md:px-3.5 text-sm font-medium text-[#424245] hover:text-[#1D1D1F] bg-white hover:bg-white border border-[#D2D2D7] rounded-full items-center justify-center md:justify-start space-x-1.5 cursor-pointer transition-all active:scale-[0.98]"
             title="Đánh dấu cuộc trò chuyện này là Chưa đọc để theo dõi sau"
           >
-            <Mail className="w-3.5 h-3.5 text-zinc-500" />
-            <span>Đánh dấu chưa đọc</span>
+            <Mail className="w-4 h-4 text-[#6E6E73]" />
+            <span className="hidden md:inline">Đánh dấu chưa đọc</span>
           </button>
-
-          <button
-            onClick={() => setActiveRightTab("ORDER")}
-            className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-lg text-xs font-semibold transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-xs"
-          >
-            Tạo đơn POS
-          </button>
+          {/* 3 icon header (chi mobile): goi (tel: that), the (that),
+              menu mo drawer hanh dong. Nut ghi chu da bo 03/12 (dinh
+              chinh: chi giu chuc nang co ban cua app web; ghi chu xem
+              trong muc "Thong tin khach hang" cua drawer). */}
+          <div className="flex md:hidden items-center shrink-0">
+            {activeCustomer.phone ? (
+              <a
+                href={`tel:${activeCustomer.phone}`}
+                className="w-10 h-10 flex items-center justify-center rounded-full text-[#22C55E] active:bg-[#F5F5F7] cursor-pointer"
+                title={`Gọi ${activeCustomer.phone}`}
+                aria-label="Gọi khách hàng"
+              >
+                <Phone className="w-5 h-5" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => showToast("Khách chưa có số điện thoại")}
+                className="w-10 h-10 flex items-center justify-center rounded-full text-[#22C55E] active:bg-[#F5F5F7] cursor-pointer"
+                title="Gọi khách hàng"
+                aria-label="Gọi khách hàng"
+              >
+                <Phone className="w-5 h-5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMobileTagsOpen((v) => !v)}
+              className={`w-10 h-10 flex items-center justify-center rounded-full active:bg-[#F5F5F7] cursor-pointer ${mobileTagsOpen ? "text-[#0071E3] bg-[#E8F1FC]" : "text-[#424245]"}`}
+              title="Gắn thẻ cho hội thoại"
+              aria-label="Gắn thẻ"
+              aria-expanded={mobileTagsOpen}
+            >
+              <Tag className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsActionDrawerOpen(true)}
+              className="w-10 h-10 flex items-center justify-center rounded-full text-[#424245] active:bg-[#F5F5F7] cursor-pointer"
+              title="Menu hành động"
+              aria-label="Menu hành động"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* 2. Context Tag */}
-      <div className="px-4 py-2 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between text-xs text-zinc-500">
-        <div className="flex items-center space-x-2 truncate">
-          <div className="w-2 h-2 rounded-full bg-blue-600 shrink-0"></div>
-          <span className="font-medium text-zinc-800">Chat trong Messenger</span>
-          <span className="truncate text-xs text-zinc-400">
-            (Kết nối trực tiếp Meta Graph API v21.0)
+      {/* Thanh tim kiem trong hoi thoai (mo tu menu hanh dong, chi mobile) */}
+      {chatSearchOpen && (
+        <div className="md:hidden shrink-0 px-3 py-2 bg-white border-b border-[#D2D2D7] flex items-center gap-1.5">
+          <Search className="w-4 h-4 text-[#6E6E73] shrink-0" />
+          <input
+            value={chatSearchQuery}
+            onChange={(e) => setChatSearchQuery(e.target.value)}
+            placeholder="Tìm trong hội thoại"
+            autoFocus
+            className="flex-1 min-w-0 h-9 px-1 text-sm outline-none text-[#1D1D1F] placeholder-[#86868B]"
+          />
+          <span className="text-xs text-[#6E6E73] tabular-nums shrink-0">
+            {chatSearchMatches.length > 0
+              ? `${(chatSearchIdx % chatSearchMatches.length) + 1}/${chatSearchMatches.length}`
+              : "0 kết quả"}
           </span>
+          <button
+            type="button"
+            onClick={() => setChatSearchIdx((i) => (i - 1 + chatSearchMatches.length) % Math.max(1, chatSearchMatches.length))}
+            disabled={chatSearchMatches.length === 0}
+            className="w-8 h-8 flex items-center justify-center rounded-full text-[#424245] disabled:text-[#D2D2D7] cursor-pointer"
+            title="Kết quả trước"
+            aria-label="Kết quả trước"
+          >
+            <ChevronUp className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setChatSearchIdx((i) => (i + 1) % Math.max(1, chatSearchMatches.length))}
+            disabled={chatSearchMatches.length === 0}
+            className="w-8 h-8 flex items-center justify-center rounded-full text-[#424245] disabled:text-[#D2D2D7] cursor-pointer"
+            title="Kết quả sau"
+            aria-label="Kết quả sau"
+          >
+            <ChevronDown className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setChatSearchOpen(false);
+              setChatSearchQuery("");
+            }}
+            className="w-8 h-8 flex items-center justify-center rounded-full text-[#424245] cursor-pointer"
+            title="Đóng tìm kiếm"
+            aria-label="Đóng tìm kiếm"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* 2. Context Tag — an tren dien thoai de danh cho cho tin nhan */}
+      <div className="px-4 py-2 bg-[#F5F5F7] border-b border-[#D2D2D7] hidden md:flex items-center justify-between text-xs text-[#6E6E73]">
+        <div className="flex items-center space-x-2 truncate">
+          <div className="w-2 h-2 rounded-full bg-[#0071E3] shrink-0"></div>
+          {isComment ? (
+            <>
+              <span className="font-medium text-[#1D1D1F] flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                <MessageSquare className="w-3.5 h-3.5 text-[#0071E3]" />
+                Bình luận trên bài viết
+              </span>
+              {activeConv.adInfo?.title && (
+                <span className="truncate text-xs text-[#86868B]">({activeConv.adInfo.title})</span>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="font-medium text-[#1D1D1F]">Chat trong Messenger</span>
+              <span className="truncate text-xs text-[#86868B]">
+                (Kết nối trực tiếp Meta Graph API v21.0)
+              </span>
+            </>
+          )}
         </div>
       </div>
 
-      {/* 3. Messages Stream */}
-      <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-white">
+      {/* 2b. Khoi nguon — bai viet/video quang cao ma tin nhan/binh luan
+          xuat phat tu do. Hien khi hoi thoai co thong tin nguon (binh luan
+          luon co; tin nhan Messenger chi hien khi co du lieu nguon, khong
+          bia nguon). Bam "Xem bài viết" mo bai goc tren Facebook. */}
+      {activeConv.adInfo?.url && (
+        <div className="px-4 py-2.5 bg-white border-b border-[#D2D2D7] flex items-center gap-3">
+          {activeConv.adInfo.thumbnail ? (
+            <img
+              src={activeConv.adInfo.thumbnail}
+              alt=""
+              className="w-11 h-11 rounded-lg object-cover shrink-0 bg-[#F5F5F7]"
+            />
+          ) : (
+            <span className="w-11 h-11 rounded-lg bg-[#F5F5F7] flex items-center justify-center shrink-0">
+              <MessageSquare className="w-5 h-5 text-[#86868B]" />
+            </span>
+          )}
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#E8F1FC] text-[#0071E3] font-medium whitespace-nowrap">
+                Nguồn: {sourceTypeLabel}
+              </span>
+              <span className="text-xs text-[#86868B] truncate">
+                {isComment ? "Bài viết có bình luận này" : "Tin nhắn đến từ bài viết này"}
+              </span>
+            </div>
+            <p className="text-sm text-[#1D1D1F] truncate mt-1">
+              {activeConv.adInfo.title || "Bài viết trên Facebook"}
+            </p>
+          </div>
+          <a
+            href={activeConv.adInfo.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 flex items-center gap-1 text-xs font-medium text-[#0071E3] hover:underline cursor-pointer"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Xem bài viết</span>
+          </a>
+        </div>
+      )}
+
+      {/* 3. Messages Stream — nen xam nhat + bong bong khach trang tren
+          mobile kieu Pancake; desktop giu nguyen. */}
+      <div className="flex-1 min-h-0 p-4 overflow-y-auto space-y-3 bg-white max-md:bg-[#EFEFEF]">
         {conversationMessages.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-xs text-zinc-400">
+          <div className="h-full flex items-center justify-center text-sm text-[#86868B]">
             Chưa có tin nhắn trong cuộc trò chuyện này
           </div>
         ) : (
-          conversationMessages.map((msg) => {
+          conversationMessages.map((msg, msgIdx) => {
             const isAgent = msg.senderType === "AGENT";
+            const isLastMessage = msgIdx === conversationMessages.length - 1;
+            // Tooltip ngay gio khi di chuot toi tin: uu tien createdAt that,
+            // neu chua co thi ghep gio "HH:MM" voi ngay cua TIN CUOI
+            // (lastMessageAt) — khong dung updatedAt vi updatedAt bi day
+            // len moi lan dong bo/ghi.
+            const msgDate = resolveMessageDate(msg, activeConv.lastMessageAt || activeConv.updatedAt);
+            const msgTimeTip = msgDate ? formatMessageTooltip(msgDate) : "";
+            // Tin he thong Meta bao Trang dang tra loi binh luan: hien
+            // dang the he thong o giua (khong phai bong bong chat), kem
+            // link "Xem bình luận" bam duoc toi binh luan goc.
+            const commentNoticeUrl = parseCommentReplyNotice(msg.content || "");
+            if (commentNoticeUrl) {
+              return (
+                <div
+                  key={msg.id}
+                  data-msg-bubble="true"
+                  title={msgTimeTip}
+                  className="flex justify-center my-1"
+                >
+                  <div className="max-w-[85%] rounded-[18px] bg-[#F5F5F7] border border-[#D2D2D7] px-3.5 py-2.5 text-center">
+                    <div className="flex items-center justify-center gap-1.5 text-xs text-[#6E6E73]">
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Bạn đang phản hồi bình luận của người dùng về bài viết
+                        trên Trang của mình.
+                      </span>
+                    </div>
+                    <a
+                      href={commentNoticeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={commentNoticeUrl}
+                      className="mt-1.5 inline-flex items-center gap-1 text-sm font-medium text-[#0071E3] hover:underline"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Xem bình luận
+                    </a>
+                    {msg.timestamp && (
+                      <div className="mt-1 text-[10px] text-[#86868B] tabular-nums">
+                        {msg.timestamp}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            }
             return (
               <div
                 key={msg.id}
+                data-msg-bubble="true"
+                data-msg-id={msg.id}
+                onClick={() =>
+                  setActiveTooltipMsgId(activeTooltipMsgId === msg.id ? null : msg.id)
+                }
                 className={`group/msg relative flex items-end gap-2 ${isAgent ? "justify-end" : "justify-start"}`}
               >
                 {!isAgent && (
@@ -391,14 +825,20 @@ export function ChatMiddleColumn() {
                     channelId={activeConv.channelId}
                     sizeClassName="w-7 h-7"
                     showBadge={false}
-                    clickable={true}
+                    // Khong mo tab Facebook khi cham avatar trong dong tin
+                    // (no chan tap hien tooltip ngay gio tren mobile).
+                    clickable={false}
                   />
                 )}
 
                 {/* Nút Thả Cảm xúc nhanh (chuẩn Messenger) */}
                 <div
                   data-reaction-container="true"
-                  className={`opacity-0 group-hover/msg:opacity-100 transition-opacity flex items-center shrink-0 self-center ${
+                  // An tren dien thoai: nut nay vo hinh khi khong co hover
+                  // nhung van chiem cho va chan tap hien tooltip ngay gio.
+                  // Tha cam xuc tren mobile hien chua mo duoc (khong co
+                  // cach nao bam vao nut vo hinh) nen an han di.
+                  className={`opacity-0 group-hover/msg:opacity-100 transition-opacity hidden md:flex items-center shrink-0 self-center ${
                     activeReactionMsgId === msg.id ? "!opacity-100" : ""
                   } ${isAgent ? "order-first mr-1" : "order-last ml-1"}`}
                 >
@@ -409,7 +849,7 @@ export function ChatMiddleColumn() {
                         e.stopPropagation();
                         setActiveReactionMsgId(activeReactionMsgId === msg.id ? null : msg.id);
                       }}
-                      className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer transition-colors"
+                      className="w-9 h-9 flex items-center justify-center rounded-full text-[#86868B] hover:text-[#424245] hover:bg-[#F5F5F7] cursor-pointer transition-colors"
                       title="Thả cảm xúc (Bấm để chọn)"
                     >
                       <Smile className="w-4 h-4" />
@@ -423,7 +863,7 @@ export function ChatMiddleColumn() {
                           : "hidden group-hover/react:flex"
                       }`}
                     >
-                      <div className="flex items-center space-x-1 p-1 bg-white rounded-full shadow-xl border border-zinc-200 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="flex items-center space-x-1 p-1 bg-white rounded-full shadow-lg border border-[#D2D2D7] animate-in fade-in zoom-in-95 duration-150">
                         {["👍", "❤️", "😂", "😮", "😢", "😡"].map((emoji) => (
                           <button
                             key={emoji}
@@ -433,7 +873,7 @@ export function ChatMiddleColumn() {
                               toggleMessageReaction(activeConv.id, msg.id, emoji);
                               setActiveReactionMsgId(null);
                             }}
-                            className="w-7 h-7 flex items-center justify-center text-sm rounded-full hover:bg-zinc-100 hover:scale-125 active:scale-95 transition-all cursor-pointer"
+                            className="w-7 h-7 flex items-center justify-center text-sm rounded-full hover:bg-[#F5F5F7] hover:scale-125 active:scale-95 transition-all cursor-pointer"
                           >
                             {emoji}
                           </button>
@@ -443,7 +883,21 @@ export function ChatMiddleColumn() {
                   </div>
                 </div>
 
-                <div className={`flex flex-col ${isAgent ? "items-end" : "items-start"} max-w-[75%]`}>
+                <div className={`relative flex flex-col ${isAgent ? "items-end" : "items-start"} max-w-[75%] min-w-0`}>
+                  {/* Tooltip ngay gio khi di chuot toi tin nhan (kieu Pancake).
+                      Tren dien thoai khong co hover nen CHAM vao tin cung hien
+                      (activeTooltipMsgId); bam lai / bam tin khac thi tat. */}
+                  {msgTimeTip && (
+                    <div
+                      className={`pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#1D1D1F] px-2 py-1 text-[11px] font-normal text-white shadow-lg transition-opacity duration-150 ${
+                        activeTooltipMsgId === msg.id
+                          ? "opacity-100"
+                          : "opacity-0 group-hover/msg:opacity-100"
+                      }`}
+                    >
+                      {msgTimeTip}
+                    </div>
+                  )}
                   {/* File / Hình ảnh / Sticker đính kèm */}
                   {msg.attachments && msg.attachments.length > 0 && (
                     <div className={`space-y-1.5 my-1 flex flex-col ${isAgent ? "items-end" : "items-start"}`}>
@@ -454,25 +908,28 @@ export function ChatMiddleColumn() {
                               <img
                                 src={att.url}
                                 alt="Sticker"
-                                className="w-24 h-24 object-contain hover:scale-105 transition-transform select-none"
+                                className="w-16 h-16 object-contain hover:scale-105 transition-transform select-none"
                                 loading="lazy"
                               />
                             </div>
                           );
                         }
 
+                        const safeUrl = getSafeAttachmentUrl(att.url);
+                        const isSafe = safeUrl !== "#";
+
                         if (att.type === "IMAGE") {
                           return (
                             <a
                               key={attIdx}
-                              href={att.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="block rounded-xl overflow-hidden border border-black/10 hover:opacity-95 transition-opacity max-w-[280px] shadow-2xs group/img"
-                              title="Bấm để xem ảnh phóng to"
+                              href={isSafe ? safeUrl : undefined}
+                              target={isSafe ? "_blank" : undefined}
+                              rel="noopener noreferrer"
+                              className="block rounded-[18px] overflow-hidden border border-black/10 hover:opacity-95 transition-opacity max-w-[280px] shadow-none group/img"
+                              title={isSafe ? "Bấm để xem ảnh phóng to" : "Ảnh không an toàn"}
                             >
                               <img
-                                src={att.url}
+                                src={isSafe ? safeUrl : ""}
                                 alt={att.name || "Hình ảnh"}
                                 className="max-w-[280px] max-h-[300px] object-cover group-hover/img:scale-[1.02] transition-transform"
                                 loading="lazy"
@@ -485,9 +942,9 @@ export function ChatMiddleColumn() {
                           return (
                             <video
                               key={attIdx}
-                              src={att.url}
+                              src={isSafe ? safeUrl : undefined}
                               controls
-                              className="max-w-[280px] rounded-xl border border-black/10 shadow-2xs"
+                              className="max-w-[280px] rounded-[18px] border border-black/10 shadow-none"
                             />
                           );
                         }
@@ -495,20 +952,20 @@ export function ChatMiddleColumn() {
                         return (
                           <a
                             key={attIdx}
-                            href={att.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            download={att.name}
-                            className={`flex items-center space-x-2.5 p-2.5 rounded-xl border transition-colors max-w-[280px] shadow-2xs ${
+                            href={isSafe ? safeUrl : undefined}
+                            target={isSafe ? "_blank" : undefined}
+                            rel="noopener noreferrer"
+                            download={isSafe ? att.name : undefined}
+                            className={`flex items-center space-x-2.5 p-2.5 rounded-[18px] border transition-colors max-w-[280px] shadow-none ${
                               isAgent
-                                ? "bg-blue-700/80 border-blue-400/40 text-white hover:bg-blue-700"
-                                : "bg-white border-zinc-200 text-zinc-900 hover:bg-zinc-50"
+                                ? "bg-[#0071E3]/80 border-[#0071E3]/40 text-white hover:bg-[#0077ED]"
+                                : "bg-white border-[#D2D2D7] text-[#1D1D1F] hover:bg-[#F5F5F7]"
                             }`}
                           >
                             <FileText className="w-5 h-5 shrink-0 opacity-80" />
                             <div className="min-w-0 flex-1 truncate">
-                              <div className="text-xs font-semibold truncate">{att.name || "Tệp đính kèm"}</div>
-                              <div className="text-[10px] opacity-70">
+                              <div className="text-xs font-medium truncate">{att.name || "Tệp đính kèm"}</div>
+                              <div className="text-xs opacity-70">
                                 {att.size ? `${(att.size / 1024).toFixed(1)} KB` : "Tải xuống"}
                               </div>
                             </div>
@@ -528,11 +985,11 @@ export function ChatMiddleColumn() {
                       msg.content !== "Tin nhắn Facebook")) &&
                     msg.content && (
                       <div
-                        className={`px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                        className={`px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-all ${
                           isAgent
-                            ? "bg-blue-600 text-white rounded-2xl rounded-br-xs font-normal"
-                            : "bg-zinc-100 text-zinc-900 rounded-2xl rounded-bl-xs font-normal"
-                        }`}
+                            ? "bg-[#0071E3] text-white rounded-[20px] rounded-br-xs font-normal"
+                            : "bg-[#F5F5F7] max-md:bg-white text-[#1D1D1F] rounded-[20px] rounded-bl-xs font-normal"
+                        } ${activeSearchMsg?.id === msg.id ? " ring-2 ring-[#0071E3]" : ""}`}
                       >
                         {renderMessageContent(msg.content, isAgent)}
                       </div>
@@ -550,12 +1007,12 @@ export function ChatMiddleColumn() {
                           key={rIdx}
                           type="button"
                           onClick={() => toggleMessageReaction(activeConv.id, msg.id, r.emoji)}
-                          className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-full bg-white shadow-2xs border border-zinc-200 hover:scale-110 active:scale-95 transition-all text-xs cursor-pointer select-none"
+                          className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-full bg-white shadow-none border border-[#D2D2D7] hover:scale-110 active:scale-95 transition-all text-xs cursor-pointer select-none"
                           title={`Thả bởi: ${r.users.join(", ")} (Bấm để gỡ)`}
                         >
-                          <span>{r.emoji}</span>
+                          <span className="flex w-5 h-5 items-center justify-center text-xs leading-none overflow-hidden shrink-0">{r.emoji}</span>
                           {r.count > 1 && (
-                            <span className="text-[10px] text-zinc-500 font-bold tabular-nums">
+                            <span className="text-xs text-[#6E6E73] font-semibold tabular-nums">
                               {r.count}
                             </span>
                           )}
@@ -564,14 +1021,23 @@ export function ChatMiddleColumn() {
                     </div>
                   )}
 
-                  <div className="flex items-center space-x-1 mt-1 px-1 text-xs text-zinc-400 tabular-nums">
-                    <span>{msg.timestamp}</span>
-                    {isAgent && (
-                      <span className="inline-flex items-center text-blue-500 font-medium" title="Đã chuyển đến khách hàng">
-                        <CheckCheck className="w-3.5 h-3.5" />
-                      </span>
-                    )}
-                  </div>
+                  {isLastMessage && (
+                    <div className="flex items-center space-x-1 mt-1 px-1 text-[10px] text-[#86868B] tabular-nums">
+                      <span>{msg.timestamp}</span>
+                      {isAgent && isLastAgentSeen ? (
+                        <span className="inline-flex items-center gap-1 text-[#6E6E73] font-medium" title={`Khách đã xem lúc ${seenTime}`}>
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          <span>Đã xem lúc {seenTime}</span>
+                        </span>
+                      ) : (
+                        isAgent && (
+                          <span className="inline-flex items-center text-[#6E6E73] font-medium" title="Đã chuyển đến khách hàng">
+                            <CheckCheck className="w-3.5 h-3.5" />
+                          </span>
+                        )
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -580,19 +1046,20 @@ export function ChatMiddleColumn() {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* 4. Quick Tags Bar */}
-      <div className="px-4 py-2 border-t border-zinc-200 bg-white flex items-center space-x-1.5 overflow-x-auto">
-        <span className="text-xs font-medium text-zinc-500 shrink-0 mr-1">Thẻ:</span>
+      {/* 4. Quick Tags Bar — desktop luon hien; mobile an mac dinh, chi
+          hien khi bam icon the o header (man 2). */}
+      <div className={`px-4 py-2 border-t border-[#D2D2D7] bg-white items-center space-x-1.5 overflow-x-auto ${mobileTagsOpen ? "flex" : "hidden"} md:flex`}>
+        <span className="text-xs font-medium text-[#6E6E73] shrink-0 mr-1">Thẻ:</span>
         {tags.map((tag) => {
           const isActive = activeConv.tagIds?.includes(tag.id);
           return (
             <button
               key={tag.id}
               onClick={() => toggleTagOnConversation(activeConv.id, tag.id)}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shrink-0 border ${
+              className={`px-3 py-2 rounded-md text-sm font-medium active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shrink-0 border ${
                 isActive
-                  ? "bg-zinc-900 text-white border-zinc-900"
-                  : "bg-zinc-100 hover:bg-zinc-200/70 text-zinc-700 border-transparent"
+                  ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+                  : "bg-[#F5F5F7] hover:bg-zinc-200/70 text-[#424245] border-transparent"
               }`}
             >
               {tag.name}
@@ -603,24 +1070,24 @@ export function ChatMiddleColumn() {
 
       {/* Staged attachments preview bar */}
       {pendingAttachments.length > 0 && (
-        <div className="px-4 py-2 border-t border-zinc-100 bg-zinc-50 flex items-center space-x-2 overflow-x-auto">
+        <div className="px-4 py-2 border-t border-zinc-100 bg-[#F5F5F7] flex items-center space-x-2 overflow-x-auto">
           {pendingAttachments.map((att, idx) => (
             <div
               key={idx}
-              className="relative group shrink-0 w-16 h-16 rounded-xl overflow-hidden border border-zinc-200 bg-white flex items-center justify-center shadow-2xs"
+              className="relative group shrink-0 w-16 h-16 rounded-[18px] overflow-hidden border border-[#D2D2D7] bg-white flex items-center justify-center shadow-none"
             >
               {att.type === "IMAGE" || att.type === "STICKER" ? (
                 <img src={att.url} alt={att.name || "Upload"} className="w-full h-full object-cover" />
               ) : (
                 <div className="p-1 text-center">
-                  <FileText className="w-5 h-5 text-zinc-400 mx-auto" />
-                  <div className="text-[9px] truncate max-w-[50px] text-zinc-500 mt-0.5">{att.name}</div>
+                  <FileText className="w-5 h-5 text-[#86868B] mx-auto" />
+                  <div className="text-xs truncate max-w-[50px] text-[#6E6E73] mt-0.5">{att.name}</div>
                 </div>
               )}
               <button
                 type="button"
                 onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                className="absolute top-1 right-1 bg-zinc-800/80 hover:bg-rose-600 text-white rounded-full p-0.5 transition-colors cursor-pointer shadow-xs"
+                className="absolute top-1 right-1 bg-zinc-800/80 hover:bg-rose-600 text-white rounded-full p-0.5 transition-colors cursor-pointer shadow-none"
                 title="Xóa tệp này"
               >
                 <X className="w-3 h-3" />
@@ -629,15 +1096,36 @@ export function ChatMiddleColumn() {
           ))}
 
           {isUploading && (
-            <div className="w-16 h-16 rounded-xl border border-dashed border-zinc-300 flex items-center justify-center text-zinc-400 bg-white">
-              <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+            <div className="w-16 h-16 rounded-[18px] border border-dashed border-zinc-300 flex items-center justify-center text-[#86868B] bg-white">
+              <Loader2 className="w-5 h-5 animate-spin text-[#424245]" />
             </div>
           )}
         </div>
       )}
 
-      {/* 6. Messenger Input Bar */}
-      <div className="relative p-3 border-t border-zinc-200 bg-white">
+      {/* 6. Messenger Input Bar — voi hoi thoai binh luan thi tat o gui
+          (tra loi binh luan dung API khac, chua lam) va hien huong dan
+          tra loi truc tiep tren Facebook. */}
+      {isComment ? (
+        <div className="p-3 border-t border-[#D2D2D7] bg-white flex items-center gap-2.5">
+          <MessageSquare className="w-4 h-4 text-[#0071E3] shrink-0" />
+          <p className="text-sm text-[#515154] flex-1">
+            Trả lời bình luận chưa hỗ trợ trong Hộp thư — trả lời trực tiếp trên Facebook.
+          </p>
+          {activeConv.adInfo?.url && (
+            <a
+              href={activeConv.adInfo.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 flex items-center gap-1 h-9 px-3.5 text-sm font-medium text-white bg-[#0071E3] hover:bg-[#0077ED] rounded-full cursor-pointer transition-all active:scale-[0.98]"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Trả lời trên Facebook
+            </a>
+          )}
+        </div>
+      ) : (
+      <div className="relative p-3 border-t border-[#D2D2D7] bg-white">
         {/* Menu gợi ý trả lời nhanh gõ '/' chuẩn Pancake */}
         <QuickReplySlashMenu
           isOpen={isSlashMenuOpen}
@@ -679,42 +1167,54 @@ export function ChatMiddleColumn() {
         />
 
         <div className="flex items-end space-x-1.5">
-          {/* Action buttons (Ảnh, File, Emoji) */}
-          <div className="flex items-center space-x-0.5 pb-1 text-zinc-500">
+          {/* Nut "+" tron xam kieu Pancake (chi mobile): dinh kem tep */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isUploading}
+            className="md:hidden w-10 h-10 mb-0.5 shrink-0 flex items-center justify-center rounded-full bg-[#E4E4E7] hover:bg-[#D4D4D8] text-[#424245] transition-colors cursor-pointer"
+            title="Đính kèm tệp tin"
+            aria-label="Đính kèm tệp tin"
+          >
+            <Plus className="w-5 h-5" />
+          </button>
+
+          {/* Action buttons (Ảnh, File, Emoji) — chi desktop */}
+          <div className="hidden md:flex items-center space-x-0.5 pb-1 text-[#6E6E73]">
             <button
               type="button"
               onClick={() => imageInputRef.current?.click()}
               disabled={isUploading}
-              className="p-2 hover:bg-zinc-100 hover:text-zinc-800 rounded-lg transition-colors cursor-pointer"
+              className="w-11 h-11 md:w-9 md:h-9 flex items-center justify-center hover:bg-[#F5F5F7] hover:text-[#1D1D1F] rounded-full transition-colors cursor-pointer"
               title="Gửi hình ảnh"
             >
-              <ImageIcon className="w-4 h-4" />
+              <ImageIcon className="w-5 h-5 md:w-4 md:h-4" />
             </button>
 
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
-              className="p-2 hover:bg-zinc-100 hover:text-zinc-800 rounded-lg transition-colors cursor-pointer"
+              className="w-11 h-11 md:w-9 md:h-9 flex items-center justify-center hover:bg-[#F5F5F7] hover:text-[#1D1D1F] rounded-full transition-colors cursor-pointer"
               title="Đính kèm tệp tin"
             >
-              <Paperclip className="w-4 h-4" />
+              <Paperclip className="w-5 h-5 md:w-4 md:h-4" />
             </button>
 
             <button
               type="button"
               data-emoji-trigger="true"
               onClick={() => setIsEmojiOpen(!isEmojiOpen)}
-              className={`p-2 rounded-lg transition-colors cursor-pointer ${
-                isEmojiOpen ? "bg-blue-50 text-blue-600 font-semibold" : "hover:bg-zinc-100 hover:text-zinc-800"
+              className={`w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                isEmojiOpen ? "bg-[#F5F5F7] text-[#1D1D1F] border border-[#D2D2D7] font-medium" : "hover:bg-[#F5F5F7] hover:text-[#1D1D1F]"
               }`}
               title="Chọn biểu tượng cảm xúc (Emoji)"
             >
-              <Smile className="w-4 h-4" />
+              <Smile className="w-5 h-5 md:w-4 md:h-4" />
             </button>
           </div>
 
-          {/* Input Textarea */}
+          {/* Input Textarea — bo tron tron tren mobile kieu Pancake */}
           <textarea
             ref={textareaRef}
             rows={2}
@@ -722,31 +1222,94 @@ export function ChatMiddleColumn() {
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder="Nhập tin nhắn (Gõ '/' để chọn mẫu nhanh, Ctrl+V dán ảnh)..."
-            className="flex-1 p-2.5 text-sm border border-zinc-200 rounded-xl bg-zinc-50 focus:bg-white focus:outline-hidden focus:border-zinc-400 text-zinc-900 placeholder-zinc-400 resize-none leading-normal transition-all"
+            placeholder="Nhập tin nhắn (Gõ '/' để chọn mẫu nhanh)..."
+            className="flex-1 min-h-11 px-3.5 py-2.5 text-sm border border-[#D2D2D7] rounded-[18px] max-md:rounded-full bg-[#F5F5F7] focus:bg-white focus:outline-hidden focus:border-zinc-400 text-[#1D1D1F] placeholder-zinc-400 resize-none leading-normal transition-all"
           />
 
-          {/* Nút gửi tin nhắn HOẶC nút Like 👍 nhanh của Facebook Messenger */}
-          {inputContent.trim() || pendingAttachments.length > 0 ? (
-            <button
-              onClick={handleSend}
-              className="p-2.5 bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white rounded-xl flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shrink-0 shadow-xs mb-0.5"
-              title="Gửi tin nhắn (Enter)"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleSendThumbsUp}
-              className="p-2 text-blue-600 hover:bg-blue-50 active:scale-125 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 mb-0.5"
-              title="Gửi nhanh biểu tượng thích 👍"
-            >
-              <ThumbsUp className="w-5 h-5 fill-blue-600 text-blue-600" />
-            </button>
-          )}
+          {/* Icon anh + icon menu kieu Pancake (chi mobile, sau o nhap) */}
+          <button
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
+            disabled={isUploading}
+            className="md:hidden w-10 h-10 mb-0.5 shrink-0 flex items-center justify-center rounded-full text-[#6E6E73] active:bg-[#F5F5F7] cursor-pointer"
+            title="Gửi hình ảnh"
+            aria-label="Gửi hình ảnh"
+          >
+            <ImageIcon className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsActionDrawerOpen(true)}
+            className="md:hidden w-10 h-10 mb-0.5 shrink-0 flex items-center justify-center rounded-full text-[#6E6E73] active:bg-[#F5F5F7] cursor-pointer"
+            title="Menu hành động"
+            aria-label="Menu hành động"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
+          {/* Nut gui tin nhan — mobile chi hien khi co noi dung/tep dinh
+              kem (kieu Pancake: o nhap trong thi khong co nut gui). */}
+          <button
+            onClick={handleSend}
+            className={`w-11 h-11 md:w-9 md:h-9 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white rounded-full items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shrink-0 shadow-none mb-0.5 ${inputContent.trim() || pendingAttachments.length > 0 ? "flex" : "hidden md:flex"}`}
+            title="Gửi tin nhắn (Enter)"
+          >
+            <Send className="w-5 h-5 md:w-4 md:h-4" />
+          </button>
         </div>
       </div>
+      )}
     </div>
+      {/* Modal Tao don (nut mo chi hien tren dien thoai; desktop dung cot
+          phai "Tao don POS"). Dien san khach cua hoi thoai dang mo. */}
+      <CreateOrderDedicatedModal
+        isOpen={isCreateOrderOpen}
+        onClose={() => setIsCreateOrderOpen(false)}
+        customer={activeCustomer}
+      />
+      {/* Menu hanh dong truot tu phai kieu Pancake (man 2, chi mobile) */}
+      <ChatActionDrawer
+        open={isActionDrawerOpen}
+        onClose={() => setIsActionDrawerOpen(false)}
+        customerName={activeCustomer.name}
+        customerPhone={activeCustomer.phone || ""}
+        customerAddress={activeCustomer.fullAddress || activeCustomer.detailAddress || ""}
+        customerTotalOrders={activeCustomer.totalOrders || 0}
+        customerTotalSpent={activeCustomer.totalSpent || 0}
+        customerReturnRate={activeCustomer.returnRate || 0}
+        customerNotes={activeCustomer.notes}
+        profileUrl={profileSearchUrl}
+        orders={customerOrders}
+        ordersLoading={ordersLoading}
+        onViewOrder={(o) => setViewingOrder(o)}
+        onSearch={() => setChatSearchOpen(true)}
+        onMarkUnread={() => {
+          toggleConversationReadStatus(activeConv.id, false);
+          showToast("Đã đánh dấu chưa đọc");
+          onBackToList?.();
+        }}
+        onShowAllConversations={() => {
+          setSearchQuery(activeCustomer.name);
+          onBackToList?.();
+        }}
+        onCreateOrder={() => setIsCreateOrderOpen(true)}
+        onCreateOrderPOS={() => setIsCreateOrderOpen(true)}
+        showToast={showToast}
+      />
+      {/* Chi tiet don mo tu menu hanh dong (modal full man hinh tren mobile) */}
+      {viewingOrder && (
+        <OrderPancakeDetailModal
+          isOpen={!!viewingOrder}
+          order={viewingOrder}
+          onClose={() => setViewingOrder(null)}
+        />
+      )}
+      {/* Toast nhe thay alert() */}
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[70] bg-[#1D1D1F] text-white text-sm px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap max-w-[92vw] truncate">
+          {toast}
+        </div>
+      )}
+    </>
   );
 }

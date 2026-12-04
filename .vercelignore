@@ -1,0 +1,8 @@
+# OmniCRM: khong dua len Vercel (chi anh huong deploy, khong anh huong git)
+# Extension Edge + tai lieu + skill cua agent - khong phai phan cua app Next.js
+extension/
+.agents/
+docs/
+design-system/
+skills-lock.json
+probe_shots/

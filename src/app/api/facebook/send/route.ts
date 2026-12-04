@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { metaClient } from "@/lib/metaFacebookClient";
-import { getFbWebhookConfig } from "@/lib/webhookConfig";
+import { getFbWebhookConfig, getAllConnectedPages } from "@/lib/webhookConfig";
+import { appendSentFacebookMessage } from "@/lib/realConversationsStore";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const config = getFbWebhookConfig();
+    const config = await getFbWebhookConfig();
 
-    const pageAccessToken = body.pageAccessToken || config.pageAccessToken;
+    // Token KHONG lay tu body nua (ai goi API cung co the gui mao danh bat ky trang nao).
+    // Trang gui = trang cua hoi thoai (channelId fb_<pageId>), mac dinh la trang chinh.
+    const channelId = body.channelId as string | undefined;
+    const channelPage = channelId
+      ? (await getAllConnectedPages()).find((p) => `fb_${p.pageId}` === channelId)
+      : undefined;
+    const pageAccessToken = channelPage?.pageAccessToken || config.pageAccessToken;
     const recipientPsid = body.recipientPsid;
     const text = body.text;
     const attachments = body.attachments;
@@ -22,6 +29,20 @@ export async function POST(req: NextRequest) {
     let textResult = null;
     if (text && text.trim()) {
       textResult = await metaClient.sendMessage(pageAccessToken, recipientPsid, text);
+      // Lưu tin đã gửi vào store ngay để khung chat không bị mất tin ở lần poll sau.
+      if (textResult?.message_id) {
+        try {
+          await appendSentFacebookMessage({
+            pageId: channelPage?.pageId || config.pageId,
+            pageName: channelPage?.pageName || config.pageName || "Fanpage",
+            recipientPsid,
+            messageId: textResult.message_id,
+            text: text.trim(),
+          });
+        } catch (e) {
+          console.error("Lỗi lưu tin đã gửi vào store:", e);
+        }
+      }
     }
 
     const attachmentResults: any[] = [];
@@ -46,6 +67,26 @@ export async function POST(req: NextRequest) {
           try {
             const attRes = await metaClient.sendAttachment(pageAccessToken, recipientPsid, attType, attUrl);
             attachmentResults.push(attRes);
+            if (attRes?.message_id) {
+              try {
+                await appendSentFacebookMessage({
+                  pageId: channelPage?.pageId || config.pageId,
+                  pageName: channelPage?.pageName || config.pageName || "Fanpage",
+                  recipientPsid,
+                  messageId: attRes.message_id,
+                  text:
+                    attType === "image"
+                      ? "[Hình ảnh]"
+                      : attType === "video"
+                      ? "[Video]"
+                      : attType === "audio"
+                      ? "[File âm thanh]"
+                      : "[Tệp đính kèm]",
+                });
+              } catch (e) {
+                console.error("Lỗi lưu đính kèm đã gửi vào store:", e);
+              }
+            }
           } catch (e: any) {
             console.error("Lỗi gửi đính kèm lên Meta:", e.message);
           }

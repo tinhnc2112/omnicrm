@@ -23,7 +23,7 @@ interface ExchangeTokenModalProps {
 export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeTokenModalProps) {
   const [shortToken, setShortToken] = useState("");
   const [appSecret, setAppSecret] = useState("");
-  const [appId, setAppId] = useState("1464713635679184");
+  const [appId, setAppId] = useState("1166854845794207");
   const [autoSave, setAutoSave] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -33,7 +33,10 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
       pageId: string;
       pageName: string;
       pageAvatar: string;
-      permanentToken: string;
+      // Bao mat (audit 03/12): token chi co khi autoSave TAT (anh can copy
+      // tay); khi autoSave BAT (mac dinh) route khong tra token ve nua vi
+      // token da luu server-side — nut Copy chi hien khi co token.
+      permanentToken?: string;
       expiresAt: string;
     }>;
     message: string;
@@ -91,36 +94,37 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden border border-zinc-200 flex flex-col max-h-[90vh]">
+      <div className="bg-white rounded-[18px] shadow-none-2xl max-w-xl w-full overflow-hidden border border-[#D2D2D7] flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="p-4 border-b border-zinc-100 flex items-center justify-between bg-zinc-50/70">
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-[#F5F5F7]/70">
           <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shadow-xs">
+            <div className="w-8 h-8 rounded-lg bg-[#0071E3] text-white flex items-center justify-center font-medium shadow-none">
               <KeyRound className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-zinc-900">
+              <h2 className="text-base font-medium text-[#1D1D1F]">
                 Đổi Token Sang Vĩnh Viễn (Never Expire)
               </h2>
-              <p className="text-xs text-zinc-500">
+              <p className="text-xs text-[#6E6E73]">
                 Tự động chuyển User Token 1-2h thành Page Token không bao giờ hết hạn
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 rounded-lg cursor-pointer transition-colors"
+            title="Đóng"
+            className="w-9 h-9 flex items-center justify-center text-[#86868B] hover:text-[#424245] hover:bg-[#F5F5F7] rounded-full cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Content */}
-        <div className="p-5 space-y-4 overflow-y-auto flex-1 text-xs">
+        <div className="p-5 space-y-4 overflow-y-auto flex-1 text-[13px]">
           {/* Quick Explanation */}
-          <div className="p-3 bg-blue-50/70 border border-blue-200/80 rounded-xl space-y-1.5 text-blue-900">
-            <div className="flex items-center space-x-1.5 font-semibold text-xs">
-              <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+          <div className="p-3 bg-[#F5F5F7]/70 border border-[#D2D2D7]/80 rounded-[18px] space-y-1.5 text-blue-900">
+            <div className="flex items-center space-x-1.5 font-medium text-xs">
+              <Sparkles className="w-3.5 h-3.5 text-[#424245] shrink-0" />
               <span>Tại sao cần bước này?</span>
             </div>
             <p className="text-xs leading-relaxed text-blue-800">
@@ -132,18 +136,35 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
           {/* Form */}
           {!result && (
             <div className="space-y-3.5">
+              {/* App ID Input */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#6E6E73]">
+                  0. ID ứng dụng (App ID)
+                </label>
+                <input
+                  type="text"
+                  value={appId}
+                  onChange={(e) => setAppId(e.target.value)}
+                  placeholder="VD: 1166854845794207"
+                  className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg font-mono text-[13px] focus:outline-hidden focus:border-slate-400 bg-white focus:bg-white"
+                />
+                <p className="text-xs text-[#86868B]">
+                  Token đổi ra sẽ thuộc về app này — kiểm tra đúng ID app Omni CRM trước khi đổi.
+                </p>
+              </div>
+
               {/* App Secret Input */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="font-semibold text-zinc-800 flex items-center space-x-1">
-                    <Lock className="w-3.5 h-3.5 text-zinc-500" />
+                  <label className="text-xs font-medium text-[#6E6E73] flex items-center space-x-1">
+                    <Lock className="w-3.5 h-3.5 text-[#6E6E73]" />
                     <span>1. Khóa bí mật ứng dụng (App Secret)</span>
                   </label>
                   <a
-                    href="https://developers.facebook.com/apps/1464713635679184/settings/basic/"
+                    href="https://developers.facebook.com/apps/1166854845794207/settings/basic/"
                     target="_blank"
                     rel="noreferrer"
-                    className="text-xs text-blue-600 hover:underline flex items-center space-x-0.5"
+                    className="text-xs text-[#424245] hover:underline flex items-center space-x-0.5"
                   >
                     <span>Lấy trong Meta Dashboard</span>
                     <ExternalLink className="w-3 h-3" />
@@ -154,24 +175,24 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                   value={appSecret}
                   onChange={(e) => setAppSecret(e.target.value)}
                   placeholder="Nhập App Secret (Ví dụ: a1b2c3d4e5f6...)"
-                  className="w-full px-3 py-2 border border-zinc-200 rounded-lg font-mono text-xs focus:outline-hidden focus:border-zinc-400 bg-zinc-50 focus:bg-white"
+                  className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg font-mono text-[13px] focus:outline-hidden focus:border-slate-400 bg-white focus:bg-white"
                 />
-                <p className="text-[11px] text-zinc-400">
-                  Vào: <em>developers.facebook.com → Ứng dụng MTCRM → Cài đặt ứng dụng → Cơ bản → Dòng &quot;Khóa bí mật của ứng dụng&quot; (Bấm Hiển thị)</em>.
+                <p className="text-xs text-[#86868B]">
+                  Vào: <em>developers.facebook.com → Ứng dụng Omni CRM → Cài đặt ứng dụng → Cơ bản → Dòng &quot;Khóa bí mật của ứng dụng&quot; (Bấm Hiển thị)</em>.
                 </p>
               </div>
 
               {/* Short Token Input */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="font-semibold text-zinc-800">
+                  <label className="text-xs font-medium text-[#6E6E73]">
                     2. Token ngắn hạn từ Graph API Explorer
                   </label>
                   <a
                     href="https://developers.facebook.com/tools/explorer/"
                     target="_blank"
                     rel="noreferrer"
-                    className="text-xs text-blue-600 hover:underline flex items-center space-x-0.5"
+                    className="text-xs text-[#424245] hover:underline flex items-center space-x-0.5"
                   >
                     <span>Mở Graph API Explorer</span>
                     <ExternalLink className="w-3 h-3" />
@@ -182,7 +203,7 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                   value={shortToken}
                   onChange={(e) => setShortToken(e.target.value)}
                   placeholder="Dán User Token hoặc Page Token ngắn hạn vừa tạo tại Graph API Explorer..."
-                  className="w-full p-2.5 border border-zinc-200 rounded-lg font-mono text-xs focus:outline-hidden focus:border-zinc-400 bg-zinc-50 focus:bg-white resize-none"
+                  className="w-full p-2.5 border border-[#D2D2D7] rounded-lg font-mono text-[13px] focus:outline-hidden focus:border-slate-400 bg-white focus:bg-white resize-none"
                 />
               </div>
 
@@ -193,9 +214,9 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                   id="autoSaveCheckbox"
                   checked={autoSave}
                   onChange={(e) => setAutoSave(e.target.checked)}
-                  className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                  className="rounded border-zinc-300 text-[#424245] focus:ring-blue-500 cursor-pointer"
                 />
-                <label htmlFor="autoSaveCheckbox" className="text-zinc-700 cursor-pointer select-none">
+                <label htmlFor="autoSaveCheckbox" className="text-[#424245] cursor-pointer select-none">
                   Tự động lưu Token vĩnh viễn của các Fanpage vào hệ thống CRM
                 </label>
               </div>
@@ -212,13 +233,13 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
           {/* Success Result */}
           {result && (
             <div className="space-y-3 animate-in fade-in">
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 flex items-center space-x-2">
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-[18px] text-emerald-800 flex items-center space-x-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span className="font-semibold">{result.message}</span>
+                <span className="font-medium">{result.message}</span>
               </div>
 
               <div className="space-y-2">
-                <div className="font-semibold text-zinc-800 text-xs">
+                <div className="font-medium text-[#1D1D1F] text-xs">
                   Danh sách {result.pages.length} Fanpage đã sở hữu Token Vĩnh Viễn:
                 </div>
 
@@ -226,7 +247,7 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                   {result.pages.map((p) => (
                     <div
                       key={p.pageId}
-                      className="p-3 bg-zinc-50 border border-zinc-200 rounded-xl flex items-center justify-between"
+                      className="p-3 bg-[#F5F5F7] border border-[#D2D2D7] rounded-[18px] flex items-center justify-between"
                     >
                       <div className="flex items-center space-x-2.5 overflow-hidden">
                         {p.pageAvatar ? (
@@ -236,27 +257,30 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                             className="w-8 h-8 rounded-full object-cover shrink-0"
                           />
                         ) : (
-                          <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center shrink-0">
+                          <div className="w-8 h-8 rounded-full bg-[#0071E3] text-white font-medium flex items-center justify-center shrink-0">
                             {p.pageName.charAt(0)}
                           </div>
                         )}
                         <div className="truncate">
-                          <div className="font-semibold text-zinc-900 truncate">{p.pageName}</div>
-                          <div className="text-[11px] text-zinc-500 font-mono">ID: {p.pageId}</div>
+                          <div className="font-medium text-[#1D1D1F] truncate">{p.pageName}</div>
+                          <div className="text-xs text-[#6E6E73] font-mono">ID: {p.pageId}</div>
                         </div>
                       </div>
 
                       <div className="flex items-center space-x-2 shrink-0">
-                        <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-md text-[11px] font-semibold border border-emerald-200">
-                          ✓ Vĩnh viễn
+                        <span className="flex items-center gap-1.5 font-medium text-emerald-700 whitespace-nowrap text-xs">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                          <span>Vĩnh viễn</span>
                         </span>
-                        <button
-                          onClick={() => copyToClipboard(p.permanentToken, p.pageId)}
-                          className="px-2 py-1 bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 rounded-md text-[11px] font-medium flex items-center space-x-1 cursor-pointer transition-all"
-                        >
-                          <Copy className="w-3 h-3" />
-                          <span>{copiedId === p.pageId ? "Đã copy!" : "Copy"}</span>
-                        </button>
+                        {p.permanentToken && (
+                          <button
+                            onClick={() => copyToClipboard(p.permanentToken as string, p.pageId)}
+                            className="h-9 px-3.5 bg-white border border-[#D2D2D7] hover:bg-white text-[#424245] rounded-full text-[13px] font-medium flex items-center space-x-1 cursor-pointer transition-all"
+                          >
+                            <Copy className="w-4 h-4" />
+                            <span>{copiedId === p.pageId ? "Đã copy!" : "Copy"}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -267,14 +291,14 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-zinc-100 bg-zinc-50/70 flex items-center justify-between">
-          <div className="text-[11px] text-zinc-500">
+        <div className="p-4 border-t border-slate-100 bg-[#F5F5F7]/70 flex items-center justify-between">
+          <div className="text-xs text-[#6E6E73]">
             {result ? "Đã đồng bộ vào CRM thành công" : "Bảo mật: App Secret không lưu trên máy chủ"}
           </div>
           <div className="flex items-center space-x-2">
             <button
               onClick={onClose}
-              className="px-3.5 py-1.5 text-xs text-zinc-600 hover:bg-zinc-200/60 rounded-lg font-medium cursor-pointer transition-colors"
+              className="h-9 px-4 bg-white border border-[#D2D2D7] text-[13px] text-[#424245] hover:bg-white rounded-full font-medium cursor-pointer transition-colors"
             >
               {result ? "Đóng" : "Hủy"}
             </button>
@@ -282,13 +306,13 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
               <button
                 onClick={handleExchange}
                 disabled={isLoading || !shortToken.trim() || !appSecret.trim()}
-                className={`px-4 py-1.5 text-xs font-semibold rounded-lg flex items-center space-x-1.5 shadow-xs transition-all cursor-pointer ${
+                className={`h-9 px-4 text-[13px] font-medium rounded-lg flex items-center space-x-1.5 shadow-none transition-all cursor-pointer ${
                   !isLoading && shortToken.trim() && appSecret.trim()
-                    ? "bg-zinc-900 hover:bg-zinc-800 text-white active:scale-[0.98]"
-                    : "bg-zinc-200 text-zinc-400 cursor-not-allowed"
+                    ? "bg-[#0071E3] hover:bg-[#0077ED] text-white active:scale-[0.98]"
+                    : "bg-zinc-200 text-[#86868B] cursor-not-allowed"
                 }`}
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+                <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
                 <span>{isLoading ? "Đang xử lý..." : "Đổi sang Token Vĩnh Viễn"}</span>
               </button>
             )}

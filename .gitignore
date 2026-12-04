@@ -6,3 +6,38 @@ build/
 .env
 .DS_Store
 *.log
+
+# === OmniCRM: du lieu + secret - KHONG commit (GD0 deploy Vercel, 02/12/2026) ===
+# Kho tin nhan + cau hinh Facebook (chua token/secret, SDT khach)
+real_messages_store.json
+real_messages_store.json.*
+facebook_webhook_config.json
+spx_carrier_config.json
+# Du lieu chay cua app (don, san pham, kho, kenh, tra loi nhanh, ma OTP)
+data/*.json
+# Phien + secret cua Zalo sidecar (chi chay tren may chinh)
+zalo-sidecar/data/
+# File tai len cua nguoi dung (sau nay se chuyen sang Vercel Blob)
+public/uploads/
+# Ban sao luu tam (.bak) - co ban chua toan bo kho tin nhan
+*.bak*
+src_backup_*.zip
+# Anh chup kiem chung (co the chua ten/SDT khach)
+probe_shots/
+# May anh / IDE
+.idea/
+tsconfig.tsbuildinfo
+.vercel/
+
+# === Audit bao mat 03/12/2026: bien the env + file secret tam - KHONG commit ===
+# (GD0 chi chan .env + .env*.local; cac bien the duoi day van lot duoc)
+.env.production
+.env.development
+.env.test
+# File secret tam tung nam tren may anh (verify token, pull secret, cookie SPX)
+webhook_secrets.json
+spx_cookie.txt
+cookies.json
+*.tar.gz
+*.pem
+*.key

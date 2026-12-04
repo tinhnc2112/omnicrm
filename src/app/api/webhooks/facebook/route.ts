@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
 import { extractPhonesFromText, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 import { getFbWebhookConfig } from "@/lib/webhookConfig";
 import { handleIncomingWebhookMessage } from "@/lib/realConversationsStore";
@@ -14,17 +15,9 @@ export async function GET(req: NextRequest) {
   const token = searchParams.get("hub.verify_token");
   const challenge = searchParams.get("hub.challenge");
 
-  const config = getFbWebhookConfig();
-  const validTokens = [
-    config.verifyToken,
-    process.env.FB_WEBHOOK_VERIFY_TOKEN,
-    "omnicrm_fb_webhook_2026",
-  ].filter(Boolean);
-
-  console.log("=== [META WEBHOOK VERIFY REQUEST] ===");
-  console.log(`- hub.mode: ${mode}`);
-  console.log(`- Token từ Meta: "${token}"`);
-  console.log(`- Token hợp lệ của hệ thống:`, validTokens);
+  const config = await getFbWebhookConfig();
+  // Chỉ chấp nhận token đã cấu hình hoặc qua biến môi trường.
+  const validTokens = [config.verifyToken, process.env.FB_WEBHOOK_VERIFY_TOKEN].filter(Boolean);
 
   if (mode === "subscribe" && token && validTokens.includes(token)) {
     console.log("-> XÁC THỰC WEBHOOK VỚI META THÀNH CÔNG! Trả về challenge:", challenge);
@@ -40,11 +33,51 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const rawBody = await req.text();
+    const signature = req.headers.get("x-hub-signature-256");
+    const config = await getFbWebhookConfig();
+    const appSecret = process.env.FACEBOOK_APP_SECRET || (config as any).appSecret;
+
+    // Xác thực chữ ký HMAC-SHA256 từ Meta để chống giả mạo tin nhắn
+    if (appSecret) {
+      if (!signature) {
+        console.error("-> WEBHOOK BỊ TỪ CHỐI: Thiếu header x-hub-signature-256");
+        return new Response("Forbidden: Missing signature", { status: 403 });
+      }
+
+      const expectedSignature = `sha256=${crypto
+        .createHmac("sha256", appSecret)
+        .update(rawBody)
+        .digest("hex")}`;
+
+      const sigBuffer = Buffer.from(signature);
+      const expectedBuffer = Buffer.from(expectedSignature);
+
+      if (
+        sigBuffer.length !== expectedBuffer.length ||
+        !crypto.timingSafeEqual(sigBuffer, expectedBuffer)
+      ) {
+        console.error("-> WEBHOOK BỊ TỪ CHỐI: Chữ ký x-hub-signature-256 không hợp lệ!");
+        return new Response("Forbidden: Invalid signature", { status: 403 });
+      }
+    } else {
+      console.warn(
+        "-> [CẢNH BÁO BẢO MẬT]: Chưa thiết lập FACEBOOK_APP_SECRET trong biến môi trường. Webhook đang chạy ở chế độ tương thích."
+      );
+    }
+
+    const body = JSON.parse(rawBody);
 
     if (body.object === "page") {
+      const knownPageIds = new Set([
+        ...(config.connectedPages || []).map((p) => p.pageId),
+        config.pageId || "",
+      ]);
       for (const entry of body.entry) {
         const pageId = entry.id;
+        // Bo qua su kien cua trang chua ket noi: tranh tin nhan gia mao
+        // chen vao kho chi bang mot POST tu tao (webhook POST chua ky HMAC).
+        if (!knownPageIds.has(pageId)) continue;
 
         if (entry.messaging && Array.isArray(entry.messaging)) {
           for (const event of entry.messaging) {

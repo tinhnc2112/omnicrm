@@ -42,16 +42,16 @@ export function DateRangePickerModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden w-full max-w-2xl flex flex-col select-none">
+      <div className="bg-white rounded-[18px] shadow-none-2xl border border-[#D2D2D7] overflow-hidden w-full max-w-2xl flex flex-col select-none">
         {/* Header */}
-        <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between bg-gray-50/70">
+        <div className="px-4 py-3 border-b border-[#D2D2D7] flex items-center justify-between bg-gray-50/70">
           <div className="flex items-center space-x-2">
-            <CalendarIcon className="w-4 h-4 text-blue-600" />
-            <h3 className="text-xs font-bold text-gray-900">
+            <CalendarIcon className="w-4 h-4 text-[#424245]" />
+            <h3 className="text-[13px] font-medium text-[#1D1D1F]">
               Chọn Khoảng Thời Gian (Pancake Filter)
             </h3>
           </div>
-          <button onClick={onClose} className="p-1 hover:bg-gray-200 rounded text-gray-400">
+          <button onClick={onClose} title="Đóng" className="w-9 h-9 flex items-center justify-center hover:bg-[#F5F5F7] rounded-lg text-[#86868B]">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -59,7 +59,7 @@ export function DateRangePickerModal({
         {/* Body: Left presets + Right calendar */}
         <div className="flex flex-col md:flex-row">
           {/* Quick presets list */}
-          <div className="w-full md:w-44 border-b md:border-b-0 md:border-r border-gray-200 p-2 space-y-1 bg-gray-50/50">
+          <div className="w-full md:w-44 border-b md:border-b-0 md:border-r border-[#D2D2D7] p-2 space-y-1 bg-gray-50/50">
             {presets.map((p) => {
               const isSelected = selectedPreset === p.label;
               return (
@@ -78,14 +78,14 @@ export function DateRangePickerModal({
                       setEndDay(31);
                     }
                   }}
-                  className={`w-full text-left px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-between transition-colors ${
+                  className={`w-full h-9 text-left px-3 rounded-lg text-[13px] font-medium flex items-center justify-between transition-colors ${
                     isSelected
-                      ? "bg-blue-600 text-white font-bold"
-                      : "text-gray-700 hover:bg-gray-100"
+                      ? "bg-[#F5F5F7] text-[#1D1D1F] font-medium ring-1 ring-slate-200"
+                      : "text-[#424245] hover:bg-[#F5F5F7]"
                   }`}
                 >
                   <span>{p.label}</span>
-                  {isSelected && <Check className="w-3 h-3 text-white" />}
+                  {isSelected && <Check className="w-4 h-4 text-[#1D1D1F]" />}
                 </button>
               );
             })}
@@ -94,18 +94,18 @@ export function DateRangePickerModal({
           {/* Calendar View */}
           <div className="flex-1 p-4 space-y-3">
             {/* Month Header */}
-            <div className="flex items-center justify-between font-bold text-xs text-gray-800">
-              <button className="p-1 hover:bg-gray-100 rounded text-gray-500">
+            <div className="flex items-center justify-between font-medium text-[13px] text-[#1D1D1F]">
+              <button title="Tháng trước" className="w-9 h-9 flex items-center justify-center hover:bg-[#F5F5F7] rounded-lg text-[#6E6E73]">
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <span>Tháng 10, 2026</span>
-              <button className="p-1 hover:bg-gray-100 rounded text-gray-500">
+              <button title="Tháng sau" className="w-9 h-9 flex items-center justify-center hover:bg-[#F5F5F7] rounded-lg text-[#6E6E73]">
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
 
             {/* Days of week */}
-            <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-gray-400">
+            <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-gray-400">
               <span>T2</span>
               <span>T3</span>
               <span>T4</span>
@@ -137,12 +137,12 @@ export function DateRangePickerModal({
                       }
                       setSelectedPreset("Tùy chọn");
                     }}
-                    className={`h-8 rounded-lg text-xs font-semibold transition-all flex items-center justify-center ${
+                    className={`h-9 rounded-lg text-[13px] font-medium transition-all flex items-center justify-center ${
                       isStart || isEnd
-                        ? "bg-blue-600 text-white font-extrabold shadow-2xs"
+                        ? "bg-[#F5F5F7] text-[#1D1D1F] font-medium ring-1 ring-slate-200 shadow-none"
                         : inRange
-                        ? "bg-blue-100 text-blue-900"
-                        : "text-gray-700 hover:bg-gray-100"
+                        ? "bg-[#F5F5F7] text-blue-900"
+                        : "text-[#424245] hover:bg-[#F5F5F7]"
                     }`}
                   >
                     {d}
@@ -152,12 +152,12 @@ export function DateRangePickerModal({
             </div>
 
             {/* Time & Selected preview */}
-            <div className="flex items-center justify-between text-[11px] bg-gray-50 p-2 rounded-lg border border-gray-200">
+            <div className="flex items-center justify-between text-xs bg-gray-50 p-2 rounded-lg border border-[#D2D2D7]">
               <span className="text-gray-500 flex items-center space-x-1">
                 <Clock className="w-3.5 h-3.5 text-gray-400" />
                 <span>Giờ: 00:00 - 23:59</span>
               </span>
-              <span className="font-bold text-blue-700">
+              <span className="font-medium text-[#1D1D1F]">
                 {startDay}/10/2026 - {endDay}/10/2026
               </span>
             </div>
@@ -165,16 +165,16 @@ export function DateRangePickerModal({
         </div>
 
         {/* Footer */}
-        <div className="p-3 bg-gray-50 border-t border-gray-200 flex items-center justify-end space-x-2">
+        <div className="p-3 bg-gray-50 border-t border-[#D2D2D7] flex items-center justify-end space-x-2">
           <button
             onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-white"
+            className="h-9 px-4 rounded-lg bg-white border border-[#D2D2D7] text-[13px] font-medium text-[#424245] hover:bg-white"
           >
             Hủy
           </button>
           <button
             onClick={handleApply}
-            className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs"
+            className="h-9 px-4 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-[13px] font-medium shadow-none"
           >
             Áp dụng
           </button>

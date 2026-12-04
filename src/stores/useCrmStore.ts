@@ -15,7 +15,9 @@ import {
   Warehouse,
 } from "@/types";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
-import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension } from "@/lib/extensionBridge";
+import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
+import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension, cancelBatchViaExtension, isHelperExtensionActive, isRealFbcdnAvatarUrl } from "@/lib/extensionBridge";
+import type { BatchProgress } from "@/lib/extensionBridge";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 
 export interface DraftOrderState {
@@ -29,14 +31,23 @@ export interface DraftOrderState {
   assignedSale: string;
   internalNote: string;
   printNote: string;
-  carrierProvider: CarrierProvider;
+  // Hang VC de trong ("") khi tao/luu don — chi gan khi day don.
+  // Truoc day mac dinh "GHN" nen moi don moi luu xong deu hien GHN.
+  carrierProvider: CarrierProvider | "";
 }
 
+// Hoi thoai nguoi dung danh dau "chua doc" bang tay. Poll delta ep
+// unreadCount=0 cho hoi thoai dang mo (selectedConversationId) nen badge
+// vua danh dau se mat sau vai giay neu khong co tap nay. Tap giu y dinh
+// cua nguoi dung cho toi khi ho mo lai hoi thoai do (selectConversation)
+// hoac danh dau tat ca da doc. Chi ton tai trong bo nho (khong persist).
+const manuallyUnreadIds = new Set<string>();
+
 export const DEFAULT_TAGS: Tag[] = [
-  { id: "tag-1", name: "Khách Mới", color: "#3b82f6", bgColor: "#eff6ff", textColor: "#1d4ed8" },
-  { id: "tag-2", name: "Có SĐT", color: "#f59e0b", bgColor: "#fffbeb", textColor: "#b45309" },
-  { id: "tag-3", name: "Đã tạo đơn", color: "#10b981", bgColor: "#ecfdf5", textColor: "#047857" },
-  { id: "tag-4", name: "Đã gửi hàng", color: "#6366f1", bgColor: "#eef2ff", textColor: "#4338ca" },
+  { id: "tag-1", name: "Khách Mới", color: "#3b82f6", bgColor: "bg-blue-100", textColor: "text-blue-800" },
+  { id: "tag-2", name: "Có SĐT", color: "#f59e0b", bgColor: "bg-amber-100", textColor: "text-amber-800" },
+  { id: "tag-3", name: "Đã tạo đơn", color: "#10b981", bgColor: "bg-emerald-100", textColor: "text-emerald-800" },
+  { id: "tag-4", name: "Đã gửi hàng", color: "#6366f1", bgColor: "bg-indigo-100", textColor: "text-indigo-800" },
 ];
 
 interface CrmStore {
@@ -58,10 +69,14 @@ interface CrmStore {
   selectedConversationId: string;
   searchQuery: string;
   filterTagId: string | null;
-  filterType: "ALL" | "UNREAD" | "HAS_PHONE" | "HAS_ORDER";
+  filterType: "ALL" | "UNREAD" | "HAS_PHONE";
+  // Loc theo loai hoi thoai: ALL = ca 2, MESSAGE = chi Messenger,
+  // COMMENT = chi binh luan tren bai viet.
+  filterKind: "ALL" | "MESSAGE" | "COMMENT";
   setSearchQuery: (query: string) => void;
   setFilterTagId: (tagId: string | null) => void;
-  setFilterType: (type: "ALL" | "UNREAD" | "HAS_PHONE" | "HAS_ORDER") => void;
+  setFilterType: (type: "ALL" | "UNREAD" | "HAS_PHONE") => void;
+  setFilterKind: (kind: "ALL" | "MESSAGE" | "COMMENT") => void;
   selectConversation: (id: string) => void;
   toggleConversationReadStatus: (id: string, targetStatus?: boolean) => void;
   markAllConversationsAsRead: (channelId?: string) => Promise<void>;
@@ -71,11 +86,33 @@ interface CrmStore {
   // Facebook Live Real Data
   isSyncingFacebook: boolean;
   facebookConnectedPage: { id: string; name: string; avatar: string } | null;
-  fetchRealFacebookConversations: (options?: { isBackgroundPoll?: boolean }) => Promise<void>;
+  fetchRealFacebookConversations: (options?: { isBackgroundPoll?: boolean; forceFull?: boolean }) => Promise<void>;
   syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string }>;
+  // Tai them hoi thoai cu (cuon xuong cuoi danh sach).
+  hasMoreConversations: boolean;
+  isLoadingMoreConversations: boolean;
+  loadMoreConversations: () => Promise<void>;
+
+  // Quet avatar hang loat (backfill) qua Extension
+  avatarBackfill: {
+    status: "idle" | "running" | "done" | "stopped" | "error";
+    scanned: number;
+    withAvatar: number;
+    saved: number;
+    skipped: number;
+    total: number;
+    nextBefore: number | null;
+    error?: string;
+  };
+  startAvatarBackfill: () => Promise<void>;
+  stopAvatarBackfill: () => void;
+  refreshAvatarBackfillState: () => Promise<void>;
 
   // Messages
   messages: Record<string, Message[]>;
+  // Tai tin cua 1 hoi thoai khi bam mo (initial load chi co tin cua hoi
+  // thoai moi nhat). Khong co ham nay, hoi thoai cu mo len se trong rong.
+  fetchConversationMessages: (conversationId: string) => Promise<void>;
   sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[]) => void;
   toggleMessageReaction: (conversationId: string, messageId: string, emoji: string) => void;
 
@@ -106,6 +143,10 @@ interface CrmStore {
 
   // Master Data (Warehouses & Products)
   tags: Tag[];
+  fetchTags: () => Promise<void>;
+  addTag: (tag: { name: string; color: string }) => Promise<{ ok: boolean; error?: string }>;
+  updateTag: (tag: { id: string; name: string; color: string }) => Promise<{ ok: boolean; error?: string }>;
+  deleteTag: (id: string) => Promise<void>;
   warehouses: Warehouse[];
   products: Product[];
   fetchWarehouses: () => Promise<void>;
@@ -113,7 +154,7 @@ interface CrmStore {
   deleteWarehouse: (id: string) => Promise<boolean>;
   fetchProducts: () => Promise<void>;
   createProduct: (data: Partial<Product>) => Promise<Product | null>;
-  deleteProduct: (id: string) => Promise<boolean>;
+  deleteProduct: (id: string) => Promise<boolean | string>;
 
   // POS / Order Creation
   activeRightTab: "INFO" | "ORDER";
@@ -134,9 +175,149 @@ interface CrmStore {
   deleteOrder: (id: string) => Promise<boolean>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
   updateOrderInfo: (orderId: string, updates: Partial<Order>) => Promise<void>;
+  // Hủy đơn: chỉ hủy khi đơn đang chờ lấy hàng; nếu đã có vận đơn SPX thì thử hủy
+  // vận đơn trước, rồi vẫn hủy đơn local kể cả khi SPX lỗi (SPX chưa có key).
+  cancelOrder: (
+    orderId: string,
+    reason?: string
+  ) => Promise<{ spxAttempted: boolean; spxOk: boolean; spxError?: string }>;
   bulkUpdateOrdersStatus: (orderIds: string[], status: OrderStatus) => void;
-  bulkPushToCarrier: (orderIds: string[], carrier: CarrierProvider) => void;
+  bulkPushToCarrier: (
+    orderIds: string[],
+    carrier: CarrierProvider,
+    opts?: { carrierNote?: string }
+  ) => Promise<{
+    pushed: Array<{ orderId: string; code: string }>;
+    blocked: Array<{
+      orderId: string;
+      code: string;
+      missing: string[];
+      missingLabels: string[];
+    }>;
+  }>;
 }
+
+// Trạng thái được phép hủy đơn: đơn đang chờ lấy hàng (chưa giao cho ĐVVC).
+export const CANCELLABLE_ORDER_STATUSES: OrderStatus[] = [
+  "NEW",
+  "PENDING_STOCK",
+  "CONFIRMED",
+  "PACKING",
+  "WAITING_SHIPPER",
+];
+
+export function canCancelOrder(status: OrderStatus): boolean {
+  return CANCELLABLE_ORDER_STATUSES.includes(status);
+}
+
+// Chuyen doi ket qua batch cua Extension ve dang gui len server.
+function toBatchAvatarUpdates(batchThreads: any[]) {
+  return (batchThreads || []).map((bt: any) => ({
+    threadId: bt.threadId,
+    globalId: bt.globalId,
+    avatarUrl: bt.avatarUrl,
+    _dbgKeys: bt._dbgKeys,
+    _dbgActorKeys: bt._dbgActorKeys,
+    _dbgThreadPic: bt._dbgThreadPic,
+    _dbgActorPic: bt._dbgActorPic,
+    _dbgSquareImage: bt._dbgSquareImage,
+    _dbgImage: bt._dbgImage,
+    _dbgBigImageSrc: bt._dbgBigImageSrc,
+  }));
+}
+
+// Ap dung avatar moi vao state: chi ghi de khi avatar hien tai CHUA phai anh fbcdn that.
+function applyBatchAvatarUpdates(
+  state: { conversations: Conversation[]; customers: Record<string, Customer> },
+  batchThreads: any[]
+): { conversations: Conversation[]; customers: Record<string, Customer> } {
+  const updatedConvs = state.conversations.map((c) => {
+    const match = (batchThreads || []).find((bt: any) => c.customerFbThreadUrl?.includes(`/inbox/${bt.threadId}`));
+    if (!match) return c;
+    const nextAvatar = isRealFbcdnAvatarUrl(match.avatarUrl) ? (match.avatarUrl as string) : undefined;
+    return {
+      ...c,
+      customerFbProfileUrl: `https://facebook.com/${match.globalId}`,
+      ...(nextAvatar && !isRealFbcdnAvatarUrl(c.customerAvatar) ? { customerAvatar: nextAvatar } : {}),
+    };
+  });
+  const updatedCusts = { ...state.customers };
+  for (const bt of batchThreads || []) {
+    for (const cid in updatedCusts) {
+      const cust = updatedCusts[cid];
+      if (cust.fbThreadUrl?.includes(`/inbox/${bt.threadId}`)) {
+        cust.fbGlobalUid = bt.globalId;
+        cust.fbProfileUrl = `https://facebook.com/${bt.globalId}`;
+        if (isRealFbcdnAvatarUrl(bt.avatarUrl) && !isRealFbcdnAvatarUrl(cust.avatar)) {
+          cust.avatar = bt.avatarUrl;
+        }
+      }
+    }
+  }
+  return { conversations: updatedConvs, customers: updatedCusts };
+}
+
+// Hook avatar cho tin nhan moi (giong Pancake: tin moi ve la co anh ngay).
+// Sau moi lan poll, tim hoi thoai MOI/CAP NHAT nhung chua co anh fbcdn that
+// roi hoi Extension quet nho 10 thread moi nhat (thread cua tin moi luon
+// nam trong top nay). Chong goi trung: toi da 1 lan chay, toi da 1 lan/30s,
+// moi hoi thoai nghi 10 phut sau 1 lan goi. Khong goi khi backfill dang chay
+// (backfill da quet het, trang dau cua no la 50 hoi thoai moi nhat).
+async function resolveAvatarsForFreshConversations(
+  convs: Conversation[],
+  prevById: Map<string, Conversation>
+): Promise<void> {
+  try {
+    if ((globalThis as any).__avatarFreshInFlight) return;
+    const st = useCrmStore.getState();
+    if (st.avatarBackfill.status === "running") return;
+    if (!isHelperExtensionActive()) return;
+    const now = Date.now();
+    if (now - ((globalThis as any).__avatarFreshLastAt || 0) < 30000) return;
+    const cooldown: Map<string, number> =
+      (globalThis as any).__avatarFreshCooldown ||
+      ((globalThis as any).__avatarFreshCooldown = new Map());
+    const fresh = (convs || [])
+      .filter((c) => {
+        if (isRealFbcdnAvatarUrl(c.customerAvatar)) return false;
+        const prev = prevById.get(c.id);
+        const changed = !prev || prev.snippet !== c.snippet || prev.updatedAt !== c.updatedAt;
+        if (!changed) return false;
+        return now - (cooldown.get(c.id) || 0) > 10 * 60 * 1000;
+      })
+      .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""))
+      .slice(0, 5);
+    if (fresh.length === 0) return;
+    (globalThis as any).__avatarFreshInFlight = true;
+    (globalThis as any).__avatarFreshLastAt = now;
+    fresh.forEach((c) => cooldown.set(c.id, now));
+    try {
+      const pageId = st.facebookConnectedPage?.id || "1268198526371807";
+      const batchThreads = await batchGetGlobalIdsViaExtension({
+        pageId,
+        maxThreadCount: 10,
+        timeoutMs: 10000,
+      });
+      if (Array.isArray(batchThreads) && batchThreads.length > 0) {
+        fetch("/api/facebook/batch-save-profiles", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ updates: toBatchAvatarUpdates(batchThreads) }),
+        }).catch(() => {});
+        useCrmStore.setState((state) => applyBatchAvatarUpdates(state, batchThreads));
+      }
+    } finally {
+      (globalThis as any).__avatarFreshInFlight = false;
+    }
+  } catch {
+    // Ignore background avatar errors
+  }
+}
+
+// Moc poll delta (ms epoch) — client gui len server qua ?since=.
+// 0 = chua co moc (lan dau) -> server tra initial load 60 hoi thoai.
+// Chi tang sau moi poll thanh cong; poll loi thi giu moc cu de lan sau lay bu.
+let lastPollAtMs = 0;
 
 export const useCrmStore = create<CrmStore>((set, get) => ({
   channels: [],
@@ -150,17 +331,25 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   searchQuery: "",
   filterTagId: null,
   filterType: "ALL",
+  filterKind: "ALL",
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setFilterTagId: (filterTagId) => set({ filterTagId }),
   setFilterType: (filterType) => set({ filterType }),
+  setFilterKind: (filterKind) => set({ filterKind }),
 
   selectConversation: (id) => {
+    manuallyUnreadIds.delete(id);
     set((state) => ({
       selectedConversationId: id,
       conversations: state.conversations.map((c) =>
         c.id === id ? { ...c, unreadCount: 0 } : c
       ),
     }));
+
+    // Tai tin cua hoi thoai neu chua co (initial load chi co tin cua hoi
+    // thoai moi nhat; cac hoi thoai khac mo len se trong rong neu khong
+    // tai). Ham tu chong goi trung lap / goi lai khi da co tin.
+    void get().fetchConversationMessages(id);
 
     // Ghi nhận trạng thái đã đọc xuống server
     fetch("/api/facebook/conversations/read-status", {
@@ -175,7 +364,16 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       if (conv && conv.customerId) {
         const cust = get().customers[conv.customerId];
         const hasValidUid = cust?.fbGlobalUid || (conv.customerFbProfileUrl && !conv.customerFbProfileUrl.includes("search/people") && !isPureNumericPsid(conv.customerFbProfileUrl));
-        if (!hasValidUid) {
+        const hasRealAvatar = isRealFbcdnAvatarUrl(conv.customerAvatar);
+        if (!hasValidUid || !hasRealAvatar) {
+          // Chi thieu avatar (da co UID): chong goi lap, moi hoi thoai
+          // nghi 10 phut sau 1 lan goi.
+          if (hasValidUid && !hasRealAvatar) {
+            const cd = (globalThis as any).__avatarResolveCooldown as Map<string, number> | undefined;
+            if (Date.now() - (cd?.get(id) || 0) < 10 * 60 * 1000) return;
+            if (!cd) (globalThis as any).__avatarResolveCooldown = new Map<string, number>();
+            (globalThis as any).__avatarResolveCooldown.set(id, Date.now());
+          }
           const threadMatch = conv.customerFbThreadUrl?.match(/\/inbox\/(\d+)/);
           const threadId = threadMatch ? threadMatch[1] : undefined;
           const pageId = conv.channelId ? conv.channelId.replace(/^fb_/, "") : "1268198526371807";
@@ -192,12 +390,62 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }, 100);
   },
 
+  // Tai tin cua 1 hoi thoai khi bam mo (100 tin moi nhat). Initial load chi
+  // co tin cua hoi thoai moi nhat, delta chi co tin moi — neu khong tai
+  // o day, cac hoi thoai cu mo len se trong rong ("Chưa có tin nhắn").
+  // Chi tai 1 lan/hoi thoai (ke ca khi tra ve 0 tin — hoi thoai that su
+  // chua co tin), chong goi trung lap khi dang tai.
+  fetchConversationMessages: async (conversationId: string) => {
+    if (!conversationId) return;
+    const loaded = (globalThis as any).__convMessagesLoaded as Set<string> | undefined;
+    if (loaded?.has(conversationId)) return;
+    const inflight = (globalThis as any).__convMessagesInflight as Set<string> | undefined;
+    if (inflight?.has(conversationId)) return;
+    // KHONG dung lai khi store da co vai tin: poll delta chi dua tin moi
+    // nhat ve (vd hoi thoai Tan Ngoc Lu chi co 2 tin 08:16) nen store co
+    // tin khong co nghia da du lich su — phai tai day du thi tin cu moi
+    // hien. Chi dung khi da tai day du (co trong __convMessagesLoaded)
+    // hoac dang tai.
+    if (!inflight) (globalThis as any).__convMessagesInflight = new Set<string>();
+    (globalThis as any).__convMessagesInflight.add(conversationId);
+    try {
+      const res = await fetch(
+        `/api/facebook/conversations?conversationId=${encodeURIComponent(conversationId)}`
+      );
+      const result = await res.json();
+      const arr = result?.messages?.[conversationId] as any[] | undefined;
+      if (result?.success && arr) {
+        set((state) => {
+          // Gop voi tin da co (poll co the dua tin moi ve trong luc tai):
+          // giu lai tin chua co trong mang tra ve, sap lai theo gio.
+          const prev = state.messages[conversationId] || [];
+          const seen = new Set(arr.map((m: any) => m.id));
+          const extra = prev.filter((m: any) => !seen.has(m.id));
+          const merged = [...arr, ...extra].sort((a: any, b: any) => {
+            const ta = new Date(a.createdAt || 0).getTime();
+            const tb = new Date(b.createdAt || 0).getTime();
+            return ta - tb;
+          });
+          return { messages: { ...state.messages, [conversationId]: merged } };
+        });
+        if (!loaded) (globalThis as any).__convMessagesLoaded = new Set<string>();
+        (globalThis as any).__convMessagesLoaded.add(conversationId);
+      }
+    } catch {
+      // Loi mang: khong danh dau da tai de lan bam sau thu lai.
+    } finally {
+      (globalThis as any).__convMessagesInflight?.delete(conversationId);
+    }
+  },
+
   toggleConversationReadStatus: (id, targetStatus) => {
     let isNowRead = false;
     set((state) => {
       const conv = state.conversations.find((c) => c.id === id);
       if (!conv) return state;
       isNowRead = typeof targetStatus === "boolean" ? targetStatus : conv.unreadCount > 0;
+      if (isNowRead) manuallyUnreadIds.delete(id);
+      else manuallyUnreadIds.add(id);
       return {
         conversations: state.conversations.map((c) =>
           c.id === id ? { ...c, unreadCount: isNowRead ? 0 : 1 } : c
@@ -217,6 +465,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   markAllConversationsAsRead: async (channelId) => {
+    if (!channelId || channelId === "ALL") manuallyUnreadIds.clear();
+    else {
+      for (const c of get().conversations) {
+        if (c.channelId === channelId) manuallyUnreadIds.delete(c.id);
+      }
+    }
     set((state) => ({
       conversations: state.conversations.map((c) =>
         !channelId || channelId === "ALL" || c.channelId === channelId
@@ -258,47 +512,123 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   isSyncingFacebook: false,
+  hasMoreConversations: true,
+  isLoadingMoreConversations: false,
   facebookConnectedPage: null,
+  avatarBackfill: { status: "idle", scanned: 0, withAvatar: 0, saved: 0, skipped: 0, total: 0, nextBefore: null },
 
-  fetchRealFacebookConversations: async (options?: { isBackgroundPoll?: boolean }) => {
+  fetchRealFacebookConversations: async (options?: { isBackgroundPoll?: boolean; forceFull?: boolean }) => {
     if ((globalThis as any).__isFetchingFacebookConversations) return;
     (globalThis as any).__isFetchingFacebookConversations = true;
 
     try {
-      const res = await fetch("/api/facebook/conversations?poll=true");
+      // Poll delta: gui moc lan truoc len server (chi lay phan doi).
+      // Lan dau (chua co moc) hoac sau Dong bo (forceFull) -> lay initial load.
+      const useDelta = !options?.forceFull && lastPollAtMs > 0;
+      const url = useDelta
+        ? `/api/facebook/conversations?poll=true&since=${lastPollAtMs}&limit=50`
+        : `/api/facebook/conversations?poll=true`;
+      const res = await fetch(url);
       const result = await res.json();
       if (result.success) {
         if (result.pageInfo) {
           set({ facebookConnectedPage: result.pageInfo });
         }
-        const realData = result.data;
-        if (realData && realData.conversations) {
+        // Shape moi (flat) + fallback ve `data` cu.
+        const convs = result.conversations ?? result.data?.conversations;
+        const msgs = result.messages ?? result.data?.messages;
+        const custs = result.customers ?? result.data?.customers;
+        const serverTime = result.serverTime || Date.now();
+        const deletedIds: string[] = result.deletedConversationIds || [];
+        if (convs) {
           const currentActiveId = get().selectedConversationId;
-          const safeConversations = realData.conversations.map((c: any) =>
-            c.id === currentActiveId ? { ...c, unreadCount: 0 } : c
-          );
+          const prevById = new Map(get().conversations.map((c) => [c.id, c]));
+          let mergedConversations: any[];
+          if (useDelta) {
+            // Delta: upsert tung hoi thoai doi vao danh sach cu, sap lai
+            // theo lastMessageAt desc; khong thay toan bo (keo mat tin cu).
+            const map = new Map<string, any>(get().conversations.map((c) => [c.id, c]));
+            for (const c of convs) {
+              const prev: any = map.get(c.id);
+              map.set(c.id, {
+                ...(prev || {}),
+                ...c,
+                unreadCount: c.id === currentActiveId && !manuallyUnreadIds.has(c.id) ? 0 : (c.unreadCount ?? prev?.unreadCount ?? 0),
+              });
+            }
+            for (const id of deletedIds) map.delete(id);
+            mergedConversations = [...map.values()].sort((a: any, b: any) => {
+              const ta = new Date(a.lastMessageAt || a.updatedAt || 0).getTime();
+              const tb = new Date(b.lastMessageAt || b.updatedAt || 0).getTime();
+              if (tb !== ta) return tb - ta;
+              // Cung moc lastMessageAt (nhieu hoi thoai import cung gio) ->
+              // sap theo id de thu tu on dinh, khop cursor phan trang server.
+              return (b.id || "").localeCompare(a.id || "");
+            });
+          } else {
+            // Initial load: thay toan bo danh sach.
+            mergedConversations = convs.map((c: any) =>
+              c.id === currentActiveId && !manuallyUnreadIds.has(c.id) ? { ...c, unreadCount: 0 } : c
+            );
+          }
+          // Tin nhan: delta thi append tin moi (dedupe theo id);
+          // initial load thi thay toan bo tin cua hoi thoai co trong payload.
+          const nextMessages: Record<string, any[]> = { ...get().messages };
+          if (msgs) {
+            for (const [cid, arr] of Object.entries(msgs as Record<string, any[]>)) {
+              if (useDelta) {
+                const existing = nextMessages[cid] || [];
+                const seen = new Set(existing.map((m: any) => m.id));
+                const fresh = (arr as any[]).filter((m: any) => !seen.has(m.id));
+                nextMessages[cid] = [...existing, ...fresh];
+              } else {
+                nextMessages[cid] = arr as any[];
+              }
+            }
+          }
           set((state) => ({
-            conversations: safeConversations,
+            conversations: mergedConversations,
             selectedConversationId:
               state.selectedConversationId &&
-              safeConversations.some((c: any) => c.id === state.selectedConversationId)
+              mergedConversations.some((c: any) => c.id === state.selectedConversationId)
                 ? state.selectedConversationId
-                : safeConversations[0]?.id || "",
+                : mergedConversations[0]?.id || "",
             customers: {
-              ...realData.customers,
               ...state.customers,
+              ...custs,
             },
-            messages: {
-              ...state.messages,
-              ...realData.messages,
-            },
+            messages: nextMessages,
+            // Initial load: con them hay khong tuy so tra ve co dat gioi han.
+            // Delta: giu nguyen co hien tai (delta chi them/cap nhat).
+            hasMoreConversations: useDelta
+              ? state.hasMoreConversations
+              : typeof result.hasMore === "boolean"
+                ? result.hasMore
+                : convs.length >= 100,
           }));
+
+          // Hook avatar cho tin nhan moi: hoi thoai moi/cap nhat nhung chua
+          // co anh that -> hoi Extension lay avatar ngay (quét nho 10
+          // thread moi nhat). Chay ca khi poll nen 5s.
+          void resolveAvatarsForFreshConversations(mergedConversations, prevById);
 
           // Quét nền UID & Avatar từ Extension chỉ khi không phải background polling định kỳ
           if (!options?.isBackgroundPoll) {
             setTimeout(async () => {
               try {
                 const pageId = result.pageInfo?.id || "1268198526371807";
+                // Backfill avatar toan bo chay TU DONG ngam (khong nut):
+                // neu chua xong thi chay tiep tu nextBefore da luu; xong
+                // roi thi dung han, cac lan sau chi quet 60 gan nhat.
+                await get().refreshAvatarBackfillState();
+                const bf = get().avatarBackfill;
+                if (bf.status !== "done" && bf.status !== "running" && isHelperExtensionActive()) {
+                  // Trang dau cua backfill da quet 50 hoi thoai moi nhat
+                  // nen khong can quet 60 rieng nua.
+                  await get().startAvatarBackfill();
+                  return;
+                }
+                if (bf.status === "running") return;
                 const batchThreads = await batchGetGlobalIdsViaExtension({
                   pageId,
                   maxThreadCount: 60,
@@ -306,51 +636,15 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                 });
 
                 if (Array.isArray(batchThreads) && batchThreads.length > 0) {
-                  const updates = batchThreads.map((bt) => ({
-                    threadId: bt.threadId,
-                    globalId: bt.globalId,
-                  }));
-
-                  // Lưu hàng loạt xuống server
+                  // Luu hang loat xuong server
                   fetch("/api/facebook/batch-save-profiles", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ updates }),
+                    body: JSON.stringify({ updates: toBatchAvatarUpdates(batchThreads) }),
                   }).catch(() => {});
 
-                  // Cập nhật ngay trên store
-                  set((state) => {
-                    const updatedConvs = state.conversations.map((c) => {
-                      const match = batchThreads.find((bt) =>
-                        c.customerFbThreadUrl?.includes(`/inbox/${bt.threadId}`)
-                      );
-                      if (match) {
-                        return {
-                          ...c,
-                          customerFbProfileUrl: `https://facebook.com/${match.globalId}`,
-                          customerAvatar: `https://graph.facebook.com/${match.globalId}/picture?type=normal`,
-                        };
-                      }
-                      return c;
-                    });
-
-                    const updatedCusts = { ...state.customers };
-                    for (const bt of batchThreads) {
-                      for (const cid in updatedCusts) {
-                        const cust = updatedCusts[cid];
-                        if (cust.fbThreadUrl?.includes(`/inbox/${bt.threadId}`)) {
-                          cust.fbGlobalUid = bt.globalId;
-                          cust.fbProfileUrl = `https://facebook.com/${bt.globalId}`;
-                          cust.avatar = `https://graph.facebook.com/${bt.globalId}/picture?type=normal`;
-                        }
-                      }
-                    }
-
-                    return {
-                      conversations: updatedConvs,
-                      customers: updatedCusts,
-                    };
-                  });
+                  // Cap nhat ngay tren store (khong ghi de anh fbcdn that da co)
+                  set((state) => applyBatchAvatarUpdates(state, batchThreads));
                 }
               } catch (err) {
                 // Ignore background batch error
@@ -358,6 +652,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             }, 1500);
           }
         }
+        // Chi tang moc sau poll thanh cong; poll loi giu moc cu de lay bu.
+        lastPollAtMs = serverTime;
       }
     } catch (e) {
       console.error("Lỗi tải hội thoại Facebook:", e);
@@ -372,7 +668,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       const res = await fetch("/api/facebook/conversations", { method: "POST" });
       const data = await res.json();
       if (data.success) {
-        await get().fetchRealFacebookConversations();
+        // Sau Dong bo: lay lai initial load day du (since=0).
+        await get().fetchRealFacebookConversations({ forceFull: true });
         return { success: true, count: data.count };
       } else {
         return { success: false, error: data.error || "Không thể đồng bộ từ Facebook" };
@@ -381,6 +678,286 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       return { success: false, error: e.message || "Lỗi kết nối máy chủ" };
     } finally {
       set({ isSyncingFacebook: false });
+    }
+  },
+
+  // Tai them 60 hoi thoai cu hon (theo lastMessageAt) khi cuon xuong cuoi
+  // danh sach. Chi them vao kho, khong thay danh sach hien co.
+  loadMoreConversations: async () => {
+    if (get().isLoadingMoreConversations || !get().hasMoreConversations) return;
+    const convs = get().conversations;
+    if (convs.length === 0) return;
+    // Moc cu nhat theo (lastMessageAt, id) — khop thu tu server.
+    // Nhieu hoi thoai trung lastMessageAt nen chi dung moc gio se sot.
+    let oldest: any = null;
+    for (const c of convs as any[]) {
+      if (!oldest) {
+        oldest = c;
+        continue;
+      }
+      const t = new Date(c.lastMessageAt || c.updatedAt || 0).getTime();
+      const ot = new Date(oldest.lastMessageAt || oldest.updatedAt || 0).getTime();
+      if (t < ot || (t === ot && (c.id || "") < (oldest.id || ""))) oldest = c;
+    }
+    if (!oldest) return;
+    const oldestMs = new Date(oldest.lastMessageAt || oldest.updatedAt || 0).getTime();
+    const oldestId = oldest.id || "";
+    if (!oldestMs) return;
+    set({ isLoadingMoreConversations: true });
+    try {
+      const res = await fetch(
+        `/api/facebook/conversations?before=${oldestMs}&beforeId=${encodeURIComponent(oldestId)}&limit=60`
+      );
+      const result = await res.json();
+      if (result.success) {
+        const newConvs = (result.conversations ?? result.data?.conversations ?? []) as any[];
+        const newCusts = (result.customers ?? result.data?.customers ?? {}) as Record<string, any>;
+        const map = new Map<string, any>(get().conversations.map((c: any) => [c.id, c]));
+        for (const c of newConvs) {
+          if (!map.has(c.id)) map.set(c.id, c);
+        }
+        const merged = [...map.values()].sort((a: any, b: any) => {
+          const ta = new Date(a.lastMessageAt || a.updatedAt || 0).getTime();
+          const tb = new Date(b.lastMessageAt || b.updatedAt || 0).getTime();
+          if (tb !== ta) return tb - ta;
+          return (b.id || "").localeCompare(a.id || "");
+        });
+        set((state) => ({
+          conversations: merged,
+          customers: { ...state.customers, ...newCusts },
+          hasMoreConversations:
+            newConvs.length === 0
+              ? false
+              : typeof result.hasMore === "boolean"
+                ? result.hasMore
+                : newConvs.length >= 60,
+          isLoadingMoreConversations: false,
+        }));
+      } else {
+        set({ isLoadingMoreConversations: false });
+      }
+    } catch (e) {
+      console.error("Lỗi tải thêm hội thoại:", e);
+      set({ isLoadingMoreConversations: false });
+    }
+  },
+
+  // Quet avatar hang loat (backfill) qua Extension: chay theo tung trang 50,
+  // luu ngay sau moi trang, nghi 2.5s giua cac trang de tranh don dap.
+  // TU DONG chay ngam khi mo Hop thu (khong nut, khong thanh tien do):
+  // chua xong thi chay tiep tu nextBefore, xong roi thi dung han.
+  startAvatarBackfill: async () => {
+    const st = get();
+    if (st.avatarBackfill.status === "running") return;
+    if (st.avatarBackfill.status === "done") return;
+    if (!isHelperExtensionActive()) {
+      set((s) => ({
+        avatarBackfill: { ...s.avatarBackfill, status: "error", error: "Mở app trong Edge (đã cài Extension FB CRM) để quét avatar." },
+      }));
+      return;
+    }
+    const pageId = st.facebookConnectedPage?.id || "1268198526371807";
+    const resume = st.avatarBackfill.nextBefore != null && st.avatarBackfill.status !== "idle";
+    const startBefore = resume ? st.avatarBackfill.nextBefore : null;
+    const resumeBase = resume ? st.avatarBackfill.scanned : 0;
+    const baseCounts = resume
+      ? { withAvatar: st.avatarBackfill.withAvatar, saved: st.avatarBackfill.saved, skipped: st.avatarBackfill.skipped }
+      : { withAvatar: 0, saved: 0, skipped: 0 };
+    set({
+      avatarBackfill: {
+        status: "running",
+        scanned: resumeBase,
+        withAvatar: baseCounts.withAvatar,
+        saved: baseCounts.saved,
+        skipped: baseCounts.skipped,
+        total: st.conversations.length || 0,
+        nextBefore: startBefore,
+        error: undefined,
+      },
+    });
+    (globalThis as any).__avatarBackfillStop = false;
+
+    // Luu 1 trang: POST xuong server (backfill: true) roi cap nhat store.
+    // Tra null khi server luu that bai.
+    const savePage = async (threads: any[], scannedTotal: number, nextBefore: number | null): Promise<{ saved: number; skipped: number } | null> => {
+      if (!Array.isArray(threads) || threads.length === 0) return { saved: 0, skipped: 0 };
+      try {
+        const res = await fetch("/api/facebook/batch-save-profiles", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ updates: toBatchAvatarUpdates(threads), backfill: true, scanned: scannedTotal, nextBefore, total: get().avatarBackfill.total || 0 }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) return null;
+        set((state) => applyBatchAvatarUpdates(state, threads));
+        return { saved: data.savedAvatarCount ?? 0, skipped: data.skippedRealAvatar ?? 0 };
+      } catch {
+        return null;
+      }
+    };
+
+    // Chuoi luu tuan tu: cac tin PROGRESS den don dap, tranh 2 POST cung ghi file tich luy.
+    let saveChain: Promise<void> = Promise.resolve();
+    const runOnce = async (before: number | null): Promise<{ threads: any[]; gotProgress: boolean }> => {
+      let gotProgress = false;
+      const threads = await batchGetGlobalIdsViaExtension({
+        pageId,
+        maxThreadCount: 2000,
+        pageDelayMs: 2500,
+        before,
+        timeoutMs: 60000,
+        rejectOnTimeout: true,
+        rejectOnFailure: true,
+        onProgress: (p: BatchProgress) => {
+          if ((globalThis as any).__avatarBackfillStop) return;
+          gotProgress = true;
+          const scannedTotal = resumeBase + p.scanned;
+          saveChain = saveChain
+            .then(async () => {
+              if ((globalThis as any).__avatarBackfillStop) return;
+              const r = await savePage(p.threads, scannedTotal, p.nextBefore);
+              if (r === null) {
+                (globalThis as any).__avatarBackfillStop = true;
+                try { cancelBatchViaExtension(pageId); } catch {}
+                set((s) => ({
+                  avatarBackfill: { ...s.avatarBackfill, status: "error", error: "Không lưu được xuống server — kiểm tra lại rồi bấm Tiếp tục." },
+                }));
+                return;
+              }
+              const pageWithAvatar = (p.threads || []).filter((t: any) => isRealFbcdnAvatarUrl(t.avatarUrl)).length;
+              set((s) => ({
+                avatarBackfill: {
+                  ...s.avatarBackfill,
+                  scanned: scannedTotal,
+                  withAvatar: s.avatarBackfill.withAvatar + pageWithAvatar,
+                  saved: s.avatarBackfill.saved + r.saved,
+                  skipped: s.avatarBackfill.skipped + r.skipped,
+                  nextBefore: p.nextBefore,
+                },
+              }));
+            })
+            .catch(() => {});
+        },
+      });
+      return { threads: Array.isArray(threads) ? threads : [], gotProgress };
+    };
+
+    const markDoneOnServer = async () => {
+      try {
+        await fetch("/api/facebook/batch-save-profiles", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ updates: [], backfill: true, done: true }),
+        });
+      } catch {}
+    };
+
+    let threads: any[] = [];
+    let gotProgress = false;
+    let runFailed = false;
+    try {
+      ({ threads, gotProgress } = await runOnce(startBefore));
+    } catch {
+      runFailed = true;
+    }
+    if (runFailed && !gotProgress && !(globalThis as any).__avatarBackfillStop) {
+      // Co the auto-scan 60 dang giu khoa Extension: doi 3s roi thu lai 1 lan.
+      await new Promise((r) => setTimeout(r, 3000));
+      if (!(globalThis as any).__avatarBackfillStop) {
+        try {
+          ({ threads, gotProgress } = await runOnce(startBefore));
+          runFailed = false;
+        } catch {
+          runFailed = true;
+        }
+      }
+    }
+    // Doi chuoi luu chay xong het cac trang roi moi ket luan.
+    await saveChain;
+    if ((globalThis as any).__avatarBackfillStop) {
+      set((s) => ({
+        avatarBackfill: { ...s.avatarBackfill, status: s.avatarBackfill.status === "error" ? "error" : "stopped" },
+      }));
+      return;
+    }
+    if (runFailed) {
+      set((s) => ({
+        avatarBackfill: {
+          ...s.avatarBackfill,
+          status: "error",
+          error: gotProgress
+            ? "Extension dừng giữa chừng (lỗi Facebook) — đã lưu các trang xong, bấm Tiếp tục để chạy tiếp."
+            : "Không nhận được dữ liệu từ Extension — reload Extension trên Edge rồi thử lại.",
+        },
+      }));
+      return;
+    }
+    if (!gotProgress && threads.length > 0) {
+      // Extension cu (khong gui PROGRESS): dung SUCCESS lam fallback, luu 1 lan.
+      const r = await savePage(threads, threads.length, null);
+      if (r === null) {
+        set((s) => ({ avatarBackfill: { ...s.avatarBackfill, status: "error", error: "Không lưu được xuống server." } }));
+        return;
+      }
+      const withAv = threads.filter((t: any) => isRealFbcdnAvatarUrl(t.avatarUrl)).length;
+      set((s) => ({
+        avatarBackfill: {
+          ...s.avatarBackfill,
+          scanned: threads.length,
+          withAvatar: s.avatarBackfill.withAvatar + withAv,
+          saved: s.avatarBackfill.saved + r.saved,
+          skipped: s.avatarBackfill.skipped + r.skipped,
+          status: "done",
+          nextBefore: null,
+        },
+      }));
+      await markDoneOnServer();
+      return;
+    }
+    if (!gotProgress) {
+      set((s) => ({
+        avatarBackfill: { ...s.avatarBackfill, status: "error", error: "Không nhận được dữ liệu từ Extension — reload Extension trên Edge rồi thử lại." },
+      }));
+      return;
+    }
+    set((s) => ({ avatarBackfill: { ...s.avatarBackfill, status: "done", nextBefore: null } }));
+    await markDoneOnServer();
+  },
+
+  stopAvatarBackfill: () => {
+    const st = get();
+    if (st.avatarBackfill.status !== "running") return;
+    (globalThis as any).__avatarBackfillStop = true;
+    try {
+      cancelBatchViaExtension(st.facebookConnectedPage?.id || "1268198526371807");
+    } catch {}
+    set((s) => ({ avatarBackfill: { ...s.avatarBackfill, status: "stopped" } }));
+  },
+
+  refreshAvatarBackfillState: async () => {
+    try {
+      const res = await fetch("/api/facebook/batch-save-profiles");
+      const data = await res.json().catch(() => ({}));
+      if (!data || !data.ok || !data.backfill) return;
+      const b = data.backfill;
+      const totalConvs = data.totals?.totalConversations ?? 0;
+      set((s) => {
+        if (s.avatarBackfill.status === "running") return s;
+        return {
+          avatarBackfill: {
+            ...s.avatarBackfill,
+            status: b.done ? "done" : "stopped",
+            scanned: Math.min(b.scannedTotal ?? s.avatarBackfill.scanned, totalConvs || Infinity),
+            saved: b.savedTotal ?? s.avatarBackfill.saved,
+            skipped: b.skippedTotal ?? s.avatarBackfill.skipped,
+            withAvatar: b.withAvatarTotal ?? s.avatarBackfill.withAvatar,
+            total: totalConvs || s.avatarBackfill.total,
+            nextBefore: b.nextBefore ?? null,
+          },
+        };
+      });
+    } catch {
+      // Ignore
     }
   },
 
@@ -457,10 +1034,49 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             recipientPsid,
+            channelId: currentConv?.channelId,
             text: content.trim(),
             attachments: attachments && attachments.length > 0 ? attachments : undefined,
           }),
-        }).catch((err) => console.error("Lỗi gửi tin nhắn trực tiếp đến Facebook:", err));
+        })
+          .then(async (res) => {
+            const data = await res.json().catch(() => ({} as any));
+            if (!res.ok || data.success === false) {
+              throw new Error(data.error || "Không gửi được tin nhắn qua Facebook");
+            }
+          })
+          .catch((err) => {
+            console.error("Lỗi gửi tin nhắn trực tiếp đến Facebook:", err);
+            // Tin chưa đi thì gỡ tin vừa hiện trong khung chat + báo rõ lỗi,
+            // tránh trường hợp tin hiện như đã gửi rồi biến mất không lý do.
+            set((state) => ({
+              messages: {
+                ...state.messages,
+                [conversationId]: (state.messages[conversationId] || []).filter(
+                  (m) => m.id !== newMsg.id
+                ),
+              },
+            }));
+            alert("Không gửi được tin nhắn: " + (err?.message || "lỗi không rõ"));
+          });
+      }
+    }
+
+    // Zalo ca nhan: gui qua sidecar (phien Zalo Web), khong qua Meta.
+    // threadId lay tu id hoi thoai: zalo_conv_<userId> / zalo_group_<groupId>.
+    if (conversationId.startsWith("zalo_conv_") || conversationId.startsWith("zalo_group_")) {
+      const isGroup = conversationId.startsWith("zalo_group_");
+      const threadId = conversationId.replace(/^zalo_(conv|group)_/, "");
+      if (threadId) {
+        fetch("/api/zalo/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            threadId,
+            threadType: isGroup ? "group" : "user",
+            text: content.trim(),
+          }),
+        }).catch((err) => console.error("Lỗi gửi tin nhắn qua Zalo:", err));
       }
     }
   },
@@ -558,6 +1174,78 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
   },
 
+  // The Tag (the hoi thoai) — luu o Neon (bang Tag), dung chung API /api/tags.
+  fetchTags: async () => {
+    try {
+      const res = await fetch("/api/tags");
+      const data = await res.json();
+      if (data.success && Array.isArray(data.data)) {
+        set({ tags: data.data });
+      }
+    } catch (e) {
+      console.error("Lỗi tải thẻ tag:", e);
+    }
+  },
+  addTag: async (tag) => {
+    try {
+      const res = await fetch("/api/tags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "ADD", name: tag.name, color: tag.color }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.data)) {
+        set({ tags: data.data });
+        return { ok: true };
+      }
+      return { ok: false, error: data.error || "Không thêm được thẻ" };
+    } catch (e) {
+      console.error("Lỗi thêm thẻ tag:", e);
+      return { ok: false, error: "Không thêm được thẻ" };
+    }
+  },
+  updateTag: async (tag) => {
+    try {
+      const res = await fetch("/api/tags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "UPDATE", id: tag.id, name: tag.name, color: tag.color }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.data)) {
+        set({ tags: data.data });
+        return { ok: true };
+      }
+      return { ok: false, error: data.error || "Không sửa được thẻ" };
+    } catch (e) {
+      console.error("Lỗi sửa thẻ tag:", e);
+      return { ok: false, error: "Không sửa được thẻ" };
+    }
+  },
+  deleteTag: async (id) => {
+    try {
+      const res = await fetch("/api/tags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "DELETE", id }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.data)) {
+        // Xoa the khoi danh sach + go the khoi cac hoi thoai dang mo (server
+        // da xoa dong ConversationTag nho onDelete: Cascade).
+        set((state) => ({
+          tags: data.data,
+          conversations: state.conversations.map((conv) => ({
+            ...conv,
+            tagIds: conv.tagIds.filter((t) => t !== id),
+          })),
+        }));
+      }
+    } catch (e) {
+      console.error("Lỗi xóa thẻ tag:", e);
+    }
+  },
+
   customers: {},
   updateCustomer: (id, updates) => {
     set((state) => {
@@ -629,15 +1317,35 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         },
       };
     });
+
+    // Luu ben xuong server nhu updateCustomer (neu khong tai lai trang
+    // la mat dia chi vua chon).
+    fetch("/api/customers", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: customerId,
+        updates: {
+          province: parsed.province,
+          district: parsed.district,
+          ward: parsed.ward,
+          detailAddress: parsed.detail,
+          fullAddress: parsed.fullText,
+        },
+      }),
+    }).catch((err) => console.error("Lỗi lưu địa chỉ đã chọn:", err));
   },
 
   resolveCustomerFacebookProfile: async (params) => {
     try {
       const currentCust = params.customerId ? get().customers[params.customerId] : null;
+      // Chi bo qua khi da co link hop le VA da co anh that: neu thieu anh
+      // thi van goi Extension de lay avatar (duong don le).
       if (
         currentCust?.fbProfileUrl &&
         !currentCust.fbProfileUrl.includes("search/people") &&
-        !isPureNumericPsid(currentCust.fbProfileUrl)
+        !isPureNumericPsid(currentCust.fbProfileUrl) &&
+        isRealFbcdnAvatarUrl(currentCust.avatar)
       ) {
         return currentCust.fbProfileUrl;
       }
@@ -668,23 +1376,23 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           });
 
           if (extRes.success && extRes.profileUrl) {
-            const avatarUrl = extRes.globalUid
-              ? `https://graph.facebook.com/${extRes.globalUid}/picture?type=normal`
-              : undefined;
-
+            // 02/12: KHONG gan avatar graph picture nua — URL do Meta chi
+            // tra bong xam mac dinh. Chi luu profileUrl + fbGlobalUid.
             set((state) => {
               const cust = state.customers[params.customerId];
               if (cust) {
                 cust.fbProfileUrl = extRes.profileUrl;
                 if (extRes.globalUid) cust.fbGlobalUid = extRes.globalUid;
-                if (avatarUrl) cust.avatar = avatarUrl;
+                if (isRealFbcdnAvatarUrl(extRes.avatarUrl)) cust.avatar = extRes.avatarUrl;
               }
               const convs = state.conversations.map((c) =>
                 c.customerId === params.customerId
                   ? {
                       ...c,
                       customerFbProfileUrl: extRes.profileUrl,
-                      customerAvatar: avatarUrl || c.customerAvatar,
+                      ...(isRealFbcdnAvatarUrl(extRes.avatarUrl)
+                        ? { customerAvatar: extRes.avatarUrl }
+                        : {}),
                     }
                   : c
               );
@@ -702,6 +1410,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                 customerId: params.customerId,
                 directProfileUrl: extRes.profileUrl,
                 globalUid: extRes.globalUid,
+                avatarUrl: extRes.avatarUrl,
               }),
             }).catch(() => {});
 
@@ -724,6 +1433,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       });
       const data = await res.json();
       if (data.ok && data.profileUrl && !data.profileUrl.includes("search/people")) {
+        // 02/12: backend tra ve globalUid thi chi luu UID, KHONG gan anh
+        // graph picture nua (Meta chi tra bong xam mac dinh).
         set((state) => {
           const cust = state.customers[params.customerId];
           if (cust) {
@@ -732,7 +1443,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           }
           const convs = state.conversations.map((c) =>
             c.customerId === params.customerId
-              ? { ...c, customerFbProfileUrl: data.profileUrl }
+              ? {
+                  ...c,
+                  customerFbProfileUrl: data.profileUrl,
+                }
               : c
           );
           return {
@@ -842,10 +1556,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         await get().fetchProducts();
         return true;
       }
+      // Tra loi loi ro rang ve cho UI hien (vd: san pham da co trong don hang).
+      return json.error || "Xóa sản phẩm thất bại";
     } catch (e) {
       console.error("Lỗi xóa sản phẩm:", e);
+      return "Không kết nối được máy chủ, thử lại sau";
     }
-    return false;
   },
 
   fetchOrders: async () => {
@@ -923,6 +1639,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         get().fetchOrders(),
         get().fetchRealFacebookConversations(),
         get().fetchQuickReplies(),
+        get().fetchTags(),
       ]);
       set({ hasLoadedInitialData: true });
     } finally {
@@ -944,7 +1661,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     assignedSale: "Sale Trực Tuyến",
     internalNote: "",
     printNote: "Cho khách kiểm hàng",
-    carrierProvider: "GHN",
+    carrierProvider: "",
   },
 
   setDraftField: (field, value) => {
@@ -958,13 +1675,22 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
 
   addOrderItem: (product, quantity = 1, variant?: any) => {
     set((state) => {
-      const targetId = variant ? `${product.id}_${variant.id}` : product.id;
+      // productId LUON la id san pham that trong Neon; bien the luu rieng
+      // o variantId. (Truoc day ghep thanh "prodId_variantId" nen don co
+      // bien the bi loi FK order_items_productId_fkey khi tao don.)
       const targetSku = variant ? variant.sku : product.sku;
-      const targetName = variant ? `${product.name} (${variant.name})` : product.name;
+      // Ten mon = ten goc trong kho, KHONG gan " (ten bien the)" (vd "HANH",
+      // khong phai "HANH (Hộp 100g)"). Can nang bien the luu rieng o
+      // weightGrams ben duoi; hien thi KL o cot rieng tren nhan/đơn.
+      const targetName = product.name;
       const unitPrice = variant ? Number(variant.price) || 0 : product.basePrice || 0;
+      const targetVariantId = variant?.id || null;
 
       const existingIdx = state.draftOrder.items.findIndex(
-        (it) => it.productId === targetId || (it.productId === product.id && it.sku === targetSku)
+        (it) =>
+          it.productId === product.id &&
+          (it.variantId || null) === targetVariantId &&
+          it.sku === targetSku
       );
       let newItems = [...state.draftOrder.items];
 
@@ -979,12 +1705,16 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       } else {
         newItems.push({
           id: `item-${Date.now()}`,
-          productId: targetId,
+          productId: product.id,
+          variantId: targetVariantId,
           productName: targetName,
           sku: targetSku,
           quantity,
           unitPrice,
           totalPrice: quantity * unitPrice,
+          // Can theo BIEN THE da chon (100g/200g), fallback can san pham.
+          // Truoc day item khong co weightGrams nen payload SPX mat item_list.
+          weightGrams: Number(variant?.weightGrams) || Number(product.weightGrams) || 0,
         });
       }
 
@@ -1079,7 +1809,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         assignedSale: "Sale Trực Tuyến",
         internalNote: "",
         printNote: "Cho khách kiểm hàng",
-        carrierProvider: "GHN",
+        carrierProvider: "",
       },
     });
   },
@@ -1113,13 +1843,19 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       const pageName = activeConv?.channelName || "Fanpage Facebook";
 
       const payload = {
-        channelId: activeConv?.channelId || (pageId ? `fb_${pageId}` : "fb_connected_page"),
+        // Khong gui channelId gia khi khong co hoi thoai/Trang — server se
+        // dung Trang Facebook chinh dang ket noi (khong tao kenh ao).
+        channelId: activeConv?.channelId || undefined,
         channelName: pageName,
         pageId,
         pageName,
         customerId: customer.id || (activeConv ? activeConv.customerId : `cust_${Date.now()}`),
         customerName: customer.name || (activeConv ? activeConv.customerName : "Khách Hàng Facebook"),
         customerPhone: customer.phone || (activeConv ? activeConv.customerPhone : ""),
+        // 02/12: gui kem avatar khach (tu ho so khach hoac hoi thoai) de don
+        // moi hien anh — truoc day payload khong co truong nay nen moi don
+        // deu co customerAvatar rong.
+        customerAvatar: (customer as any).avatar || activeConv?.customerAvatar || "",
         customerAddress: customer.fullAddress || customer.detailAddress || "",
         items: state.draftOrder.items,
         shippingFee: state.draftOrder.isFreeShipping ? 0 : state.draftOrder.shippingFee,
@@ -1186,6 +1922,50 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
   },
 
+  cancelOrder: async (orderId, reason) => {
+    const order = get().orders.find((o) => o.id === orderId);
+    if (!order) {
+      return { spxAttempted: false, spxOk: false, spxError: "Không tìm thấy đơn hàng" };
+    }
+    if (!canCancelOrder(order.status)) {
+      return {
+        spxAttempted: false,
+        spxOk: false,
+        spxError: "Đơn ở trạng thái này không hủy được (chỉ hủy khi đơn đang chờ lấy hàng)",
+      };
+    }
+    // Nếu đã có vận đơn SPX thì thử hủy vận đơn trước.
+    let spxAttempted = false;
+    let spxOk = false;
+    let spxError: string | undefined;
+    const hasSpx = !!order.carrierTrackingCode && order.carrierProvider === "SPX";
+    if (hasSpx) {
+      spxAttempted = true;
+      try {
+        const res = await fetch("/api/spx", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "cancel", orderId }),
+        });
+        const j = await res.json();
+        if (!j.success) throw new Error(j.error || "SPX báo lỗi");
+        spxOk = true;
+      } catch (e: any) {
+        spxError = e.message || "Gọi SPX thất bại";
+      }
+    }
+    // Hủy đơn local bất kể kết quả SPX (SPX chưa có key nên thường sẽ lỗi — báo rõ, không chặn).
+    const note = reason?.trim()
+      ? `${order.internalNote ? order.internalNote + " | " : ""}Hủy đơn: ${reason.trim()}`
+      : order.internalNote;
+    await get().updateOrderInfo(orderId, {
+      status: "CANCELLED",
+      internalNote: note,
+      ...(spxAttempted && spxOk ? { spxStatus: 8, spxStatusText: "Đã hủy" } : {}),
+    } as Partial<Order>);
+    return { spxAttempted, spxOk, spxError };
+  },
+
   bulkUpdateOrdersStatus: (orderIds, status) => {
     fetch("/api/orders", {
       method: "PATCH",
@@ -1198,17 +1978,131 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }));
   },
 
-  bulkPushToCarrier: (orderIds, carrier) => {
-    fetch("/api/orders", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ orderIds, carrier, status: "SHIPPED" }),
-    }).catch(console.error);
-
-    set((state) => ({
-      orders: state.orders.map((o) =>
-        orderIds.includes(o.id) ? { ...o, status: "SHIPPED", carrierProvider: carrier } : o
-      ),
-    }));
+  bulkPushToCarrier: async (orderIds, carrier, opts) => {
+    // Chan o client truoc de modal hien ly do; server chan lai lan nua
+    // va chi tra ve don that su duoc day. Chi doi trang thai don server
+    // da xac nhan (don thieu thong tin giu nguyen trang thai).
+    const state = get();
+    const blocked = orderIds
+      .map((id) => state.orders.find((o) => o.id === id))
+      .filter(Boolean)
+      .map((o: any) => ({ order: o, check: validateOrderForCarrier(o) }))
+      .filter(({ check }) => !check.ok)
+      .map(({ order, check }) => ({
+        orderId: order.id,
+        code: order.code || order.orderCode || order.id,
+        missing: check.missing,
+        missingLabels: check.missingLabels,
+      }));
+    const pushableIds = orderIds.filter((id) => !blocked.some((b) => b.orderId === id));
+    let pushed: Array<{ orderId: string; code: string }> = [];
+    let serverBlocked = blocked;
+    // SPX: phai tao van don THAT truoc khi danh dau da day. Chi SPX co API
+    // that (duong cookie); cac hang khac khong co API nen giu nguyen chi
+    // doi trang thai (nghia la giao hang offline cho DVVC).
+    // Tao lan luot tung don (khong song song) de khoi don dap SPX + tranh
+    // tranh nonce. Don nao tao van don that bai thi BAO LOI that, giu nguyen
+    // trang thai, khong danh dau la da day.
+    let idsToMark = pushableIds;
+    if (carrier === "SPX" && pushableIds.length > 0) {
+      const spxFailed: Array<{
+        orderId: string;
+        code: string;
+        missing: string[];
+        missingLabels: string[];
+      }> = [];
+      idsToMark = [];
+      for (const id of pushableIds) {
+        const o: any = state.orders.find((x) => x.id === id);
+        const code = o?.code || o?.orderCode || id;
+        // Don da co ma van don thi khoi tao lai (route cung chan tao lai).
+        if ((o?.carrierTrackingCode || "").trim()) {
+          idsToMark.push(id);
+          continue;
+        }
+        try {
+          const res = await fetch("/api/spx", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "create", orderId: id }),
+          });
+          const j = await res.json().catch(() => null);
+          const trackingNo = j?.data?.trackingNo || j?.data?.tracking_no || "";
+          if (res.ok && j?.success && trackingNo) {
+            idsToMark.push(id);
+            // Route /api/spx da luu ma van don + spxStatusText vao DB;
+            // cap nhat state cuc bo de cot Hanh trinh hien ma ngay.
+            set((s) => ({
+              orders: s.orders.map((oo: any) =>
+                oo.id === id
+                  ? {
+                      ...oo,
+                      carrierProvider: "SPX",
+                      carrierTrackingCode: trackingNo,
+                      spxStatusText: "Đang chờ lấy hàng",
+                      spxTrackingLink: j.data.trackingLink || oo.spxTrackingLink || "",
+                    }
+                  : oo
+              ),
+            }));
+          } else {
+            spxFailed.push({
+              orderId: id,
+              code,
+              missing: ["spx"],
+              missingLabels: [j?.error || "Không tạo được vận đơn SPX"],
+            });
+          }
+        } catch (e) {
+          console.error(e);
+          spxFailed.push({
+            orderId: id,
+            code,
+            missing: ["error"],
+            missingLabels: ["Lỗi kết nối máy chủ"],
+          });
+        }
+      }
+      serverBlocked = [...blocked, ...spxFailed];
+    }
+    if (idsToMark.length > 0) {
+      try {
+        const res = await fetch("/api/orders", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orderIds: idsToMark,
+            carrier,
+            status: "WAITING_SHIPPER",
+            ...(opts?.carrierNote?.trim() ? { carrierNote: opts.carrierNote.trim() } : {}),
+          }),
+        });
+        const j = await res.json();
+        pushed = Array.isArray(j.pushed) ? j.pushed : [];
+        serverBlocked = [...serverBlocked, ...(Array.isArray(j.blocked) ? j.blocked : [])];
+        set((s) => ({
+          orders: s.orders.map((o) =>
+            pushed.some((p) => p.orderId === o.id)
+              ? { ...o, status: "WAITING_SHIPPER", carrierProvider: carrier }
+              : o
+          ),
+        }));
+      } catch (e) {
+        console.error(e);
+        serverBlocked = [
+          ...serverBlocked,
+          ...idsToMark.map((id) => {
+            const o: any = state.orders.find((x) => x.id === id);
+            return {
+              orderId: id,
+              code: o?.code || o?.orderCode || id,
+              missing: ["error"],
+              missingLabels: ["Lỗi kết nối máy chủ"],
+            };
+          }),
+        ];
+      }
+    }
+    return { pushed, blocked: serverBlocked };
   },
 }));

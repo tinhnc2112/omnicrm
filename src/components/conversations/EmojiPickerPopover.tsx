@@ -100,10 +100,10 @@ export function EmojiPickerPopover({ isOpen, onClose, onSelectEmoji }: EmojiPick
   return (
     <div
       ref={popoverRef}
-      className="absolute bottom-14 left-3 z-50 w-72 bg-white rounded-2xl shadow-xl border border-zinc-200 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150 select-none"
+      className="absolute bottom-14 left-3 z-50 w-72 bg-white rounded-[20px] shadow-lg border border-[#D2D2D7] overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150 select-none"
     >
       {/* Category Tabs */}
-      <div className="flex items-center justify-between px-2 pt-2 pb-1 border-b border-zinc-100 bg-zinc-50/70">
+      <div className="flex items-center justify-between px-2 pt-2 pb-1 border-b border-zinc-100 bg-[#F5F5F7]/70">
         <div className="flex items-center space-x-1">
           {EMOJI_CATEGORIES.map((cat) => {
             const Icon = cat.icon;
@@ -112,14 +112,14 @@ export function EmojiPickerPopover({ isOpen, onClose, onSelectEmoji }: EmojiPick
               <button
                 key={cat.id}
                 onClick={() => setActiveTab(cat.id)}
-                className={`p-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                className={`w-9 h-9 flex items-center justify-center rounded-lg text-xs transition-colors cursor-pointer border ${
                   isActive
-                    ? "bg-white text-blue-600 shadow-2xs font-semibold"
-                    : "text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"
+                    ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+                    : "text-[#86868B] hover:text-[#424245] hover:bg-[#F5F5F7] border-transparent"
                 }`}
                 title={cat.label}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-4 h-4" />
               </button>
             );
           })}
@@ -127,15 +127,16 @@ export function EmojiPickerPopover({ isOpen, onClose, onSelectEmoji }: EmojiPick
 
         <button
           onClick={onClose}
-          className="p-1 text-zinc-400 hover:text-zinc-600 rounded-lg hover:bg-zinc-100 cursor-pointer"
+          className="w-9 h-9 flex items-center justify-center text-[#86868B] hover:text-[#515154] rounded-full hover:bg-[#F5F5F7] cursor-pointer"
+          title="Đóng"
         >
-          <X className="w-3.5 h-3.5" />
+          <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Emoji Grid */}
       <div className="p-2.5 max-h-56 overflow-y-auto">
-        <div className="text-[11px] font-semibold text-zinc-400 mb-1.5 px-1">
+        <div className="text-xs font-medium text-[#86868B] mb-1.5 px-1">
           {currentCategory.label}
         </div>
         <div className="grid grid-cols-8 gap-1">
@@ -143,7 +144,7 @@ export function EmojiPickerPopover({ isOpen, onClose, onSelectEmoji }: EmojiPick
             <button
               key={idx}
               onClick={() => onSelectEmoji(emoji)}
-              className="w-8 h-8 flex items-center justify-center text-lg rounded-lg hover:bg-zinc-100 active:scale-125 transition-all cursor-pointer"
+              className="w-8 h-8 flex items-center justify-center text-lg rounded-lg hover:bg-[#F5F5F7] active:scale-125 transition-all cursor-pointer"
             >
               {emoji}
             </button>

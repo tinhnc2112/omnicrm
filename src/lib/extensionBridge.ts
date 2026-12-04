@@ -8,12 +8,58 @@ export interface ExtensionProfileResult {
   success: boolean;
   profileUrl?: string;
   globalUid?: string;
+  // URL anh that tu fbcdn do Extension lay tu hop thu dang nhap (neu co).
+  // KHONG phai URL graph (Meta chi tra bong xam).
+  avatarUrl?: string;
   error?: string;
 }
 
 export interface BatchThreadResult {
   threadId: string;
   globalId: string;
+  avatarUrl?: string;
+  // Probe 02/12: hinh dang node thread tra ve tu Extension.
+  // Xoa cac field _dbg* sau khi xac dinh duoc field anh that.
+  _dbgKeys?: string[];
+  _dbgActorKeys?: string[];
+  _dbgThreadPic?: any;
+  _dbgActorPic?: any;
+  // Probe 02/12 (dot 2): gia tri tho 3 field anh moi (cat ~200 ky tu o Extension).
+  _dbgSquareImage?: string | null;
+  _dbgImage?: string | null;
+  _dbgBigImageSrc?: string | null;
+}
+
+/** Tien do quet hang loat theo tung trang (backfill avatar). */
+export interface BatchProgress {
+  threads: BatchThreadResult[];
+  scanned: number;
+  nextBefore: number | null;
+}
+
+/**
+ * Chi nhan URL anh that tu fbcdn. LOAI: URL graph (Meta chi tra bong xam
+ * mac dinh) va anh dai dien mac dinh cua Facebook (ID 84628273_176159830277856).
+ */
+export function isRealFbcdnAvatarUrl(url: unknown): url is string {
+  return (
+    typeof url === "string" &&
+    url.startsWith("https://") &&
+    url.includes("fbcdn.net") &&
+    !url.includes("graph.facebook.com") &&
+    !url.includes("84628273_176159830277856")
+  );
+}
+
+/**
+ * Boc URL anh ve string: Extension co the gui object {uri} (big_image_src
+ * trong du lieu GraphQL la object, khong phai string). Chi boc .uri, khong
+ * sinh URL moi.
+ */
+export function unboxAvatarUrl(v: unknown): string | undefined {
+  if (typeof v === "string") return v;
+  if (v && typeof (v as any).uri === "string") return (v as any).uri;
+  return undefined;
 }
 
 let isExtensionReady = false;
@@ -32,6 +78,11 @@ const pendingBatchRequests = new Map<
     resolve: (res: BatchThreadResult[]) => void;
     reject: (err: any) => void;
     timer: NodeJS.Timeout;
+    onProgress?: (p: BatchProgress) => void;
+    silenceMs: number;
+    rejectOnTimeout?: boolean;
+    rejectOnFailure?: boolean;
+    onTimeout: () => void;
   }
 >();
 
@@ -47,12 +98,27 @@ if (typeof window !== "undefined") {
       return;
     }
 
+    if (data.type === "BATCH_GET_GLOBAL_ID_PROGRESS" && data.taskId) {
+      const pending = pendingBatchRequests.get(String(data.taskId));
+      if (pending) {
+        // Tin nhan tien do = Extension van song: dat lai dong ho im lang.
+        clearTimeout(pending.timer);
+        pending.timer = setTimeout(pending.onTimeout, pending.silenceMs);
+        pending.onProgress?.({
+          threads: (data.threads || []).map((t: any) => ({ ...t, avatarUrl: unboxAvatarUrl(t.avatarUrl) })),
+          scanned: typeof data.scanned === "number" ? data.scanned : 0,
+          nextBefore: typeof data.nextBefore === "number" ? data.nextBefore : null,
+        });
+      }
+      return;
+    }
+
     if (data.type === "BATCH_GET_GLOBAL_ID_SUCCESS" && data.taskId) {
       const pending = pendingBatchRequests.get(String(data.taskId));
       if (pending) {
         clearTimeout(pending.timer);
         pendingBatchRequests.delete(String(data.taskId));
-        pending.resolve(data.threadsWithGlobalId || []);
+        pending.resolve((data.threadsWithGlobalId || []).map((t: any) => ({ ...t, avatarUrl: unboxAvatarUrl(t.avatarUrl) })));
       }
       return;
     }
@@ -62,7 +128,8 @@ if (typeof window !== "undefined") {
       if (pending) {
         clearTimeout(pending.timer);
         pendingBatchRequests.delete(String(data.taskId));
-        pending.resolve([]);
+        if (pending.rejectOnFailure) pending.reject(new Error("Extension batch failed"));
+        else pending.resolve([]);
       }
       return;
     }
@@ -83,6 +150,7 @@ if (typeof window !== "undefined") {
           success: true,
           profileUrl: data.linkProfile,
           globalUid,
+          avatarUrl: unboxAvatarUrl(data.avatarUrl),
         });
       }
       return;
@@ -165,7 +233,18 @@ export async function fetchProfileViaExtension(params: {
 export async function batchGetGlobalIdsViaExtension(params: {
   pageId: string;
   maxThreadCount?: number;
+  /** Thoi gian im lang toi da (ms): dat lai sau moi tin PROGRESS. Mac dinh 15000. */
   timeoutMs?: number;
+  /** Goi sau moi trang quet xong (che do backfill). */
+  onProgress?: (p: BatchProgress) => void;
+  /** Nghi giua cac trang (ms). Chi dung cho backfill, tranh don dap. */
+  pageDelayMs?: number;
+  /** Cursor bat dau (ms). De null de quet tu dau; truyen nextBefore de chay tiep. */
+  before?: number | null;
+  /** true = reject thay vi resolve [] khi het thoi gian im lang (che do backfill). */
+  rejectOnTimeout?: boolean;
+  /** true = reject thay vi resolve [] khi Extension bao FAILURE (che do backfill). */
+  rejectOnFailure?: boolean;
 }): Promise<BatchThreadResult[]> {
   if (typeof window === "undefined") return [];
 
@@ -173,21 +252,55 @@ export async function batchGetGlobalIdsViaExtension(params: {
   const taskId = `batch_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
 
   return new Promise<BatchThreadResult[]>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pendingBatchRequests.delete(taskId);
-      resolve([]);
-    }, timeoutMs);
+    const entry: {
+      resolve: (res: BatchThreadResult[]) => void;
+      reject: (err: any) => void;
+      timer: NodeJS.Timeout;
+      onProgress?: (p: BatchProgress) => void;
+      silenceMs: number;
+      rejectOnTimeout?: boolean;
+      rejectOnFailure?: boolean;
+      onTimeout: () => void;
+    } = {
+      resolve,
+      reject,
+      timer: undefined as unknown as NodeJS.Timeout,
+      onProgress: params.onProgress,
+      silenceMs: timeoutMs,
+      rejectOnTimeout: params.rejectOnTimeout,
+      rejectOnFailure: params.rejectOnFailure,
+      onTimeout: () => {
+        pendingBatchRequests.delete(taskId);
+        if (entry.rejectOnTimeout) entry.reject(new Error("Extension timeout"));
+        else entry.resolve([]);
+      },
+    };
+    entry.timer = setTimeout(entry.onTimeout, timeoutMs);
 
-    pendingBatchRequests.set(taskId, { resolve, reject, timer });
+    pendingBatchRequests.set(taskId, entry);
 
     window.postMessage(
       {
         type: "BATCH_GET_GLOBAL_ID",
         pageId: String(params.pageId),
         maxThreadCount: params.maxThreadCount || 100,
+        pageDelayMs: params.pageDelayMs || 0,
+        before: params.before ?? null,
         taskId,
       },
       "*"
     );
   });
+}
+
+/**
+ * Yeu cau Extension dung vong quet hang loat dang chay (kiem tra sau moi trang).
+ */
+export function cancelBatchViaExtension(pageId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.postMessage({ type: "BATCH_CANCEL", pageId: String(pageId) }, "*");
+  } catch {
+    // Ignore
+  }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   X,
   ShoppingBag,
@@ -16,20 +16,32 @@ import {
   Phone,
   FileText,
   Printer,
+  ChevronLeft,
+  ChevronRight,
+  Menu,
+  Warehouse,
+  Store,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
-import { CarrierProvider, Order, OrderItem } from "@/types";
+import { CarrierProvider, Customer, Order, OrderItem } from "@/types";
+import { HoverDropdownMenu } from "@/components/ui/hover-dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
 interface CreateOrderDedicatedModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOrderCreated?: (order: Order) => void;
+  // Khach de dien san (vd khach cua hoi thoai dang mo khi mo modal tu
+  // khung chat tren dien thoai). Khong truyen thi de trong, khong dung
+  // ten/SDT gia mac dinh.
+  customer?: Partial<Customer> | null;
 }
 
 export function CreateOrderDedicatedModal({
   isOpen,
   onClose,
   onOrderCreated,
+  customer,
 }: CreateOrderDedicatedModalProps) {
   const {
     products,
@@ -43,16 +55,56 @@ export function CreateOrderDedicatedModal({
     updateOrderItemPrice,
     removeOrderItem,
     customers,
+    fetchProducts,
+    fetchWarehouses,
   } = useCrmStore();
 
-  const [customerName, setCustomerName] = useState("Nguyễn Thị Ngọc Mai");
-  const [customerPhone, setCustomerPhone] = useState("0984561238");
-  const [province, setProvince] = useState("TP. Hồ Chí Minh");
-  const [district, setDistrict] = useState("Quận 8");
-  const [ward, setWard] = useState("Phường 4");
-  const [detailAddress, setDetailAddress] = useState("Nhà đỏ 15 đường 218 Cao Lỗ");
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [province, setProvince] = useState("");
+  const [district, setDistrict] = useState("");
+  const [ward, setWard] = useState("");
+  const [detailAddress, setDetailAddress] = useState("");
   const [searchProduct, setSearchProduct] = useState("");
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
+
+  // ---------- Trang thai rieng cho giao dien mobile kieu Pancake ----------
+  // Picker san pham mo san khi mo modal (03/12: mac dinh dong lam user
+  // tuong len don tren dien thoai khong co san pham — the "San pham" chi
+  // hien "So mau ma: 0" trong khi desktop hien ngay danh sach chip).
+  const [mobileProductPickerOpen, setMobileProductPickerOpen] = useState(true);
+  const [mobilePayEditOpen, setMobilePayEditOpen] = useState(false);
+  const [mobileShipEditOpen, setMobileShipEditOpen] = useState(false);
+  const [mobileNoteOpen, setMobileNoteOpen] = useState(false);
+
+  // Dien san khach moi khi mo modal (khong de lai ten/SDT cua khach
+  // truoc, khong dung du lieu gia). Chi dong bo khi mo modal hoac doi
+  // khach (customer.id) de khong ghi de phan nguoi dung dang sua.
+  useEffect(() => {
+    if (!isOpen) return;
+    setCustomerName(customer?.name || "");
+    setCustomerPhone(customer?.phone || "");
+    setProvince(customer?.province || "");
+    setDistrict(customer?.district || "");
+    setWard(customer?.ward || "");
+    setDetailAddress(customer?.detailAddress || "");
+  }, [isOpen, customer?.id]);
+
+  // Modal tu tai san pham + kho khi mo (trang Hoi thoai khong tai 2 thu
+  // nay san nen khong tai thi modal se trong). Neu chua chon kho thi lay
+  // kho mac dinh.
+  useEffect(() => {
+    if (!isOpen) return;
+    if (products.length === 0) void fetchProducts();
+    if (warehouses.length === 0) void fetchWarehouses();
+  }, [isOpen]);
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!draftOrder.warehouseId && warehouses.length > 0) {
+      const def = warehouses.find((w) => w.isDefault) || warehouses[0];
+      if (def) setDraftField("warehouseId", def.id);
+    }
+  }, [isOpen, warehouses, draftOrder.warehouseId]);
 
   if (!isOpen) return null;
 
@@ -70,7 +122,31 @@ export function CreateOrderDedicatedModal({
   ];
 
   const handleCreate = async () => {
-    const res = await submitCreateOrder();
+    if (!customerName.trim() && !customerPhone.trim()) {
+      alert("Vui lòng nhập tên khách hàng hoặc số điện thoại");
+      return;
+    }
+    // Truyen thong tin khach trong modal vao lenh tao don. Truoc day
+    // modal goi submitCreateOrder() khong doi so nen toan bo ten/SDT/
+    // dia chi nguoi dung nhap deu bi bo qua (don lay khach mac dinh tu
+    // hoi thoai). Chi truyen truong co gia tri, truong trong de store
+    // lay mac dinh tu khach cua hoi thoai.
+    const override: Partial<Customer> = {};
+    const n = customerName.trim();
+    if (n) override.name = n;
+    const p = customerPhone.trim();
+    if (p) override.phone = p;
+    const da = detailAddress.trim();
+    if (da) override.detailAddress = da;
+    const pv = province.trim();
+    if (pv) override.province = pv;
+    const dt = district.trim();
+    if (dt) override.district = dt;
+    const w = ward.trim();
+    if (w) override.ward = w;
+    const fa = [da, w, dt, pv].filter(Boolean).join(", ");
+    if (fa) override.fullAddress = fa;
+    const res = await submitCreateOrder(override);
     if (res) {
       setCreatedOrder(res);
       if (onOrderCreated) onOrderCreated(res);
@@ -82,24 +158,24 @@ export function CreateOrderDedicatedModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden w-full max-w-5xl flex flex-col max-h-[92vh]">
-        {/* Top Header */}
-        <div className="px-5 py-3.5 border-b border-gray-200 flex items-center justify-between bg-gray-50/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-0 md:p-4 animate-in fade-in duration-200">
+      <div className="bg-white rounded-[18px] max-md:rounded-none shadow-none-2xl border border-[#D2D2D7] max-md:border-0 overflow-hidden w-full max-w-5xl flex flex-col max-h-[92vh] max-md:h-[100dvh] max-md:max-h-[100dvh]">
+        {/* Top Header (chi hien tren desktop; mobile dung header Pancake rieng) */}
+        <div className="px-5 py-3.5 border-b border-[#D2D2D7] flex items-center justify-between bg-gray-50/70 max-md:hidden">
           <div className="flex items-center space-x-2.5">
-            <span className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-sm">
+            <span className="w-8 h-8 rounded-lg bg-[#0071E3] text-white flex items-center justify-center font-medium text-[13px]">
               <ShoppingBag className="w-4 h-4" />
             </span>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-sm font-extrabold text-gray-900">
+                <h2 className="text-base font-medium text-[#1D1D1F]">
                   TẠO ĐƠN HÀNG MỚI (POSCAKE MODAL)
                 </h2>
-                <span className="text-[10px] bg-blue-50 text-blue-700 font-bold px-2 py-0.5 rounded border border-blue-200">
+                <span className="text-xs bg-[#F5F5F7] text-[#1D1D1F] font-medium px-2 py-0.5 rounded border border-[#D2D2D7]">
                   #POS-ORDER
                 </span>
               </div>
-              <p className="text-[11px] text-gray-500">
+              <p className="text-xs text-gray-500">
                 Lên đơn, chọn kho xuất hàng, tính phí vận chuyển và đẩy đơn trực tiếp
               </p>
             </div>
@@ -107,7 +183,8 @@ export function CreateOrderDedicatedModal({
 
           <button
             onClick={onClose}
-            className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
+            title="Đóng"
+            className="w-11 h-11 md:w-9 md:h-9 flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg"
           >
             <X className="w-4 h-4" />
           </button>
@@ -115,30 +192,458 @@ export function CreateOrderDedicatedModal({
 
         {/* Success Alert */}
         {createdOrder && (
-          <div className="bg-emerald-600 text-white px-4 py-2 text-xs font-bold flex items-center space-x-2 animate-in slide-in-from-top">
+          <div className="bg-emerald-600 text-white px-4 py-2 text-[13px] font-medium flex items-center space-x-2 animate-in slide-in-from-top">
             <CheckCircle2 className="w-4 h-4 text-emerald-200" />
-            <span>Tạo thành công đơn {createdOrder.code}! Đã đẩy sang {createdOrder.carrierProvider}.</span>
+            <span>Tạo thành công đơn {createdOrder.code}!</span>
           </div>
         )}
 
-        {/* Body 2 Columns: Left Customer & Warehouse | Right Products & Payment */}
-        <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* MOBILE kieu Pancake: header + the San pham / Thanh toan / Ghi chu /
+            Thong tin van chuyen + nut Luu full-width. Chi hien duoi md. */}
+        <div className="flex min-h-0 flex-1 flex-col bg-[#F5F5F7] md:hidden">
+          {/* Header mobile: back + "Tao don" + menu */}
+          <div className="flex shrink-0 items-center gap-1 bg-white px-3 pb-2 pt-3">
+            <button
+              type="button"
+              aria-label="Quay lại"
+              onClick={onClose}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F5F5F7] text-[#1D1D1F]"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <span className="text-[20px] font-semibold text-[#1D1D1F]">Tạo đơn</span>
+            <div className="ml-auto">
+              <HoverDropdownMenu
+                trigger={
+                  <button
+                    type="button"
+                    aria-label="Menu"
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F5F5F7] text-[#1D1D1F]"
+                  >
+                    <Menu className="h-5 w-5" />
+                  </button>
+                }
+                align="end"
+                contentClassName="w-52"
+              >
+                <DropdownMenuItem onSelect={onClose} className="cursor-pointer">
+                  <X />
+                  <span>Hủy tạo đơn</span>
+                </DropdownMenuItem>
+              </HoverDropdownMenu>
+            </div>
+          </div>
+          {/* Noi dung cuon */}
+          <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+            {/* The San pham */}
+            <div className="rounded-2xl bg-white p-4">
+              <div className="flex items-center">
+                <span className="text-[16px] font-semibold text-[#1D1D1F]">Sản phẩm</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileProductPickerOpen((v) => !v)}
+                  className="ml-auto flex items-center gap-0.5 text-[14px] text-[#6E6E73]"
+                >
+                  Chỉnh sửa
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-2 text-[15px]">
+                <span className="flex min-w-0 items-center gap-2 text-[#1D1D1F]">
+                  {(() => {
+                    const ch =
+                      (channels || []).find((c: any) => c.isConnected) || (channels || [])[0];
+                    return ch?.avatar ? (
+                      <img src={ch.avatar} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
+                    ) : (
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F5F5F7]">
+                        <Store className="h-4 w-4 text-[#6E6E73]" />
+                      </span>
+                    );
+                  })()}
+                  <span className="truncate">
+                    {((channels || []).find((c: any) => c.isConnected) || (channels || [])[0])
+                      ?.name || "—"}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[#6E6E73]">
+                  Số mẫu mã:{" "}
+                  <span className="font-medium text-[#1D1D1F]">{draftOrder.items.length}</span>
+                </span>
+              </div>
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-[15px]">
+                <span className="flex min-w-0 items-center gap-2 text-[#1D1D1F]">
+                  <Warehouse className="h-4 w-4 shrink-0 text-[#6E6E73]" />
+                  <span className="truncate">
+                    {warehouses.find((w) => w.id === draftOrder.warehouseId)?.name || "—"}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[#6E6E73]">
+                  Số lượng SP:{" "}
+                  <span className="font-medium text-[#1D1D1F]">
+                    {draftOrder.items.reduce((s, it) => s + (it.quantity || 0), 0)}
+                  </span>
+                </span>
+              </div>
+              {/* Cac dong hang da chon */}
+              {draftOrder.items.map((item, idx) => (
+                <div key={item.id} className="mt-3 flex items-center gap-2 border-t border-[#D2D2D7] pt-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[15px] font-medium text-[#1D1D1F]">
+                      {item.productName}
+                    </div>
+                    <div className="text-[13px] tabular-nums text-[#6E6E73]">
+                      {(item.unitPrice || 0).toLocaleString("vi-VN")} đ
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center rounded-lg border border-[#D2D2D7]">
+                    <button
+                      type="button"
+                      aria-label="Giảm số lượng"
+                      onClick={() => updateOrderItemQty(idx, item.quantity - 1)}
+                      className="p-2 text-[#1D1D1F]"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <span className="w-7 text-center text-[15px] font-medium tabular-nums">
+                      {item.quantity}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Tăng số lượng"
+                      onClick={() => updateOrderItemQty(idx, item.quantity + 1)}
+                      className="p-2 text-[#1D1D1F]"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <span className="w-[74px] shrink-0 text-right text-[15px] font-medium tabular-nums text-[#1D1D1F]">
+                    {(item.totalPrice || 0).toLocaleString("vi-VN")} đ
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Xóa sản phẩm"
+                    onClick={() => removeOrderItem(idx)}
+                    className="shrink-0 p-1.5 text-[#6E6E73]"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+              {/* Tim + them san pham */}
+              {mobileProductPickerOpen && (
+                <div className="mt-3 space-y-2">
+                  <input
+                    value={searchProduct}
+                    onChange={(e) => setSearchProduct(e.target.value)}
+                    placeholder="Tìm sản phẩm..."
+                    className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px] outline-hidden"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {products
+                      .filter((p) => p.status !== "INACTIVE")
+                      .filter((p) =>
+                        searchProduct.trim()
+                          ? p.name.toLowerCase().includes(searchProduct.trim().toLowerCase())
+                          : true
+                      )
+                      .slice(0, 12)
+                      .map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => addOrderItem(p, 1)}
+                          className="flex h-10 items-center gap-1 whitespace-nowrap rounded-lg border border-[#D2D2D7] bg-[#F5F5F7] px-3 text-[13px] font-medium text-[#1D1D1F]"
+                        >
+                          <Plus className="h-4 w-4 text-[#424245]" />
+                          <span>
+                            {p.name} ({p.basePrice / 1000}k)
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setMobileProductPickerOpen((v) => !v)}
+                className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D2D2D7] text-[15px] font-medium text-[#1D1D1F]"
+              >
+                <Plus className="h-5 w-5" />
+                Thêm sản phẩm
+              </button>
+            </div>
+            {/* The Thanh toan */}
+            <div className="rounded-2xl bg-white p-4">
+              <div className="flex items-center">
+                <span className="text-[16px] font-semibold text-[#1D1D1F]">Thanh toán</span>
+                <button
+                  type="button"
+                  onClick={() => setMobilePayEditOpen((v) => !v)}
+                  className="ml-auto flex items-center gap-0.5 text-[14px] text-[#6E6E73]"
+                >
+                  Chỉnh sửa
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 space-y-2.5 text-[15px]">
+                <div className="flex justify-between">
+                  <span className="text-[#1D1D1F]">Tổng số tiền</span>
+                  <span className="font-medium tabular-nums text-[#1D1D1F]">
+                    {subtotal.toLocaleString("vi-VN")} đ
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobilePayEditOpen((v) => !v)}
+                  className="flex w-full items-center justify-between"
+                >
+                  <span className="flex items-center gap-1 text-[#1D1D1F]">
+                    Giảm giá
+                    <ChevronRight className="h-4 w-4 rotate-90 text-[#6E6E73]" />
+                  </span>
+                  <span className="font-medium tabular-nums text-[#16A34A]">
+                    {draftOrder.discount.toLocaleString("vi-VN")} đ
+                  </span>
+                </button>
+                <div className="flex justify-between border-t border-dashed border-[#D2D2D7] pt-2.5">
+                  <span className="text-[#1D1D1F]">Sau giảm giá</span>
+                  <span className="font-medium tabular-nums text-[#1D1D1F]">
+                    {Math.max(0, subtotal - draftOrder.discount).toLocaleString("vi-VN")} đ
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-dashed border-[#D2D2D7] pt-2.5">
+                  <span className="text-[#1D1D1F]">Cần thanh toán</span>
+                  <span className="font-semibold tabular-nums text-[#2563EB]">
+                    {totalAmount.toLocaleString("vi-VN")} đ
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#1D1D1F]">Còn thiếu</span>
+                  <span className="font-medium tabular-nums text-[#DC2626]">
+                    {codAmount.toLocaleString("vi-VN")} đ
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#1D1D1F]">Đã thanh toán</span>
+                  <span className="font-medium tabular-nums text-[#16A34A]">
+                    {(draftOrder.isPaid ? totalAmount : 0).toLocaleString("vi-VN")} đ
+                  </span>
+                </div>
+              </div>
+              {mobilePayEditOpen && (
+                <div className="mt-3 space-y-2 border-t border-[#D2D2D7] pt-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="text-xs text-[#6E6E73]">
+                      Giảm giá (₫)
+                      <input
+                        type="number"
+                        min="0"
+                        value={draftOrder.discount || ""}
+                        onChange={(e) => setDraftField("discount", Number(e.target.value) || 0)}
+                        className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[15px] text-[#1D1D1F]"
+                      />
+                    </label>
+                    <label className="text-xs text-[#6E6E73]">
+                      Phí ship (₫)
+                      <input
+                        type="number"
+                        min="0"
+                        value={draftOrder.shippingFee || ""}
+                        onChange={(e) => setDraftField("shippingFee", Number(e.target.value) || 0)}
+                        className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[15px] text-[#1D1D1F]"
+                      />
+                    </label>
+                  </div>
+                  <label className="flex items-center gap-2 text-[14px] text-[#1D1D1F]">
+                    <input
+                      type="checkbox"
+                      checked={draftOrder.isFreeShipping}
+                      onChange={(e) => setDraftField("isFreeShipping", e.target.checked)}
+                      className="h-4 w-4"
+                    />
+                    Miễn phí giao hàng
+                  </label>
+                  <label className="flex items-center gap-2 text-[14px] text-[#1D1D1F]">
+                    <input
+                      type="checkbox"
+                      checked={draftOrder.isPaid}
+                      onChange={(e) => {
+                        setDraftField("isPaid", e.target.checked);
+                        setDraftField("paymentMethod", e.target.checked ? "BANK_TRANSFER" : "COD");
+                      }}
+                      className="h-4 w-4"
+                    />
+                    Khách đã chuyển khoản trước
+                  </label>
+                </div>
+              )}
+            </div>
+            {/* The Ghi chu */}
+            <div className="rounded-2xl bg-white p-4">
+              <div className="text-[16px] font-semibold text-[#1D1D1F]">Ghi chú</div>
+              {draftOrder.printNote ? (
+                <textarea
+                  value={draftOrder.printNote}
+                  onChange={(e) => setDraftField("printNote", e.target.value)}
+                  rows={2}
+                  className="mt-3 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[15px]"
+                />
+              ) : mobileNoteOpen ? (
+                <textarea
+                  value={draftOrder.printNote}
+                  onChange={(e) => setDraftField("printNote", e.target.value)}
+                  placeholder="Ghi chú in trên phiếu gửi..."
+                  rows={2}
+                  autoFocus
+                  className="mt-3 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[15px]"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setMobileNoteOpen(true)}
+                  className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D2D2D7] text-[15px] font-medium text-[#1D1D1F]"
+                >
+                  <Plus className="h-5 w-5" />
+                  Thêm ghi chú
+                </button>
+              )}
+            </div>
+            {/* The Thong tin van chuyen */}
+            <div className="rounded-2xl bg-white p-4">
+              <div className="flex items-center">
+                <span className="text-[16px] font-semibold text-[#1D1D1F]">Thông tin vận chuyển</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileShipEditOpen((v) => !v)}
+                  className="ml-auto flex items-center gap-0.5 text-[14px] text-[#6E6E73]"
+                >
+                  Chỉnh sửa
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#6E6E73]">
+                    Tên khách hàng
+                  </label>
+                  <input
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#6E6E73]">
+                    Số điện thoại
+                  </label>
+                  <input
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                  />
+                </div>
+              </div>
+              <div className="mt-2">
+                <label className="mb-1 block text-xs font-medium text-[#6E6E73]">
+                  Địa chỉ chi tiết
+                </label>
+                <input
+                  value={detailAddress}
+                  onChange={(e) => setDetailAddress(e.target.value)}
+                  className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                />
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-1.5">
+                <input
+                  value={province}
+                  onChange={(e) => setProvince(e.target.value)}
+                  placeholder="Tỉnh / TP"
+                  className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                />
+                <input
+                  value={district}
+                  onChange={(e) => setDistrict(e.target.value)}
+                  placeholder="Quận / Huyện"
+                  className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                />
+                <input
+                  value={ward}
+                  onChange={(e) => setWard(e.target.value)}
+                  placeholder="Phường / Xã"
+                  className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                />
+              </div>
+              {mobileShipEditOpen && (
+                <div className="mt-3 space-y-1.5 border-t border-[#D2D2D7] pt-3">
+                  <div className="text-[13px] font-medium text-[#6E6E73]">
+                    Đơn vị vận chuyển — bấm 1 lần nữa để bỏ chọn (lưu hãng trống)
+                  </div>
+                  {carrierList.map((c) => {
+                    const isSelected = draftOrder.carrierProvider === c.id;
+                    return (
+                      <div
+                        key={c.id}
+                        onClick={() => setDraftField("carrierProvider", isSelected ? "" : c.id)}
+                        className={`flex cursor-pointer items-center justify-between rounded-xl border p-2.5 ${
+                          isSelected
+                            ? "border-blue-600 bg-[#F5F5F7]"
+                            : "border-[#D2D2D7] bg-white"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="mobile_carrier"
+                            checked={isSelected}
+                            onChange={() => setDraftField("carrierProvider", c.id)}
+                            className="text-[#424245]"
+                          />
+                          <div>
+                            <strong className="block text-[13px] font-medium text-[#1D1D1F]">
+                              {c.label}
+                            </strong>
+                            <span className="text-xs text-gray-400">{c.eta}</span>
+                          </div>
+                        </div>
+                        <span className="text-[13px] font-medium text-[#1D1D1F]">{c.fee}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+          {/* Footer: nut Luu full-width */}
+          <div className="shrink-0 bg-white px-3 pb-4 pt-3">
+            <button
+              type="button"
+              onClick={handleCreate}
+              className="h-12 w-full rounded-xl bg-[#2563EB] text-[16px] font-medium text-white"
+            >
+              Lưu
+            </button>
+          </div>
+        </div>
+
+        {/* Body 2 Columns: Left Customer & Warehouse | Right Products & Payment (desktop) */}
+        <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 max-md:hidden">
           {/* Left Column (5 cols): Customer & Warehouse & Carrier */}
           <div className="lg:col-span-5 space-y-4">
             {/* Warehouse & Channel */}
-            <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 space-y-2 text-xs">
-              <span className="font-extrabold text-gray-800 flex items-center space-x-1.5">
-                <Building2 className="w-4 h-4 text-blue-600" />
+            <div className="bg-white p-3.5 rounded-[18px] border border-[#D2D2D7] space-y-2 text-[13px]">
+              <span className="font-medium text-gray-800 flex items-center space-x-1.5">
+                <Building2 className="w-4 h-4 text-[#424245]" />
                 <span>Kho xuất hàng & Kênh bán</span>
               </span>
 
               <div className="space-y-2">
                 <div>
-                  <label className="text-[10px] text-gray-500 font-semibold block mb-0.5">Kho hàng</label>
+                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Kho hàng</label>
                   <select
                     value={draftOrder.warehouseId}
                     onChange={(e) => setDraftField("warehouseId", e.target.value)}
-                    className="w-full bg-white border border-gray-200 rounded-lg p-2 text-xs font-bold outline-hidden"
+                    className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] font-medium outline-hidden"
                   >
                     {warehouses.map((w) => (
                       <option key={w.id} value={w.id}>
@@ -149,11 +654,11 @@ export function CreateOrderDedicatedModal({
                 </div>
 
                 <div>
-                  <label className="text-[10px] text-gray-500 font-semibold block mb-0.5">Nhân viên chốt đơn (Sale)</label>
+                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Nhân viên chốt đơn (Sale)</label>
                   <select
                     value={draftOrder.assignedSale}
                     onChange={(e) => setDraftField("assignedSale", e.target.value)}
-                    className="w-full bg-white border border-gray-200 rounded-lg p-2 text-xs font-bold outline-hidden"
+                    className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] font-medium outline-hidden"
                   >
                     <option value="Nguyễn Hoàng">Nguyễn Hoàng (Sale 1)</option>
                     <option value="Lê Mai">Lê Mai (Sale 2)</option>
@@ -164,34 +669,34 @@ export function CreateOrderDedicatedModal({
             </div>
 
             {/* Customer Details */}
-            <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 space-y-2.5 text-xs">
+            <div className="bg-white p-3.5 rounded-[18px] border border-[#D2D2D7] space-y-2.5 text-[13px]">
               <div className="flex items-center justify-between">
-                <span className="font-extrabold text-gray-800 flex items-center space-x-1.5">
-                  <User className="w-4 h-4 text-blue-600" />
+                <span className="font-medium text-gray-800 flex items-center space-x-1.5">
+                  <User className="w-4 h-4 text-[#424245]" />
                   <span>Thông tin người nhận</span>
                 </span>
-                <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.2 rounded">
+                <span className="text-xs font-medium text-[#515154]">
                   Viettel (098...)
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="text-[10px] text-gray-500 font-semibold block mb-0.5">Số điện thoại</label>
+                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Số điện thoại</label>
                   <input
                     type="text"
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
-                    className="w-full bg-amber-50 border border-amber-300 rounded-lg p-2 text-xs font-bold text-gray-900 outline-hidden"
+                    className="w-full h-10 px-3 bg-amber-50 border border-amber-300 rounded-lg text-[13px] font-medium text-[#1D1D1F] outline-hidden"
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] text-gray-500 font-semibold block mb-0.5">Tên khách hàng</label>
+                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Tên khách hàng</label>
                   <input
                     type="text"
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    className="w-full bg-white border border-gray-200 rounded-lg p-2 text-xs font-semibold outline-hidden"
+                    className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] font-medium outline-hidden"
                   />
                 </div>
               </div>
@@ -199,59 +704,59 @@ export function CreateOrderDedicatedModal({
               {/* Location inputs */}
               <div className="grid grid-cols-3 gap-1.5">
                 <div>
-                  <label className="text-[10px] text-gray-500 block mb-0.5">Tỉnh / TP</label>
+                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Tỉnh / TP</label>
                   <input
                     type="text"
                     value={province}
                     onChange={(e) => setProvince(e.target.value)}
-                    className="w-full bg-white border border-gray-200 rounded-lg p-1.5 text-xs outline-hidden"
+                    className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] outline-hidden"
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] text-gray-500 block mb-0.5">Quận / Huyện</label>
+                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Quận / Huyện</label>
                   <input
                     type="text"
                     value={district}
                     onChange={(e) => setDistrict(e.target.value)}
-                    className="w-full bg-white border border-gray-200 rounded-lg p-1.5 text-xs outline-hidden"
+                    className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] outline-hidden"
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] text-gray-500 block mb-0.5">Phường / Xã</label>
+                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Phường / Xã</label>
                   <input
                     type="text"
                     value={ward}
                     onChange={(e) => setWard(e.target.value)}
-                    className="w-full bg-white border border-gray-200 rounded-lg p-1.5 text-xs outline-hidden"
+                    className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] outline-hidden"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-[10px] text-gray-500 block mb-0.5">Địa chỉ chi tiết</label>
+                <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Địa chỉ chi tiết</label>
                 <input
                   type="text"
                   value={detailAddress}
                   onChange={(e) => setDetailAddress(e.target.value)}
-                  className="w-full bg-white border border-gray-200 rounded-lg p-2 text-xs outline-hidden"
+                  className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] outline-hidden"
                 />
               </div>
 
               <div>
-                <label className="text-[10px] text-gray-500 block mb-0.5">Ghi chú in trên phiếu gửi</label>
+                <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Ghi chú in trên phiếu gửi</label>
                 <input
                   type="text"
                   value={draftOrder.printNote}
                   onChange={(e) => setDraftField("printNote", e.target.value)}
-                  className="w-full bg-white border border-gray-200 rounded-lg p-2 text-xs outline-hidden"
+                  className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] outline-hidden"
                 />
               </div>
             </div>
 
             {/* Carrier Selector */}
-            <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 space-y-2 text-xs">
-              <span className="font-extrabold text-gray-800 flex items-center space-x-1.5">
-                <Truck className="w-4 h-4 text-blue-600" />
+            <div className="bg-white p-3.5 rounded-[18px] border border-[#D2D2D7] space-y-2 text-[13px]">
+              <span className="font-medium text-gray-800 flex items-center space-x-1.5">
+                <Truck className="w-4 h-4 text-[#424245]" />
                 <span>Chọn Đơn vị vận chuyển</span>
               </span>
 
@@ -262,10 +767,10 @@ export function CreateOrderDedicatedModal({
                     <div
                       key={c.id}
                       onClick={() => setDraftField("carrierProvider", c.id)}
-                      className={`p-2.5 rounded-xl border cursor-pointer flex items-center justify-between transition-all ${
+                      className={`p-2.5 rounded-[18px] border cursor-pointer flex items-center justify-between transition-all ${
                         isSelected
-                          ? "bg-blue-50 border-blue-600 ring-2 ring-blue-500/20"
-                          : "bg-white border-gray-200 hover:bg-gray-100/70"
+                          ? "bg-[#F5F5F7] border-blue-600 ring-2 ring-blue-500/20"
+                          : "bg-white border-[#D2D2D7] hover:bg-gray-100/70"
                       }`}
                     >
                       <div className="flex items-center space-x-2">
@@ -274,14 +779,14 @@ export function CreateOrderDedicatedModal({
                           name="dedicated_carrier"
                           checked={isSelected}
                           onChange={() => setDraftField("carrierProvider", c.id)}
-                          className="text-blue-600"
+                          className="text-[#424245]"
                         />
                         <div>
-                          <strong className="text-xs text-gray-900 block">{c.label}</strong>
-                          <span className="text-[10px] text-gray-400">{c.eta}</span>
+                          <strong className="text-[13px] font-medium text-[#1D1D1F] block">{c.label}</strong>
+                          <span className="text-xs text-gray-400">{c.eta}</span>
                         </div>
                       </div>
-                      <span className="font-extrabold text-blue-700 text-xs">{c.fee}</span>
+                      <span className="font-medium text-[#1D1D1F] text-[13px]">{c.fee}</span>
                     </div>
                   );
                 })}
@@ -294,39 +799,40 @@ export function CreateOrderDedicatedModal({
             {/* Products Selection Section */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-extrabold text-sm text-gray-900 flex items-center space-x-1.5">
-                  <ShoppingBag className="w-4 h-4 text-blue-600" />
+                <span className="font-medium text-[13px] text-gray-900 flex items-center space-x-1.5">
+                  <ShoppingBag className="w-4 h-4 text-[#424245]" />
                   <span>Danh sách sản phẩm ({draftOrder.items.length})</span>
                 </span>
 
                 <button
                   onClick={() => {
-                    const combo = products.find((p) => p.name.toLowerCase().includes("combo")) || products[0];
+                    const activeList = products.filter((p) => p.status !== "INACTIVE");
+                    const combo = activeList.find((p) => p.name.toLowerCase().includes("combo")) || activeList[0];
                     if (combo) addOrderItem(combo, 1);
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-300 font-bold text-xs hover:bg-emerald-100 flex items-center space-x-1 transition-all"
+                  className="h-11 md:h-9 px-3.5 rounded-lg bg-white text-[#424245] border border-[#D2D2D7] font-medium text-[13px] hover:bg-white flex items-center space-x-1 transition-all"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                  <Sparkles className="w-4 h-4 text-[#6E6E73]" />
                   <span>+ Combo Tiết Kiệm</span>
                 </button>
               </div>
 
               {/* Quick Product Chips */}
               <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
-                {products.map((p) => (
+                {products.filter((p) => p.status !== "INACTIVE").map((p) => (
                   <button
                     key={p.id}
                     onClick={() => addOrderItem(p, 1)}
-                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 whitespace-nowrap flex items-center space-x-1 shrink-0"
+                    className="h-11 md:h-9 px-3.5 rounded-lg bg-[#F5F5F7] text-[#1D1D1F] border border-[#D2D2D7] text-[13px] font-medium hover:bg-[#F5F5F7] whitespace-nowrap flex items-center space-x-1 shrink-0"
                   >
-                    <Plus className="w-3 h-3 text-blue-600" />
+                    <Plus className="w-4 h-4 text-[#424245]" />
                     <span>{p.name} ({p.basePrice / 1000}k)</span>
                   </button>
                 ))}
               </div>
 
               {/* Items Table */}
-              <div className="border border-gray-200 rounded-xl overflow-hidden divide-y divide-gray-100 max-h-[260px] overflow-y-auto">
+              <div className="border border-[#D2D2D7] rounded-[18px] overflow-hidden divide-y divide-slate-100 max-h-[260px] overflow-y-auto">
                 {draftOrder.items.length === 0 ? (
                   <div className="p-8 text-center text-xs text-gray-400">
                     Chưa có sản phẩm nào. Nhấp vào các nút phía trên để thêm.
@@ -335,34 +841,34 @@ export function CreateOrderDedicatedModal({
                   draftOrder.items.map((item, idx) => (
                     <div
                       key={item.id}
-                      className="p-3 flex items-center justify-between bg-white text-xs hover:bg-gray-50/50"
+                      className="p-3 flex items-center justify-between bg-white text-[13px] hover:bg-white"
                     >
                       <div className="flex-1 pr-3">
-                        <h4 className="font-bold text-gray-900">{item.productName}</h4>
+                        <h4 className="font-medium text-[13px] text-[#1D1D1F]">{item.productName}</h4>
                         <div className="flex items-center space-x-2 mt-0.5">
-                          <span className="text-[10px] text-gray-400">SKU: {item.sku}</span>
-                          <span className="text-[10px] text-gray-300">•</span>
+                          <span className="text-xs text-gray-400">SKU: {item.sku}</span>
+                          <span className="text-xs text-gray-300">•</span>
                           <div className="flex items-center space-x-1">
-                            <span className="text-[10px] text-gray-500 font-medium">Giá:</span>
+                            <span className="text-xs text-gray-500 font-medium">Giá:</span>
                             <input
                               type="number"
                               min="0"
                               step="1000"
                               value={item.unitPrice}
                               onChange={(e) => updateOrderItemPrice(idx, Number(e.target.value) || 0)}
-                              className="w-20 px-1 py-0.5 border border-gray-300 rounded text-xs font-bold text-gray-900 bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500"
+                              className="w-20 px-1 py-0.5 border border-gray-300 rounded text-xs font-medium text-gray-900 bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500"
                               title="Chỉnh sửa đơn giá"
                             />
-                            <span className="text-[10px] text-gray-500 font-semibold">₫</span>
+                            <span className="text-xs text-gray-500 font-medium">₫</span>
                           </div>
                         </div>
                       </div>
 
                       <div className="flex items-center space-x-3 shrink-0">
-                        <div className="flex items-center border border-gray-200 rounded-lg">
+                        <div className="flex items-center border border-[#D2D2D7] rounded-lg">
                           <button
                             onClick={() => updateOrderItemQty(idx, item.quantity - 1)}
-                            className="p-1 hover:bg-gray-100 text-gray-600"
+                            className="p-2.5 md:p-1 hover:bg-gray-100 text-gray-600"
                           >
                             <Minus className="w-3 h-3" />
                           </button>
@@ -371,23 +877,23 @@ export function CreateOrderDedicatedModal({
                             min="1"
                             value={item.quantity}
                             onChange={(e) => updateOrderItemQty(idx, Math.max(1, Number(e.target.value) || 1))}
-                            className="w-10 text-center font-bold text-xs outline-hidden tabular-nums"
+                            className="w-10 text-center font-medium text-xs outline-hidden tabular-nums"
                           />
                           <button
                             onClick={() => updateOrderItemQty(idx, item.quantity + 1)}
-                            className="p-1 hover:bg-gray-100 text-gray-600"
+                            className="p-2.5 md:p-1 hover:bg-gray-100 text-gray-600"
                           >
                             <Plus className="w-3 h-3" />
                           </button>
                         </div>
 
-                        <span className="font-extrabold text-blue-700 w-24 text-right tabular-nums">
+                        <span className="font-medium text-[#1D1D1F] w-24 text-right tabular-nums">
                           {item.totalPrice.toLocaleString("vi-VN")}₫
                         </span>
 
                         <button
                           onClick={() => removeOrderItem(idx)}
-                          className="p-1 text-gray-400 hover:text-red-500 rounded"
+                          className="p-2.5 md:p-1 text-gray-400 hover:text-red-500 rounded"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -399,19 +905,19 @@ export function CreateOrderDedicatedModal({
             </div>
 
             {/* Payment Summary Box */}
-            <div className="bg-gray-50 rounded-2xl p-4 border border-gray-200 space-y-3 text-xs">
+            <div className="bg-white rounded-[18px] p-4 border border-[#D2D2D7] space-y-3 text-[13px]">
               <div className="flex items-center space-x-4">
-                <label className="flex items-center space-x-1.5 cursor-pointer font-bold text-gray-700">
+                <label className="flex items-center space-x-1.5 cursor-pointer font-medium text-gray-700">
                   <input
                     type="checkbox"
                     checked={draftOrder.isFreeShipping}
                     onChange={(e) => setDraftField("isFreeShipping", e.target.checked)}
-                    className="w-4 h-4 text-blue-600 rounded"
+                    className="w-4 h-4 text-[#424245] rounded"
                   />
                   <span>Miễn phí giao hàng (Freeship)</span>
                 </label>
 
-                <label className="flex items-center space-x-1.5 cursor-pointer font-bold text-gray-700">
+                <label className="flex items-center space-x-1.5 cursor-pointer font-medium text-gray-700">
                   <input
                     type="checkbox"
                     checked={draftOrder.isPaid}
@@ -419,20 +925,20 @@ export function CreateOrderDedicatedModal({
                       setDraftField("isPaid", e.target.checked);
                       setDraftField("paymentMethod", e.target.checked ? "BANK_TRANSFER" : "COD");
                     }}
-                    className="w-4 h-4 text-blue-600 rounded"
+                    className="w-4 h-4 text-[#424245] rounded"
                   />
                   <span>Khách đã chuyển khoản trước</span>
                 </label>
               </div>
 
-              <div className="space-y-1.5 pt-2 border-t border-gray-200">
+              <div className="space-y-1.5 pt-2 border-t border-[#D2D2D7]">
                 <div className="flex justify-between text-gray-600">
                   <span>Tiền hàng:</span>
-                  <span className="font-bold">{subtotal.toLocaleString("vi-VN")}₫</span>
+                  <span className="font-medium">{subtotal.toLocaleString("vi-VN")}₫</span>
                 </div>
                 <div className="flex justify-between text-gray-600">
                   <span>Phí ship báo khách:</span>
-                  <span className="font-bold">
+                  <span className="font-medium">
                     {draftOrder.isFreeShipping ? (
                       <span className="text-emerald-600">0₫ (Freeship)</span>
                     ) : (
@@ -448,14 +954,14 @@ export function CreateOrderDedicatedModal({
                       type="number"
                       value={draftOrder.discount || 0}
                       onChange={(e) => setDraftField("discount", Number(e.target.value))}
-                      className="w-20 px-2 py-0.5 bg-white border border-gray-200 rounded text-right font-bold text-xs"
+                      className="w-20 px-2 py-0.5 bg-white border border-[#D2D2D7] rounded text-right font-medium text-xs"
                     />
                     <span>₫</span>
                   </div>
                 </div>
 
-                <div className="flex justify-between items-center pt-2 border-t border-gray-200 text-sm">
-                  <span className="font-extrabold text-gray-900">
+                <div className="flex justify-between items-center pt-2 border-t border-[#D2D2D7] text-[13px]">
+                  <span className="font-medium text-gray-900">
                     {draftOrder.isPaid ? "Tổng tiền thanh toán:" : "Tổng tiền thu hộ (COD):"}
                   </span>
                   <span className="text-xl font-black text-rose-600">
@@ -467,29 +973,22 @@ export function CreateOrderDedicatedModal({
           </div>
         </div>
 
-        {/* Footer Actions */}
-        <div className="px-5 py-3.5 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
+        {/* Footer Actions (desktop) */}
+        <div className="px-5 py-3.5 bg-gray-50 border-t border-[#D2D2D7] flex items-center justify-between max-md:hidden">
           <button
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-white rounded-lg border border-gray-200"
+            className="h-11 md:h-9 px-4 text-[13px] font-medium text-[#424245] hover:bg-white rounded-lg bg-white border border-[#D2D2D7]"
           >
             Đóng
           </button>
 
           <div className="flex items-center space-x-2.5">
             <button
-              onClick={() => alert("Đã lưu đơn nháp vào hệ thống")}
-              className="px-4 py-2 text-xs font-bold text-gray-700 bg-white border border-gray-200 hover:bg-gray-100 rounded-xl shadow-2xs"
-            >
-              Lưu đơn nháp
-            </button>
-
-            <button
               onClick={handleCreate}
-              className="px-6 py-2.5 text-xs font-extrabold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 rounded-xl shadow-md flex items-center space-x-2 cursor-pointer"
+              className="h-11 md:h-9 px-4 text-[13px] font-medium text-white bg-[#0071E3] hover:bg-[#0077ED] rounded-full shadow-none flex items-center space-x-2 cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>TẠO ĐƠN & ĐẨY SANG {draftOrder.carrierProvider}</span>
+              <span>TẠO ĐƠN</span>
             </button>
           </div>
         </div>

@@ -21,6 +21,9 @@ export interface Customer {
   phone: string;
   carrier?: TelecomCarrier;
   avatar: string;
+  email?: string;
+  dob?: string;
+  gender?: "MALE" | "FEMALE" | "OTHER";
   fbUserPsid?: string;
   fbGlobalUid?: string;
   fbProfileUrl?: string;
@@ -45,6 +48,7 @@ export interface Tag {
   color: string; // e.g. '#10b981'
   bgColor: string;
   textColor: string;
+  conversationCount?: number; // So hoi thoai dang mang the (API /api/tags tra ve)
 }
 
 export interface MessageAttachment {
@@ -63,6 +67,9 @@ export interface Message {
   senderName: string;
   content: string;
   timestamp: string;
+  // Gio that cua tin (ISO). Tin cu trong kho JSON khong co -> "".
+  // ChatMiddleColumn dung de hien tooltip "HH:MM, DD/MM/YYYY".
+  createdAt?: string;
   attachments?: MessageAttachment[];
   reactions?: Array<{ emoji: string; count: number; users: string[] }>;
   detectedPhones?: string[];
@@ -101,16 +108,32 @@ export interface Conversation {
   status: "OPEN" | "RESOLVED" | "SNOOZED";
   snippet: string;
   lastMessageTime: string;
+  // Moc gio tin cuoi (ISO) — danh sach hien + sap xep theo truong nay, KHONG
+  // dung updatedAt (@updatedAt tu dong day len moi lan dong bo/ghi, ke ca
+  // khi khong co tin moi, lam gio danh sach sai).
+  lastMessageAt?: string;
   updatedAt?: string;
   unreadCount: number;
+  // Dau ve da xem (read receipt) — 02/12: lastReadAt = moc ms khach doc toi
+  // (watermark tu event messaging_reads), lastAgentMessageAt = moc ms cua
+  // tin Trang gui moi nhat, lastMessageSenderType = ben gui tin cuoi.
+  lastReadAt?: number;
+  lastAgentMessageAt?: number;
+  lastMessageSenderType?: "CUSTOMER" | "AGENT";
   hasPhone: boolean;
   hasOrder: boolean;
   tagIds: string[];
+  // Loai hoi thoai: "message" = Messenger, "comment" = binh luan tren bai
+  // viet (1 hoi thoai cho moi bai viet, vi Meta khong tra danh tinh nguoi
+  // binh luan). Xem realConversationsStore.syncCommentsFromMeta.
+  kind?: "message" | "comment";
   adInfo?: {
     id: string;
     title: string;
     thumbnail: string;
     url: string;
+    // Loai nguon quang cao/bai viet: "video" | "photo" | "post".
+    type?: string;
   };
   isAiActive: boolean;
 }
@@ -138,6 +161,9 @@ export interface ProductVariant {
   costPrice?: number;
   weightGrams: number;
   stock: number;
+  // Tồn kho theo từng kho (chuyển kho): { warehouseId: số lượng }.
+  // Chưa có thì toàn bộ stock nằm ở kho của sản phẩm.
+  stockByWarehouse?: Record<string, number>;
   availableStock?: number;
   totalImport?: number;
   incomingStock?: number;
@@ -188,8 +214,13 @@ export type OrderStatus =
   | "PENDING_STOCK"
   | "CONFIRMED"
   | "PACKING"
+  | "WAITING_SHIPPER"
   | "SHIPPED"
   | "DELIVERED"
+  | "PAID"
+  | "RETURNING"
+  | "EXCHANGING"
+  | "PARTIAL_RETURN"
   | "RETURNED"
   | "CANCELLED";
 
@@ -256,6 +287,12 @@ export interface Order {
   carrierFee?: number;
   carrierNote?: string;
   carrierDimensions?: string;
+  spxTrackingLink?: string;
+  spxStatus?: number;
+  spxStatusText?: string;
+  spxPickupTime?: number;
+  reconciled?: boolean;
+  reconciledAt?: string;
   packingStaff?: string;
   careStaff?: string;
   marketer?: string;
