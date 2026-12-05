@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/cron/reconcile-auto-orders
  *
- * Quet lai tin khach 24h qua co SDT ma chua co don mo -> tao don bu
+ * Quet lai tin khach 48h qua co SDT ma chua co don mo -> tao don bu
  * (luoi an toan cho tu tao don). Goi boi Vercel Cron (hang ngay, xem
  * vercel.json) va co the goi tay de kiem tra.
  *
