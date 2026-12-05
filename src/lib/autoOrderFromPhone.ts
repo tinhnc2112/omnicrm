@@ -135,10 +135,17 @@ export async function maybeCreateOrderFromPhone(
     const orderCode = String(maxNum + 1).padStart(4, "0");
     const customerName = (input.customerName || "").trim() || "Khách Facebook";
 
+    // Gio dat hang = gio khach gui SDT (de doi chieu voi tin nhan), khong
+    // phai gio he thong tao don. msgMs da hop le o buoc 1 (khong NaN,
+    // trong 48 gio); neu nam o tuong lai (lech dong ho) thi kep ve gio
+    // hien tai.
+    const orderCreatedAt = new Date(Math.min(msgMs, now));
+
     const created = await prisma.order.create({
       data: {
         id: `order_${Date.now()}`,
         code: orderCode,
+        createdAt: orderCreatedAt,
         customerId: input.customerId,
         channelId: channelRow.id,
         warehouseId: warehouse.id,
