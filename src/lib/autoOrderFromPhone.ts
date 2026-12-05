@@ -7,9 +7,12 @@
  *
  * Chong tao trung (2 lop):
  *  1. Chi xu ly tin MOI: messageCreatedAt phai trong vong
- *     AUTO_ORDER_RECENT_WINDOW_MS (10 phut) truoc luc xu ly. Tin dong bo /
- *     backfill lich su cu (gio/ngay truoc) bi chan ngay — neu khong, dot
+ *     AUTO_ORDER_RECENT_WINDOW_MS (24 gio) truoc luc xu ly. Tin dong bo /
+ *     backfill lich su cu hon 24 gio bi chan ngay — neu khong, dot
  *     backfill 5 ngay sap toi se sinh hang loat don tu tin cu.
+ *     (Tin trong 24 gio ma xu ly tre — do dong bo loi, pool het, cold
+ *     start — van duoc tao don; luoi an toan quet lai o cuoi file se
+ *     bat not neu hook bo sot.)
  *  2. Chi tao khi khach CHUA co don dang mo. Don da dong la CANCELLED /
  *     RETURNED / DELIVERED — khach co don dong roi van duoc tao don moi.
  *     Kiem tra theo ca customerId va theo SDT (da chuan hoa) de khach
@@ -19,10 +22,16 @@
  * luong luu tin nhan (poll/sync/webhook) khong bao gio hong vi tu tao don.
  */
 import { getPrisma } from "./prisma";
-import { normalizeVietnamesePhone } from "./vietnameseAddressParser";
+import { extractPhonesFromText, normalizeVietnamesePhone } from "./vietnameseAddressParser";
 
-/** Tin gui truoc thoi diem nay thi khong tu tao don (chan backfill/lich su). */
-export const AUTO_ORDER_RECENT_WINDOW_MS = 10 * 60 * 1000;
+/** Tin gui truoc thoi diem nay thi khong tu tao don (chan backfill/lich su cu hon 24 gio). */
+export const AUTO_ORDER_RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Quet lai toi da 1 lan moi khoang nay (duong poll nen goi lien tuc). */
+export const RECONCILE_INTERVAL_MS = 15 * 60 * 1000;
+
+/** Moc lan quet lai gan nhat (luu AppConfig). */
+export const RECONCILE_LAST_RUN_KEY = "auto_order_reconcile_last_run_at";
 
 /** Trang thai don coi la DA DONG — khach co don nay roi van duoc tao don moi. */
 export const AUTO_ORDER_CLOSED_STATUSES = ["CANCELLED", "RETURNED", "DELIVERED"] as const;
@@ -57,7 +66,7 @@ export async function maybeCreateOrderFromPhone(
   input: AutoOrderInput
 ): Promise<AutoOrderResult> {
   try {
-    // 1. Chi tin moi that (trong 10 phut) moi duoc tao don.
+    // 1. Chi tin moi that (trong 24 gio) moi duoc tao don.
     const now = Date.now();
     const msgMs = new Date(input.messageCreatedAt).getTime();
     if (Number.isNaN(msgMs)) return { created: false, reason: "invalid-time" };
@@ -174,5 +183,151 @@ export async function maybeCreateOrderFromPhone(
   } catch (err) {
     console.error("[auto-order] loi:", err);
     return { created: false, reason: "error" };
+  }
+}
+
+
+/**
+ * Luoi an toan — QUET LAI tin khach chua duoc tu tao don.
+ *
+ * Hook thoi gian thuc (maybeCreateOrderFromPhone) chi chay khi tin moi
+ * duoc dong bo ve kho. Neu dong bo tre (loi P2002, het pool P2024, cold
+ * start serverless, hoi thoai roi khoi top-5 poll) thi tin co the khong
+ * bao gio di qua hook — khach gui SDT ma khong co don (vu Co Bay 04/12,
+ * Toan Tran Duc 05/12). Ham nay quet lai DB, tim tin KHACH trong 24 gio
+ * qua co chua SDT ma khach chua co don mo, roi tao don bu Y HET nhu
+ * hook (NEW, chi ten + SDT, khong san pham/dia chi/day DVVC).
+ *
+ * IDEMPOTENT: chay lai bao nhieu lan cung khong tao trung — moi khach
+ * chi thu 1 lan moi luot quet, va hook tu chan neu khach da co don mo
+ * (kiem tra theo ca customerId va SDT). Khong tao don cho tin cu hon
+ * 24 gio, khong tao tu hoi thoai binh luan (fb_comment_*).
+ *
+ * Ham KHONG bao gio nem loi ra ngoai (tra ve ket qua rong khi loi) de
+ * duong goi (poll/cron) khong bao gio hong vi quet lai.
+ */
+export interface ReconcileResult {
+  scanned: number;
+  candidates: number;
+  created: number;
+  skipped: number;
+  createdOrders: { orderCode: string; customerId: string }[];
+}
+
+export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
+  const result: ReconcileResult = {
+    scanned: 0,
+    candidates: 0,
+    created: 0,
+    skipped: 0,
+    createdOrders: [],
+  };
+  try {
+    const prisma = getPrisma();
+    const since = new Date(Date.now() - AUTO_ORDER_RECENT_WINDOW_MS);
+
+    // 1. Tin KHACH trong 24 gio qua (cu nhat truoc — tin SDT dau tien
+    // cua moi khach se la tin tao don, giong hanh vi hook).
+    const rows = await prisma.message.findMany({
+      where: { senderType: "CUSTOMER", createdAt: { gte: since } },
+      select: { id: true, conversationId: true, content: true, createdAt: true },
+      orderBy: { createdAt: "asc" },
+      take: 1000,
+    });
+    result.scanned = rows.length;
+    if (rows.length === 0) return result;
+
+    // 2. Hoi thoai -> khach + kenh; khach -> ten; kenh -> loai (Facebook/Zalo).
+    const convIds = [...new Set(rows.map((r) => r.conversationId))];
+    const convs = await prisma.conversation.findMany({
+      where: { id: { in: convIds } },
+      select: { id: true, customerId: true, channelId: true },
+    });
+    const convMap = new Map(convs.map((c) => [c.id, c]));
+    const custIds = [...new Set(convs.map((c) => c.customerId))];
+    const custs = await prisma.customer.findMany({
+      where: { id: { in: custIds } },
+      select: { id: true, name: true },
+    });
+    const custMap = new Map(custs.map((c) => [c.id, c]));
+    const chanIds = [...new Set(convs.map((c) => c.channelId))];
+    const chans = await prisma.channel.findMany({
+      where: { id: { in: chanIds } },
+      select: { id: true, type: true },
+    });
+    const chanMap = new Map(chans.map((c) => [c.id, c]));
+
+    // 3. Duyet tin, moi khach chi thu 1 lan / luot quet.
+    const handled = new Set<string>();
+    for (const row of rows) {
+      if (!row.content) continue;
+      // Bo hoi thoai binh luan (giong hook: khong tu tao don tu binh luan).
+      if (row.conversationId.startsWith("fb_comment_")) continue;
+      const conv = convMap.get(row.conversationId);
+      if (!conv) continue;
+      if (handled.has(conv.customerId)) continue;
+      const phones = extractPhonesFromText(row.content);
+      if (phones.length === 0) continue;
+      result.candidates++;
+      handled.add(conv.customerId);
+
+      const customer = custMap.get(conv.customerId);
+      const chan = chanMap.get(conv.channelId);
+      const isZalo = chan?.type === "ZALO_PERSONAL";
+      const autoRes = await maybeCreateOrderFromPhone({
+        customerId: conv.customerId,
+        customerName: customer?.name || "",
+        phoneRaw: phones[0],
+        conversationId: row.conversationId,
+        channelId: conv.channelId,
+        pageId:
+          !isZalo && conv.channelId.startsWith("fb_")
+            ? conv.channelId.slice(3)
+            : undefined,
+        messageCreatedAt: row.createdAt,
+        source: isZalo ? "zalo" : "facebook",
+      });
+      if (autoRes.created && autoRes.orderCode) {
+        result.created++;
+        result.createdOrders.push({ orderCode: autoRes.orderCode, customerId: conv.customerId });
+        console.log(
+          `[auto-order] quet lai: da tao don ${autoRes.orderCode} cho khach ${conv.customerId} (tin gui luc ${row.createdAt.toISOString()})`
+        );
+      } else {
+        result.skipped++;
+      }
+    }
+
+    console.log(
+      `[auto-order] quet lai xong: quet ${result.scanned} tin, ${result.candidates} khach co SDT, tao ${result.created} don, bo qua ${result.skipped}`
+    );
+    return result;
+  } catch (err) {
+    console.error("[auto-order] quet lai loi:", err);
+    return result;
+  }
+}
+
+/**
+ * Chay quet lai toi da 1 lan moi RECONCILE_INTERVAL_MS (15 phut) — dung
+ * cho duong poll nen (goi lien tuc). Tra ve null neu chua toi luot.
+ * Cron endpoint goi thang reconcileMissingAutoOrders() (khong gioi han).
+ */
+export async function maybeReconcileMissingAutoOrders(): Promise<ReconcileResult | null> {
+  try {
+    const prisma = getPrisma();
+    const row = await prisma.appConfig.findUnique({ where: { key: RECONCILE_LAST_RUN_KEY } });
+    const last = row?.value ? new Date(row.value).getTime() : 0;
+    if (Date.now() - last < RECONCILE_INTERVAL_MS) return null;
+    // Ghi moc truoc (claim luot chay) de 2 poll song song khong quet chong.
+    await prisma.appConfig.upsert({
+      where: { key: RECONCILE_LAST_RUN_KEY },
+      update: { value: new Date().toISOString() },
+      create: { key: RECONCILE_LAST_RUN_KEY, value: new Date().toISOString() },
+    });
+    return await reconcileMissingAutoOrders();
+  } catch (err) {
+    console.error("[auto-order] quet lai (poll) loi:", err);
+    return null;
   }
 }
