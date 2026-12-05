@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { reconcileMissingAutoOrders } from "@/lib/autoOrderFromPhone";
+import { fastSyncLatestConversations } from "@/lib/realConversationsStore";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,14 @@ export const dynamic = "force-dynamic";
  * Quet lai tin khach 48h qua co SDT ma chua co don mo -> tao don bu
  * (luoi an toan cho tu tao don). Goi boi Vercel Cron (hang ngay, xem
  * vercel.json) va co the goi tay de kiem tra.
+ *
+ * Tu 05/12 (vu Dieu Tram): truoc khi quet bu, chay dong bo hoi thoai
+ * theo moc thoi gian (fastSyncLatestConversations) de keo tin moi tu
+ * Graph ve kho — vi dong bo tu dong o route conversations chi chay khi
+ * frontend mo app (poll), nen neu anh khong mo app thi tin moi khong
+ * ve kho du webhook day thang co chay. Cron nay chay phia server nen
+ * khong phu thuoc viec anh mo app; dong bo xong moi quet bu tao don.
+ * Dong bo loi thi van quet bu tren du lieu hien co (khong hong cron).
  *
  * Xac thuc: neu dat CRON_SECRET tren Vercel thi request phai co
  * Authorization: Bearer <CRON_SECRET> hoac user-agent cua Vercel Cron;
@@ -30,6 +39,14 @@ export async function GET(req: NextRequest) {
     );
   }
   try {
+    // Dong bo tin moi tu Graph truoc (luoi an toan phia server, xem ghi
+    // chu o tren): keo moi hoi thoai co tin moi ke tu lan truoc ve kho.
+    // Loi dong bo thi van quet bu tren du lieu hien co.
+    try {
+      await fastSyncLatestConversations();
+    } catch (syncErr) {
+      console.warn("[cron reconcile-auto-orders] dong bo truoc khi quet loi:", syncErr);
+    }
     const result = await reconcileMissingAutoOrders();
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
