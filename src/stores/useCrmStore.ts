@@ -113,7 +113,7 @@ interface CrmStore {
   // Tai tin cua 1 hoi thoai khi bam mo (initial load chi co tin cua hoi
   // thoai moi nhat). Khong co ham nay, hoi thoai cu mo len se trong rong.
   fetchConversationMessages: (conversationId: string) => Promise<void>;
-  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[]) => void;
+  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asOrderUpdate?: boolean }) => void;
   toggleMessageReaction: (conversationId: string, messageId: string, emoji: string) => void;
 
   // Quick Replies (Mẫu trả lời nhanh gõ / như Pancake)
@@ -962,7 +962,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   messages: {},
-  sendMessage: (conversationId, content, attachments) => {
+  sendMessage: (conversationId, content, attachments, options) => {
     if (!content.trim() && (!attachments || attachments.length === 0)) return;
 
     const phones = extractPhonesFromText(content);
@@ -1037,6 +1037,9 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             channelId: currentConv?.channelId,
             text: content.trim(),
             attachments: attachments && attachments.length > 0 ? attachments : undefined,
+            // Gui dang cap nhat don hang (Message Tag): chi khi nguoi dung
+            // bat nut o hop thu; mac dinh gui dang tra loi thuong (RESPONSE).
+            asOrderUpdate: options?.asOrderUpdate === true ? true : undefined,
           }),
         })
           .then(async (res) => {
