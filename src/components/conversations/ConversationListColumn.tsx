@@ -452,6 +452,16 @@ export function ConversationListColumn({
           >
             <Rows3 className="w-5 h-5" />
           </button>
+          <button
+            type="button"
+            onClick={handleSyncMeta}
+            disabled={isSyncingFacebook}
+            aria-label="Đồng bộ tin nhắn"
+            title="Đồng bộ tin nhắn"
+            className="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center bg-[#F5F5F7] text-[#424245] active:scale-95 cursor-pointer transition-colors disabled:opacity-60"
+          >
+            <RefreshCw className={`w-5 h-5 ${isSyncingFacebook ? "animate-spin" : ""}`} />
+          </button>
         </div>
 
         {mobileFiltersOpen && <div className="px-2 pb-2">{filterPills}</div>}
