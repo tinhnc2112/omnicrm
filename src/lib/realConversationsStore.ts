@@ -1232,8 +1232,15 @@ const BACKFILL_DAYS = 5;
 const BACKFILL_PAGE_LIMIT = 25;
 const BACKFILL_TIME_BUDGET_MS = 40 * 1000;
 
-function encodeBackfillCursor(cursors: Record<string, string | null>): string | null {
-  const entries = Object.entries(cursors).filter(([, v]) => v);
+// Cursor: JSON { pageId: after | "START" } ma hoa base64url. "START" nghia
+// la Trang chua xong va lan sau bat dau tu dau trang (after=null). PHAI
+// dung sentinel chu khong dung null — null bi loc mat khi ma hoa nen
+// "chua xong" se bien thanh "da xong" (loi gap 05/12: dung giua trang 1
+// vi het thoi gian nhung van tra done=true).
+const BACKFILL_CURSOR_START = "START";
+
+function encodeBackfillCursor(cursors: Record<string, string>): string | null {
+  const entries = Object.entries(cursors);
   if (entries.length === 0) return null;
   return Buffer.from(JSON.stringify(Object.fromEntries(entries))).toString("base64url");
 }
@@ -1245,7 +1252,9 @@ function decodeBackfillCursor(cursor: string | null | undefined): Record<string,
     if (obj && typeof obj === "object" && !Array.isArray(obj)) {
       const out: Record<string, string | null> = {};
       for (const [k, v] of Object.entries(obj)) {
-        if (typeof k === "string" && (typeof v === "string" || v === null)) out[k] = v as string | null;
+        if (typeof k !== "string") continue;
+        if (v === BACKFILL_CURSOR_START || v === null) out[k] = null;
+        else if (typeof v === "string" && v) out[k] = v;
       }
       return out;
     }
@@ -1293,14 +1302,16 @@ export async function backfillConversationsPage(
 
   const cursors = decodeBackfillCursor(cursor);
   // Chi giu Trang chua xong; Trang xong se khong co trong map nay.
-  const remaining: Record<string, string | null> = {};
+  // Gia tri la after-cursor, hoac "START" neu Trang chua xong va lan sau
+  // bat dau tu dau trang (after=null).
+  const remaining: Record<string, string> = {};
 
   for (const page of pagesToSync) {
     const after: string | null = cursors[page.pageId] ?? null;
 
     // Het ngan sach truoc khi toi Trang nay -> giu nguyen cursor de lan sau.
     if (Date.now() - startedAt > BACKFILL_TIME_BUDGET_MS - 5000) {
-      remaining[page.pageId] = after;
+      remaining[page.pageId] = after ?? BACKFILL_CURSOR_START;
       continue;
     }
 
@@ -1347,7 +1358,7 @@ export async function backfillConversationsPage(
           if (stopReason === "ok") stopReason = "cutoff";
         } else if (stoppedMidPage) {
           // Dung giua trang: lay lai trang nay tu dau lan sau (merge upsert).
-          remaining[page.pageId] = after;
+          remaining[page.pageId] = after ?? BACKFILL_CURSOR_START;
         } else if (nextAfter) {
           remaining[page.pageId] = nextAfter;
           stopReason = "more-pages";
@@ -1364,13 +1375,13 @@ export async function backfillConversationsPage(
     } catch (err) {
       console.error("[backfill] loi lay trang hoi thoai:", page.pageId, err);
       // Thu lai trang nay lan sau.
-      remaining[page.pageId] = after;
+      remaining[page.pageId] = after ?? BACKFILL_CURSOR_START;
       const dbg = result.debug!.pages[result.debug!.pages.length - 1];
       if (dbg) dbg.stopReason = "error";
     }
 
     if (!finished && !(page.pageId in remaining)) {
-      remaining[page.pageId] = after;
+      remaining[page.pageId] = after ?? BACKFILL_CURSOR_START;
     }
   }
 
