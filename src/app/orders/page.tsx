@@ -1557,6 +1557,63 @@ export default function OrdersPage() {
         >
           <Search className="w-6 h-6" />
         </button>
+        <HoverDropdownMenu
+          trigger={
+            <button
+              type="button"
+              aria-label="Lọc theo ngày"
+              title={`Lọc theo ngày: ${timeRangeLabel}`}
+              className="w-10 h-10 flex items-center justify-center text-foreground relative"
+            >
+              <Calendar className="w-6 h-6" />
+              {timeRange !== "ALL" && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#0071E3]" />
+              )}
+            </button>
+          }
+          align="end"
+          contentClassName="w-64"
+        >
+          {TIME_RANGE_OPTIONS.map((opt) => (
+            <DropdownMenuItem
+              key={opt.key}
+              onSelect={() => setTimeRange(opt.key)}
+              className={`cursor-pointer justify-between ${
+                timeRange === opt.key ? "font-medium" : ""
+              }`}
+            >
+              <span>{opt.label}</span>
+              {timeRange === opt.key && <Check />}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <div className="px-2 pb-2 pt-1 space-y-2">
+            <div className="px-1 text-[11px] font-medium text-muted-foreground">Tùy chọn khoảng ngày</div>
+            <div className="flex items-center space-x-2 px-1">
+              <Input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="h-8 min-w-0 flex-1 text-xs"
+              />
+              <span className="text-muted-foreground shrink-0">→</span>
+              <Input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="h-8 min-w-0 flex-1 text-xs"
+              />
+            </div>
+            <DropdownMenuItem
+              onSelect={() => {
+                if (startDate || endDate) setTimeRange("CUSTOM");
+              }}
+              className="cursor-pointer justify-center rounded-md bg-primary font-medium text-primary-foreground focus:bg-primary/90 focus:text-primary-foreground"
+            >
+              Áp dụng
+            </DropdownMenuItem>
+          </div>
+        </HoverDropdownMenu>
       </div>
       {/* MOBILE: o tim chi hien khi bam icon kinh lup o header. */}
       {mobileSearchOpen && (
