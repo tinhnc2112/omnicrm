@@ -96,6 +96,11 @@ export function ChatMiddleColumn({
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+  // Gui tin dang cap nhat don hang (Message Tag POST_PURCHASE_UPDATE):
+  // Meta cho phep gui ca khi qua cua so 24h. Mac dinh TAT; chi bat khi
+  // tin nay that su la bao trang thai don hang (khong dung cho quang
+  // cao/chat thuong). Tu tat sau moi lan gui de tranh dung nham.
+  const [sendAsOrderUpdate, setSendAsOrderUpdate] = useState(false);
 
   // Trạng thái trả lời nhanh gõ / như Pancake
   const [slashQuery, setSlashQuery] = useState("");
@@ -343,10 +348,12 @@ export function ChatMiddleColumn({
 
   const handleSend = () => {
     if (!inputContent.trim() && pendingAttachments.length === 0) return;
-    sendMessage(activeConv.id, inputContent, pendingAttachments);
+    sendMessage(activeConv.id, inputContent, pendingAttachments, { asOrderUpdate: sendAsOrderUpdate });
     setInputContent("");
     setPendingAttachments([]);
     setIsEmojiOpen(false);
+    // Tu tat nut cap nhat don hang sau moi lan gui (tranh dung nham cho tin sau).
+    if (sendAsOrderUpdate) setSendAsOrderUpdate(false);
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -1165,6 +1172,27 @@ export function ChatMiddleColumn({
             e.target.value = "";
           }}
         />
+
+        {/* Goi tin dang cap nhat don hang (Message Tag POST_PURCHASE_UPDATE):
+            chi bat khi tin nay la bao trang thai don hang — gui duoc ca khi
+            khach da im qua 24h. Khong dung cho quang cao hay chat thuong
+            (Meta cam, co the khoa quyen gui tin). Mac dinh tat. */}
+        <div className="flex items-center gap-2 pb-2">
+          <label className="flex items-center gap-1.5 cursor-pointer select-none shrink-0">
+            <input
+              type="checkbox"
+              checked={sendAsOrderUpdate}
+              onChange={(e) => setSendAsOrderUpdate(e.target.checked)}
+              className="w-4 h-4 accent-[#0071E3] cursor-pointer"
+            />
+            <span className={`text-xs ${sendAsOrderUpdate ? "text-[#0071E3] font-medium" : "text-[#424245]"}`}>
+              Gửi dạng cập nhật đơn hàng
+            </span>
+          </label>
+          <span className="text-[11px] text-[#6E6E73] truncate" title="Chỉ dùng cho tin báo trạng thái đơn hàng (đã xác nhận / đang giao / đã giao). Gửi được cả khi khách đã im quá 24h. Không dùng cho quảng cáo hay chat thường.">
+            Chỉ dùng cho tin báo đơn hàng — gửi được cả khi quá 24h
+          </span>
+        </div>
 
         <div className="flex items-end space-x-1.5">
           {/* Nut "+" tron xam kieu Pancake (chi mobile): dinh kem tep */}
