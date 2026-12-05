@@ -238,6 +238,20 @@ type SpxJourneyInfo = {
 const JOURNEY_TRACKABLE_STATUSES: OrderStatus[] = ["WAITING_SHIPPER", "SHIPPED", "DELIVERED"];
 const JOURNEY_AUTOFETCH_MAX = 10;
 const JOURNEY_AUTOFETCH_GAP_MS = 500;
+// Tra hanh trinh loi thi tu thu lai sau 15 phut (khi danh sach don doi) thay
+// vi danh dau da tra xong vinh vien — truoc day mo trang 1 lan gap loi la
+// cot Hanh trinh ket o du lieu cu ca phien (vu cookie SPX het han 05/12).
+const JOURNEY_RETRY_AFTER_MS = 15 * 60 * 1000;
+
+// Rut gon loi tra hanh trinh de hien trong o hep 167px: het han cookie thi
+// noi thang nguyen nhan + cach xu ly, cac loi khac giu nguyen van.
+function shortJourneyError(err?: string): string {
+  const e = (err || "").trim();
+  if (!e) return "";
+  if (/hết hạn|het han|401|403|10010|cookie/i.test(e)) return "Phiên SPX hết hạn — cần cập nhật cookie";
+  if (/không tìm thấy|khong tim thay|1000/i.test(e)) return "SPX không tìm thấy vận đơn này";
+  return e;
+}
 
 // Định dạng giờ mốc hành trình: "02/12 21:51".
 // LƯU Ý: actual_time của SPX là timestamp "giờ treo tường" — phần giờ UTC
@@ -495,22 +509,27 @@ export default function OrdersPage() {
   const [printOrders, setPrintOrders] = useState<Order[] | null>(null);
   const printOrdersRef = useRef<Order[]>([]);
 
-  // Hành trình SPX: mốc mới nhất theo mã vận đơn (lấy 1 lần khi mở trang).
+  // Hành trình SPX: mốc mới nhất theo mã vận đơn (lấy khi mở trang; tra lỗi
+  // thì tự thử lại sau 15 phút thay vì kẹt ở dữ liệu cũ cả phiên).
   const [journeyByOrder, setJourneyByOrder] = useState<Record<string, SpxJourneyInfo>>({});
   const [journeyLoadingIds, setJourneyLoadingIds] = useState<Record<string, boolean>>({});
   // Sao chep ma van don: id don vua copy (hien tick xanh trong 2 giay).
   const [copiedTrackingId, setCopiedTrackingId] = useState<string | null>(null);
   const journeyFetchingRef = useRef<Set<string>>(new Set());
   const journeyFetchedIdsRef = useRef<Set<string>>(new Set());
+  // Mốc tra lỗi gần nhất theo đơn (để tự thử lại sau JOURNEY_RETRY_AFTER_MS).
+  const journeyFailedAtRef = useRef<Map<string, number>>(new Map());
 
   // Tra hành trình SPX cho 1 đơn. Route track bắt buộc có orderId (để tìm
   // đơn + lưu spxStatusText mới vào DB); trackingNo lấy từ mã vận đơn của đơn.
+  // Chỉ đánh dấu "đã tra" khi tra THÀNH CÔNG — tra lỗi thì ghi mốc lỗi để
+  // hiệu ứng tự tra thử lại sau 15 phút (trước đây đánh dấu ngay từ đầu nên
+  // lỗi 1 lần là không bao giờ tự tra lại trong phiên).
   const fetchOrderJourney = useCallback(async (order: Order) => {
     const trackingNo = (order.carrierTrackingCode || "").trim();
     if (!trackingNo) return;
     if (journeyFetchingRef.current.has(order.id)) return;
     journeyFetchingRef.current.add(order.id);
-    journeyFetchedIdsRef.current.add(order.id);
     setJourneyLoadingIds((m) => ({ ...m, [order.id]: true }));
     try {
       const res = await fetch("/api/spx", {
@@ -522,17 +541,22 @@ export default function OrdersPage() {
       if (!j.success) throw new Error(j.error || "SPX báo lỗi");
       const events = normalizeJourneyEvents(j.data);
       if (events.length === 0) {
+        journeyFailedAtRef.current.set(order.id, Date.now());
         setJourneyByOrder((m) => ({
           ...m,
           [order.id]: { latest: { desc: "", time: "" }, events: [], fetchedAt: Date.now(), error: "SPX chưa trả mốc hành trình" },
         }));
         return;
       }
+      journeyFetchedIdsRef.current.add(order.id);
+      journeyFailedAtRef.current.delete(order.id);
       setJourneyByOrder((m) => ({
         ...m,
         [order.id]: { latest: events[0], events, fetchedAt: Date.now() },
       }));
     } catch (err: any) {
+      journeyFailedAtRef.current.set(order.id, Date.now());
+      journeyFetchedIdsRef.current.delete(order.id);
       setJourneyByOrder((m) => ({
         ...m,
         [order.id]: { latest: { desc: "", time: "" }, events: [], fetchedAt: Date.now(), error: err?.message || "Không tra được hành trình" },
@@ -548,7 +572,8 @@ export default function OrdersPage() {
   }, []);
 
   // Tự tra hành trình SPX cho các đơn có mã vận đơn khi danh sách đơn tải
-  // xong (mỗi đơn chỉ tra 1 lần; đơn mới xuất hiện sau cũng được tra).
+  // xong (đơn tra thành công chỉ tra 1 lần/phiên; đơn tra lỗi tự thử lại
+  // sau 15 phút; đơn mới xuất hiện sau cũng được tra).
   // Gọi nối tiếp, cách nhau 500ms để khỏi dồn dập SPX; tối đa 10 đơn/lượt.
   useEffect(() => {
     if (!orders || orders.length === 0) return;
@@ -560,7 +585,11 @@ export default function OrdersPage() {
           (o.carrierTrackingCode || "").trim().toUpperCase().startsWith("SPX")
       )
       .filter((o) => JOURNEY_TRACKABLE_STATUSES.includes(o.status))
-      .filter((o) => !journeyFetchedIdsRef.current.has(o.id))
+      .filter(
+        (o) =>
+          !journeyFetchedIdsRef.current.has(o.id) &&
+          Date.now() - (journeyFailedAtRef.current.get(o.id) || 0) > JOURNEY_RETRY_AFTER_MS
+      )
       .slice(0, JOURNEY_AUTOFETCH_MAX);
     if (targets.length === 0) return;
     let cancelled = false;
@@ -2125,7 +2154,7 @@ export default function OrdersPage() {
                 const journeyTooltip = journeyLatest
                   ? [`Mã vận đơn: ${journeyTracking}`, ...journeyInfo.events.map((e) => `${formatJourneyTime(e.time)} — ${e.desc}`)].join("\n")
                   : journeyLine1
-                    ? `${journeyLine1} — ${journeyStageLabel}${o.spxStatusText ? ` — ${o.spxStatusText}` : ""}`
+                    ? `${journeyLine1} — ${journeyStageLabel}${o.spxStatusText ? ` — ${o.spxStatusText}` : ""}${journeyInfo?.error ? ` — Lỗi tra cứu: ${journeyInfo.error}` : ""}`
                     : `Chưa đẩy ĐVVC — ${journeyStageLabel}`;
                 const journeyRefreshBtn = journeyTracking ? (
                   <button
@@ -2208,7 +2237,9 @@ export default function OrdersPage() {
 
                     {/* Hanh trinh: moc SPX moi nhat (mo ta + gio) neu tra duoc;
                         chua co ma van don thi "Chưa đẩy ĐVVC". Di chuot xem
-                        du cac moc; nut xoay tai lai hanh trinh tu SPX. */}
+                        du cac moc; nut xoay tai lai hanh trinh tu SPX. Tra loi
+                        thi hien loi do chu (vd het han cookie) thay vi lang le
+                        giu du lieu cu — vu cookie SPX het han 05/12. */}
                     <TableCell className="px-2 py-1.5">
                       <div className="min-w-0" title={journeyTooltip}>
                         {journeyLatest ? (
@@ -2231,9 +2262,13 @@ export default function OrdersPage() {
                                 <span className="text-muted-foreground">Chưa đẩy ĐVVC</span>
                               )}
                             </span>
-                            {o.spxStatusText || journeyRefreshBtn ? (
+                            {journeyInfo?.error || o.spxStatusText || journeyRefreshBtn ? (
                               <span className="flex items-center gap-1 text-[11px] leading-4 text-muted-foreground">
-                                {o.spxStatusText ? (
+                                {journeyInfo?.error ? (
+                                  <span className="truncate text-red-600" title={journeyInfo.error}>
+                                    {shortJourneyError(journeyInfo.error)}
+                                  </span>
+                                ) : o.spxStatusText ? (
                                   <span className="truncate">{o.spxStatusText}</span>
                                 ) : null}
                                 {journeyRefreshBtn}
@@ -3782,3 +3817,4 @@ export default function OrdersPage() {
     </div>
   );
 }
+
