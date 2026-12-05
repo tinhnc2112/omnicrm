@@ -54,6 +54,43 @@ export class MetaFacebookClient {
   }
 
   /**
+   * 1a. Gửi tin cập nhật đơn hàng qua Message Tag POST_PURCHASE_UPDATE.
+   * Meta cho phép loại tin này cả khi đã quá cửa sổ 24h (tin RESPONSE
+   * thường sẽ bị lỗi #10). CHỈ dùng cho tin báo trạng thái đơn hàng thật
+   * (đã xác nhận / đang chuẩn bị / đang giao / đã giao). TUYỆT ĐỐI không
+   * dùng cho quảng cáo, chào hàng hay chat thường — Meta có thể phạt hoặc
+   * khóa quyền gửi tin của app.
+   * POST https://graph.facebook.com/v21.0/me/messages?access_token=...
+   */
+  async sendOrderUpdateMessage(
+    pageAccessToken: string,
+    recipientPsid: string,
+    text: string
+  ): Promise<MetaSendResponse> {
+    const url = `${this.baseUrl}/${this.apiVersion}/me/messages?access_token=${pageAccessToken}`;
+
+    const payload = {
+      recipient: { id: recipientPsid },
+      messaging_type: "MESSAGE_TAG",
+      tag: "POST_PURCHASE_UPDATE",
+      message: { text: text.trim() },
+    };
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Lỗi gửi tin cập nhật đơn hàng qua Meta Graph API");
+    }
+
+    return data;
+  }
+
+  /**
    * 1b. Gửi file đính kèm / hình ảnh qua Messenger
    */
   async sendAttachment(
