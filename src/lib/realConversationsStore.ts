@@ -616,6 +616,20 @@ export async function handleIncomingWebhookMessage(event: {
     }
   }
 
+  // Ghi moc "tin ve qua webhook push" (AppConfig) de endpoint
+  // /api/cron/webhook-health kiem tra sang hom sau xem Meta co day
+  // tin thang ve app hay khong. Chi ghi vet, khong bao gio nem loi
+  // (neu ghi moc that bai thi tin nhan van xu ly xong o tren).
+  try {
+    await prisma.appConfig.upsert({
+      where: { key: "fb_webhook_last_push_at" },
+      create: { key: "fb_webhook_last_push_at", value: new Date().toISOString() },
+      update: { value: new Date().toISOString() },
+    });
+  } catch {
+    // Bo qua.
+  }
+
   return { conversationId, customerId, messageId: newMessage.id };
 }
 
