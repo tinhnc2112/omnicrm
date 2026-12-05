@@ -210,7 +210,7 @@ export class MetaFacebookClient {
    * POST https://graph.facebook.com/v21.0/{page_id}/subscribed_apps
    */
   async subscribePageToWebhook(pageId: string, pageAccessToken: string) {
-    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_reads&access_token=${pageAccessToken}`;
+    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_reads,message_echoes&access_token=${pageAccessToken}`;
 
     const res = await fetch(url, { method: "POST" });
     const data = await res.json();
