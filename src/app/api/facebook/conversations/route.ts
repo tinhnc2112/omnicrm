@@ -76,24 +76,33 @@ export async function GET(req: NextRequest) {
     // khong dua tin moi ve.)
     pullWorkerMessages().catch(() => {});
 
-    // Quet Graph API nhe (5 hoi thoai moi nhat moi Trang) khi kho lau chua
-    // quet — KE CA trong luot poll tu dong 5s. Vi webhook ngung nen poll
-    // la duong duy nhat dua tin moi ve kho ma khong can bam Dong bo tay.
-    // Chi chay toi da 1 lan moi POLL_SYNC_COOLDOWN_MS (2 phut) nho moc
+    // Quet Graph API theo moc thoi gian (watermark) khi kho lau chua quet
+    // — KE CA trong luot poll tu dong 5s. Vi webhook ngung nen poll la
+    // duong duy nhat dua tin moi ve kho ma khong can bam Dong bo tay.
+    // Moi lan quet hop nhat MOI hoi thoai co tin moi ke tu lan truoc
+    // (khong chi top-5) nho moc fb_poll_watermark_<pageId>; chi chay toi
+    // da 1 lan moi POLL_SYNC_COOLDOWN_MS (2 phut) nho moc
     // fb_last_synced_at (duoc cap nhat sau moi lan quet Graph, ke ca Dong
-    // bo tay); moi lan chi 1 lenh Graph/Trang ~ 60 lenh/gio — nhe hon
-    // nhieu so voi poll cu 1.440 lenh/gio. Tin moi ve kho se hien o lan
-    // poll delta sau (<=5s, nho lookback 15 phut cua getConversationsDelta).
+    // bo tay). Tin moi ve kho se hien o lan poll delta sau (<=5s, nho
+    // lookback 15 phut cua getConversationsDelta). Dong bo tay (sync=true)
+    // thi doi xong de tra du lieu moi; poll tu dong thi chay nen khong
+    // chan response.
     const POLL_SYNC_COOLDOWN_MS = 2 * 60 * 1000;
     const lastSyncedAt = await getLastSyncedAtMs();
     const isStale = !lastSyncedAt || Date.now() - lastSyncedAt > POLL_SYNC_COOLDOWN_MS;
     const canSync = (config.pageAccessToken && config.pageId) || connectedPages.length > 0;
 
     if (canSync && (forceSync || isStale)) {
-      try {
-        await fastSyncLatestConversations(5);
-      } catch (syncErr) {
-        console.warn("Background fast sync failed, using cached store:", syncErr);
+      if (forceSync) {
+        try {
+          await fastSyncLatestConversations();
+        } catch (syncErr) {
+          console.warn("Background fast sync failed, using cached store:", syncErr);
+        }
+      } else {
+        fastSyncLatestConversations().catch((syncErr) =>
+          console.warn("Background fast sync failed, using cached store:", syncErr)
+        );
       }
     }
     // Dong bo binh luan nhe (chi khi cooldown rieng 10 phut troi qua):
