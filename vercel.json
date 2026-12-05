@@ -1,1 +1,1 @@
-{"crons":[{"path":"/api/cron/reconcile-auto-orders","schedule":"0 0 * * *"}]}
+{"crons":[{"path":"/api/cron/reconcile-auto-orders","schedule":"0 0 * * *"},{"path":"/api/cron/webhook-health","schedule":"0 0 * * *"}]}
