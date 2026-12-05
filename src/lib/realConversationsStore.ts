@@ -782,8 +782,9 @@ async function mergeRawConversation(
       },
       update: {},
     });
-    await prisma.conversation.create({
-      data: {
+    await prisma.conversation.upsert({
+      where: { id: conversationId },
+      create: {
         id: conversationId,
         channelId: `fb_${page.pageId}`,
         customerId,
@@ -796,6 +797,7 @@ async function mergeRawConversation(
         hasOrder: false,
         isAiAgentActive: false,
       },
+      update: {},
     });
     createdConvHere = true;
   }
