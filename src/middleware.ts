@@ -10,8 +10,11 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 //   CRON_SECRET trong route (xem src/app/api/cron/reconcile-auto-orders/route.ts)
 // - /api/cron/backfill-conversations: backfill hoi thoai 5 ngay, tu xac thuc
 //   bang CRON_SECRET trong route (xem src/app/api/cron/backfill-conversations/route.ts)
+// - /api/cron/resubscribe-webhook: dang ky lai Trang nhan webhook Meta,
+//   tu xac thuc bang CRON_SECRET trong route
+//   (xem src/app/api/cron/resubscribe-webhook/route.ts)
 // Tat ca page va route API con lai deu doi phien dang nhap hop le.
-const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations"]);
+const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
 // Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
