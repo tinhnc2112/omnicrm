@@ -24,8 +24,11 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 //   trinh SPX that (vi sao cot Hanh trinh khong cap nhat), tu xac thuc bang
 //   CRON_SECRET trong route
 //   (xem src/app/api/cron/spx-tracking-health/route.ts)
+// - /api/cron/spx-tracking-refresh: lam moi hanh trinh SPX hang ngay cho don
+//   dang van chuyen, tu xac thuc bang CRON_SECRET trong route
+//   (xem src/app/api/cron/spx-tracking-refresh/route.ts)
 // Tat ca page va route API con lai deu doi phien dang nhap hop le.
-const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health"]);
+const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
 // Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
