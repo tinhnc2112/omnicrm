@@ -5,7 +5,7 @@
 // createdAt tong hop tu luc import (thu tu dung nho seq).
 import { Conversation, Customer, Message, MessageAttachment, TelecomCarrier } from "@/types";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "./vietnameseAddressParser";
-import { maybeCreateOrderFromPhone } from "./autoOrderFromPhone";
+import { maybeCreateOrderFromPhone, resolvePhoneCustomer } from "./autoOrderFromPhone";
 import { metaClient } from "./metaFacebookClient";
 import { getFbWebhookConfig, getAllConnectedPages } from "./webhookConfig";
 import { getPrisma } from "./prisma";
@@ -1363,6 +1363,32 @@ async function mergePostComments(
     }
     insertedNew++;
     if (!isFromPage) newCustomerCount++;
+    // Tu tao don khi khach de SDT trong binh luan (moi SDT 1 don rieng,
+    // khach rieng theo SDT — khong dung khach bai viet chung).
+    if (!isFromPage && phones.length > 0) {
+      const resolved = await resolvePhoneCustomer(phones[0]);
+      if (resolved) {
+        const autoRes = await maybeCreateOrderFromPhone({
+          customerId: resolved.customerId,
+          customerName: resolved.customerName,
+          phoneRaw: phones[0],
+          conversationId,
+          pageId: page.pageId,
+          pageName: page.pageName,
+          messageCreatedAt: createdAt,
+          source: "facebook",
+          internalNote: "Tự tạo khi khách để SĐT trong bình luận bài viết — cần xác nhận tên khách",
+        });
+        if (!autoRes.created && autoRes.reason) {
+          if (autoRes.reason === "old-message") {
+            const delayMin = Math.round((Date.now() - createdAt.getTime()) / 60000);
+            console.log(`[auto-order] bo qua binh luan cu: khach ${resolved.customerId}, gui luc ${createdAt.toISOString()}, xu ly luc ${new Date().toISOString()}, tre ${delayMin} phut`);
+          } else {
+            console.log(`[auto-order] khong tao don tu binh luan ${msgId}: ${autoRes.reason}`);
+          }
+        }
+      }
+    }
   }
   if (firstPhone && !customer.phone) {
     customer = await prisma.customer.update({
