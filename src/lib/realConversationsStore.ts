@@ -1201,6 +1201,161 @@ export async function syncConversationsFromMeta(
 }
 
 // ---------------------------------------------------------------------------
+// BACKFILL HOI THOAI 5 NGAY (05/12, theo yeu cau cua anh)
+// ---------------------------------------------------------------------------
+// Poll chi dong bo 5 hoi thoai moi nhat/lan nen hoi thoai roi khoi top-5
+// khong bao gio duoc keo ve — tin nhan SDT trong do khong di qua hook tu
+// tao don, va luoi quet lai (chi quet DB) cung khong thay. Backfill nay
+// phan trang qua toan bo hoi thoai cua Trang (moi nhat truoc), dung lai khi
+// gap hoi thoai cu hon 5 ngay, va hop nhat bang mergeRawConversation giong
+// het poll (ke ca hook tu tao don — hook tu chan tin cu hon 48 gio nen
+// backfill khong sinh don tu tin lich su cu).
+//
+// Moi lan goi chi xu ly 1 trang/Trang (25 hoi thoai) trong ngan sach thoi
+// gian ~40 giay (gioi han serverless Vercel), tra ve cursor de lan goi sau
+// tiep tuc. Cursor la JSON { pageId: after } ma hoa base64url (mo, chi luu
+// vi tri phan trang, khong chua bi mat).
+
+export interface BackfillConversationsResult {
+  done: boolean;
+  nextCursor: string | null;
+  processedConversations: number;
+  scannedMessages: number;
+  createdOrders: number;
+}
+
+const BACKFILL_DAYS = 5;
+const BACKFILL_PAGE_LIMIT = 25;
+const BACKFILL_TIME_BUDGET_MS = 40 * 1000;
+
+function encodeBackfillCursor(cursors: Record<string, string | null>): string | null {
+  const entries = Object.entries(cursors).filter(([, v]) => v);
+  if (entries.length === 0) return null;
+  return Buffer.from(JSON.stringify(Object.fromEntries(entries))).toString("base64url");
+}
+
+function decodeBackfillCursor(cursor: string | null | undefined): Record<string, string | null> {
+  if (!cursor) return {};
+  try {
+    const obj = JSON.parse(Buffer.from(cursor, "base64url").toString("utf-8"));
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+      const out: Record<string, string | null> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (typeof k === "string" && (typeof v === "string" || v === null)) out[k] = v as string | null;
+      }
+      return out;
+    }
+  } catch {
+    // Cursor hong -> bat dau lai tu dau (an toan: merge la upsert, hook chan trung).
+  }
+  return {};
+}
+
+export async function backfillConversationsPage(
+  cursor?: string | null
+): Promise<BackfillConversationsResult> {
+  const startedAt = Date.now();
+  const cutoff = new Date(Date.now() - BACKFILL_DAYS * 24 * 60 * 60 * 1000);
+  const prisma = getPrisma();
+  const config = await getFbWebhookConfig();
+  const allPages = (await getAllConnectedPages()).filter(
+    (p) => p.isActive && p.pageAccessToken && p.pageId
+  );
+  const pagesToSync =
+    allPages.length > 0
+      ? allPages
+      : config.pageAccessToken && config.pageId
+        ? [
+            {
+              pageId: config.pageId,
+              pageName: config.pageName || "Fanpage Facebook",
+              pageAccessToken: config.pageAccessToken,
+              pageAvatar: config.pageAvatar || "",
+              isActive: true,
+            },
+          ]
+        : [];
+
+  const result: BackfillConversationsResult = {
+    done: true,
+    nextCursor: null,
+    processedConversations: 0,
+    scannedMessages: 0,
+    createdOrders: 0,
+  };
+
+  if (pagesToSync.length === 0) return result;
+
+  const cursors = decodeBackfillCursor(cursor);
+  // Chi giu Trang chua xong; Trang xong se khong co trong map nay.
+  const remaining: Record<string, string | null> = {};
+
+  for (const page of pagesToSync) {
+    const after: string | null = cursors[page.pageId] ?? null;
+
+    // Het ngan sach truoc khi toi Trang nay -> giu nguyen cursor de lan sau.
+    if (Date.now() - startedAt > BACKFILL_TIME_BUDGET_MS - 5000) {
+      remaining[page.pageId] = after;
+      continue;
+    }
+
+    let finished = false;
+
+    try {
+      const { conversations, nextAfter } = await metaClient.getConversationsPage(
+        page.pageId,
+        page.pageAccessToken,
+        BACKFILL_PAGE_LIMIT,
+        after
+      );
+
+      if (conversations.length === 0) {
+        finished = true;
+      } else {
+        let stoppedMidPage = false;
+        for (const raw of conversations) {
+          if (Date.now() - startedAt > BACKFILL_TIME_BUDGET_MS - 3000) {
+            stoppedMidPage = true;
+            break;
+          }
+          const updatedAt = raw.updated_time ? new Date(raw.updated_time) : null;
+          if (updatedAt && updatedAt < cutoff) {
+            finished = true;
+            break;
+          }
+          await mergeRawConversation(prisma, page, raw);
+          result.processedConversations++;
+          result.scannedMessages += (raw.messages?.data || []).length;
+        }
+
+        if (finished) {
+          // Da gap hoi thoai cu hon 5 ngay (hoac het trang) -> Trang xong.
+        } else if (stoppedMidPage) {
+          // Dung giua trang: lay lai trang nay tu dau lan sau (merge upsert).
+          remaining[page.pageId] = after;
+        } else if (nextAfter) {
+          remaining[page.pageId] = nextAfter;
+        } else {
+          finished = true;
+        }
+      }
+    } catch (err) {
+      console.error("[backfill] loi lay trang hoi thoai:", page.pageId, err);
+      // Thu lai trang nay lan sau.
+      remaining[page.pageId] = after;
+    }
+
+    if (!finished && !(page.pageId in remaining)) {
+      remaining[page.pageId] = after;
+    }
+  }
+
+  result.nextCursor = encodeBackfillCursor(remaining);
+  result.done = result.nextCursor === null;
+  return result;
+}
+
+// ---------------------------------------------------------------------------
 // BINH LUAN FACEBOOK VAO HOP THU (03/12, theo yeu cau cua anh)
 // ---------------------------------------------------------------------------
 // Meta khong tra danh tinh nguoi binh luan (truong `from` vang voi token
