@@ -1068,14 +1068,81 @@ async function mergeRawConversation(
 }
 
 let inFlightSyncPromise: Promise<number> | null = null;
+// Moc bat dau cua lan dong bo dang chay (de phat hien promise ket do
+// serverless dong bang giua chung — xem isSyncInFlight).
+let inFlightSyncStartedAt = 0;
+// Qua thoi gian nay thi coi nhu lan dong bo cu da chet (bi dong bang),
+// cho phep lan moi chay thay vi doi mai 1 promise khong bao gio xong.
+const IN_FLIGHT_STALE_MS = 90 * 1000;
+
+function isSyncInFlight(): boolean {
+  if (!inFlightSyncPromise) return false;
+  if (Date.now() - inFlightSyncStartedAt < IN_FLIGHT_STALE_MS) return true;
+  // Promise cu ket qua lau — bo qua de lan moi chay lai.
+  inFlightSyncPromise = null;
+  return false;
+}
+
+function beginSync(promise: Promise<number>): Promise<number> {
+  inFlightSyncPromise = promise;
+  inFlightSyncStartedAt = Date.now();
+  return promise;
+}
+
+// ---------------------------------------------------------------------------
+// MOC DONG BO POLL (watermark) — 05/12
+// ---------------------------------------------------------------------------
+// Poll cu chi lay 5 hoi thoai moi nhat/lan: hoi thoai roi khoi top-5 khi
+// co 5 hoi thoai khac moi hon thi khong bao gio duoc keo ve, SDT trong do
+// khong di qua hook tu tao don — cung 1 ngay co khach len don, co khach
+// khong, chi vi thoi diem gui. Giai phap: moi Trang giu 1 moc thoi gian
+// (AppConfig fb_poll_watermark_<pageId>) = updated_time moi nhat da dong
+// bo xong; moi lan poll phan trang qua hoi thoai (moi nhat truoc) va hop
+// nhat tat ca hoi thoai co updated_time >= moc, dung lai khi gap hoi
+// thoai cu hon moc. Moc duoc luu tien trien sau moi trang (phong khi
+// serverless ngat giua chung) va chot o cuoi lan. Lan dau chua co moc:
+// lay tu tin moi nhat da co trong DB (khong quet lai lich su).
+const POLL_WATERMARK_PREFIX = "fb_poll_watermark_";
+const POLL_PAGE_LIMIT = 25;
+const POLL_TIME_BUDGET_MS = 40 * 1000;
+
+async function getPollWatermark(prisma: any, pageId: string): Promise<number> {
+  const row = await prisma.appConfig.findUnique({
+    where: { key: POLL_WATERMARK_PREFIX + pageId },
+  });
+  if (row?.value) {
+    const t = new Date(row.value).getTime();
+    if (!Number.isNaN(t) && t > 0) return t;
+  }
+  const agg = await prisma.conversation.aggregate({
+    _max: { lastMessageAt: true },
+    where: { channelId: `fb_${pageId}` },
+  });
+  const max = agg._max?.lastMessageAt ? new Date(agg._max.lastMessageAt).getTime() : 0;
+  return Number.isNaN(max) ? 0 : max;
+}
+
+async function setPollWatermark(prisma: any, pageId: string, ms: number): Promise<void> {
+  const value = new Date(ms).toISOString();
+  await prisma.appConfig.upsert({
+    where: { key: POLL_WATERMARK_PREFIX + pageId },
+    create: { key: POLL_WATERMARK_PREFIX + pageId, value },
+    update: { value },
+  });
+}
 
 /**
- * Dong bo sieu toc cac tin nhan va hoi thoai moi nhat (mac dinh 5 hoi thoai/trang).
- * Tra ve so hoi thoai da hop nhat. Route se doc lai delta tu Prisma sau khi goi.
+ * Dong bo poll theo moc thoi gian (watermark): hop nhat MOI hoi thoai co
+ * tin moi ke tu lan poll truoc, khong chi top-5. Tra ve so hoi thoai da
+ * xu ly (hop nhat day du hoac bo qua vi da xong). Route doc lai delta tu
+ * Prisma sau khi goi. maxPerPage la gioi han an toan so hoi thoai xu ly
+ * moi Trang moi lan (mac dinh 200); ngan sach thoi gian 40 giay/lan —
+ * het gio thi dung va luu moc de lan sau quet tiep tu do.
  */
-export async function fastSyncLatestConversations(limitPerSource = 5): Promise<number> {
-  if (inFlightSyncPromise) return inFlightSyncPromise;
-  inFlightSyncPromise = (async () => {
+export async function fastSyncLatestConversations(maxPerPage = 200): Promise<number> {
+  if (isSyncInFlight()) return inFlightSyncPromise!;
+  const promise = (async () => {
+    const startedAt = Date.now();
     const prisma = getPrisma();
     const config = await getFbWebhookConfig();
     const allPages = (await getAllConnectedPages()).filter(
@@ -1099,24 +1166,80 @@ export async function fastSyncLatestConversations(limitPerSource = 5): Promise<n
 
     let merged = 0;
     try {
-      const results = await Promise.allSettled(
-        pagesToSync.map(async (page) => {
-          const rawConversations = await metaClient.getConversations(
-            page.pageId,
-            page.pageAccessToken,
-            limitPerSource
-          );
-          return { page, rawConversations };
-        })
-      );
-      for (const res of results) {
-        if (res.status === "fulfilled" && res.value) {
-          const { page, rawConversations } = res.value;
-          for (const raw of rawConversations) {
-            await mergeRawConversation(prisma, page, raw);
-            merged++;
+      for (const page of pagesToSync) {
+        if (Date.now() - startedAt > POLL_TIME_BUDGET_MS - 5000) break;
+        const watermark = await getPollWatermark(prisma, page.pageId);
+        let after: string | null = null;
+        let newestSeen: number | null = null;
+        let lastMergedUpdated: number | null = null;
+        let reachedWatermark = false;
+        let processedThisPage = 0;
+
+        while (processedThisPage < maxPerPage) {
+          if (Date.now() - startedAt > POLL_TIME_BUDGET_MS - 3000) break;
+          let pageRes: { conversations: any[]; nextAfter: string | null };
+          try {
+            pageRes = await metaClient.getConversationsPage(
+              page.pageId,
+              page.pageAccessToken,
+              POLL_PAGE_LIMIT,
+              after
+            );
+          } catch (e) {
+            console.error("[poll-watermark] loi lay trang hoi thoai:", page.pageId, e);
+            break;
           }
+          const { conversations, nextAfter } = pageRes;
+          if (conversations.length === 0) {
+            reachedWatermark = true;
+            break;
+          }
+          let stoppedMidPage = false;
+          for (const raw of conversations) {
+            if (Date.now() - startedAt > POLL_TIME_BUDGET_MS - 3000) {
+              stoppedMidPage = true;
+              break;
+            }
+            const updatedMs = raw.updated_time ? new Date(raw.updated_time).getTime() : 0;
+            // Dung khi gap hoi thoai cu hon moc (cac hoi thoai sau con cu hon).
+            // Dung < (khong phai <=) de khong bo sot 2 hoi thoai cung
+            // updated_time den mili-giay.
+            if (updatedMs && updatedMs < watermark) {
+              reachedWatermark = true;
+              break;
+            }
+            if (newestSeen === null && updatedMs) newestSeen = updatedMs;
+            // Bo qua nhanh hoi thoai da hop nhat day du (khong lap lai).
+            if (await isConversationAlreadyMerged(prisma, page, raw)) {
+              if (updatedMs) lastMergedUpdated = updatedMs;
+              merged++;
+              processedThisPage++;
+              continue;
+            }
+            await mergeRawConversation(prisma, page, raw);
+            if (updatedMs) lastMergedUpdated = updatedMs;
+            merged++;
+            processedThisPage++;
+          }
+          // Luu moc tien trien sau moi trang (phong khi bi ngat giua chung).
+          if (lastMergedUpdated !== null) {
+            await setPollWatermark(prisma, page.pageId, lastMergedUpdated);
+          }
+          if (reachedWatermark || stoppedMidPage) break;
+          if (!nextAfter) {
+            reachedWatermark = true;
+            break;
+          }
+          after = nextAfter;
         }
+
+        // Moc cuoi lan: quet het toi moc cu -> moc = moi nhat thay trong
+        // lan nay; dung giua chung (het gio/gioi han) -> moc = hoi thoai
+        // hop nhat cuoi cung (lan sau quet tiep tu do, khong mat tin).
+        const newWatermark = reachedWatermark
+          ? (newestSeen ?? watermark)
+          : (lastMergedUpdated ?? watermark);
+        await setPollWatermark(prisma, page.pageId, newWatermark);
       }
       await prisma.appConfig.upsert({
         where: { key: "fb_last_synced_at" },
@@ -1130,7 +1253,7 @@ export async function fastSyncLatestConversations(limitPerSource = 5): Promise<n
   })().finally(() => {
     inFlightSyncPromise = null;
   });
-  return inFlightSyncPromise;
+  return beginSync(promise);
 }
 
 /**
@@ -1140,8 +1263,8 @@ export async function fastSyncLatestConversations(limitPerSource = 5): Promise<n
 export async function syncConversationsFromMeta(
   maxConversationsPerSource = 60
 ): Promise<number> {
-  if (inFlightSyncPromise) return inFlightSyncPromise;
-  inFlightSyncPromise = (async () => {
+  if (isSyncInFlight()) return inFlightSyncPromise!;
+  const promise = (async () => {
     const prisma = getPrisma();
     const config = await getFbWebhookConfig();
     const allPages = (await getAllConnectedPages()).filter(
@@ -1197,7 +1320,7 @@ export async function syncConversationsFromMeta(
   })().finally(() => {
     inFlightSyncPromise = null;
   });
-  return inFlightSyncPromise;
+  return beginSync(promise);
 }
 
 // ---------------------------------------------------------------------------
