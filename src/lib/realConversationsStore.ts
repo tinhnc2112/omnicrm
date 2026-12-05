@@ -146,11 +146,12 @@ async function upsertConversationRow(prisma: any, conv: Conversation): Promise<v
     lastAgentMessageAt: conv.lastAgentMessageAt ? new Date(conv.lastAgentMessageAt) : null,
     lastMessageSenderType: conv.lastMessageSenderType || null,
   };
-  if (existing) {
-    await prisma.conversation.update({ where: { id: conv.id }, data });
-  } else {
-    await prisma.conversation.create({ data: { id: conv.id, ...data } });
-  }
+  // Upsert: 2 lan dong bo chay song song khong loi P2002.
+  await prisma.conversation.upsert({
+    where: { id: conv.id },
+    create: { id: conv.id, ...data },
+    update: data,
+  });
   // Tag: dong bo lai theo danh sach (chi tag co trong bang Tag).
   if (tagIds.length > 0) {
     const valid = await prisma.tag.findMany({
@@ -464,8 +465,9 @@ export async function handleIncomingWebhookMessage(event: {
         // Facebook fallback
       }
     }
-    customer = await prisma.customer.create({
-      data: {
+    customer = await prisma.customer.upsert({
+      where: { id: customerId },
+      create: {
         id: customerId,
         name: customerName,
         phone: null,
@@ -483,6 +485,7 @@ export async function handleIncomingWebhookMessage(event: {
         returnRate: 0,
         isBlacklisted: false,
       },
+      update: {},
     });
   }
 
@@ -566,8 +569,9 @@ export async function handleIncomingWebhookMessage(event: {
       },
       update: {},
     });
-    await prisma.conversation.create({
-      data: {
+    await prisma.conversation.upsert({
+      where: { id: conversationId },
+      create: {
         id: conversationId,
         channelId: `fb_${event.pageId}`,
         customerId,
@@ -578,6 +582,7 @@ export async function handleIncomingWebhookMessage(event: {
         hasOrder: false,
         isAiAgentActive: false,
       },
+      update: {},
     });
     for (const tid of tagIds) {
       await prisma.conversationTag.upsert({
@@ -726,8 +731,9 @@ async function mergeRawConversation(
 
   let customer = await prisma.customer.findUnique({ where: { id: customerId } });
   if (!customer) {
-    customer = await prisma.customer.create({
-      data: {
+    customer = await prisma.customer.upsert({
+      where: { id: customerId },
+      create: {
         id: customerId,
         name: customerName,
         phone: null,
@@ -746,6 +752,7 @@ async function mergeRawConversation(
         returnRate: 0,
         isBlacklisted: false,
       },
+      update: {},
     });
   } else {
     const patch: any = {};
@@ -877,8 +884,9 @@ async function mergeRawConversation(
     const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
     const addr = !isFromPage ? parseVietnameseAddress(msgText) : null;
     insertedNewMessage = true;
-    await prisma.message.create({
-      data: {
+    await prisma.message.upsert({
+      where: { id: msgId },
+      create: {
         id: msgId,
         conversationId,
         senderType: isFromPage ? "AGENT" : "CUSTOMER",
@@ -893,6 +901,7 @@ async function mergeRawConversation(
         isRead: false,
         createdAt,
       },
+      update: {},
     });
 
     if (!isFromPage && msgText) {
@@ -1016,8 +1025,9 @@ async function mergeRawConversation(
       },
       update: {},
     });
-    await prisma.conversation.create({
-      data: {
+    await prisma.conversation.upsert({
+      where: { id: conversationId },
+      create: {
         id: conversationId,
         channelId: `fb_${page.pageId}`,
         customerId,
@@ -1027,6 +1037,7 @@ async function mergeRawConversation(
         hasOrder: false,
         isAiAgentActive: false,
       },
+      update: {},
     });
   }
   // Tag chi gan khi tao moi (khong doi tag cua hoi thoai da co).
@@ -1254,14 +1265,16 @@ async function mergePostComments(
   });
   let customer = await prisma.customer.findUnique({ where: { id: customerId } });
   if (!customer) {
-    customer = await prisma.customer.create({
-      data: {
+    customer = await prisma.customer.upsert({
+      where: { id: customerId },
+      create: {
         id: customerId, name: displayName, phone: null, carrier: "Khác",
         avatar: thumbnail || uiAvatar(displayName),
         fbUserPsid: null, fbProfileUrl: permalink || null, fbThreadUrl: null,
         province: "", district: "", ward: "", detailAddress: "", fullAddress: null,
         totalOrders: 0, totalSpent: 0, returnRate: 0, isBlacklisted: false,
       },
+      update: {},
     });
   } else if (thumbnail && (!customer.avatar || customer.avatar.includes("ui-avatars.com"))) {
     customer = await prisma.customer.update({ where: { id: customerId }, data: { avatar: thumbnail } });
@@ -1270,8 +1283,9 @@ async function mergePostComments(
   let existingConv = await prisma.conversation.findUnique({ where: { id: conversationId } });
   let createdConvHere = false;
   if (!existingConv) {
-    await prisma.conversation.create({
-      data: {
+    await prisma.conversation.upsert({
+      where: { id: conversationId },
+      create: {
         id: conversationId, channelId: `fb_${page.pageId}`, customerId,
         assignedToName: "Sale Trực Tuyến", status: "OPEN",
         snippet: "Bình luận trên bài viết",
@@ -1281,6 +1295,7 @@ async function mergePostComments(
         adOrPostTitle: excerpt || null, adOrPostThumbnail: thumbnail || null,
         adOrPostType: sourceType,
       },
+      update: {},
     });
     existingConv = await prisma.conversation.findUnique({ where: { id: conversationId } });
     createdConvHere = true;
@@ -1311,23 +1326,29 @@ async function mergePostComments(
     const exists = await prisma.message.findUnique({ where: { id: msgId } });
     if (exists) continue;
     const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
-    insertedNew++;
-    if (!isFromPage) newCustomerCount++;
     if (!latestCreated || createdAt.getTime() > latestCreated.getTime()) {
       latestCreated = createdAt;
       latestContent = msgText;
     }
     if (!firstPhone && phones.length > 0) firstPhone = phones[0];
-    await prisma.message.create({
-      data: {
-        id: msgId, conversationId,
-        senderType: isFromPage ? "AGENT" : "CUSTOMER",
-        senderName: c.from?.name || (isFromPage ? page.pageName : "Người dùng Facebook"),
-        content: msgText, attachments: null, seq: seq++,
-        isPhoneDetected: phones.length > 0, detectedPhones: phones,
-        detectedAddress: null, externalMsgId: msgId, isRead: false, createdAt,
-      },
-    });
+    try {
+      await prisma.message.create({
+        data: {
+          id: msgId, conversationId,
+          senderType: isFromPage ? "AGENT" : "CUSTOMER",
+          senderName: c.from?.name || (isFromPage ? page.pageName : "Người dùng Facebook"),
+          content: msgText, attachments: null, seq: seq++,
+          isPhoneDetected: phones.length > 0, detectedPhones: phones,
+          detectedAddress: null, externalMsgId: msgId, isRead: false, createdAt,
+        },
+      });
+    } catch (e: any) {
+      // 2 lan dong bo chay song song: lan kia da chen binh luan nay roi.
+      if (e?.code === "P2002") continue;
+      throw e;
+    }
+    insertedNew++;
+    if (!isFromPage) newCustomerCount++;
   }
   if (firstPhone && !customer.phone) {
     customer = await prisma.customer.update({
