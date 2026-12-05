@@ -8,8 +8,10 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 // - /api/zalo/incoming: sidecar Zalo goi den, tu xac thuc bang header x-zalo-sidecar-secret
 // - /api/cron/reconcile-auto-orders: Vercel Cron goi den, tu xac thuc bang
 //   CRON_SECRET trong route (xem src/app/api/cron/reconcile-auto-orders/route.ts)
+// - /api/cron/backfill-conversations: backfill hoi thoai 5 ngay, tu xac thuc
+//   bang CRON_SECRET trong route (xem src/app/api/cron/backfill-conversations/route.ts)
 // Tat ca page va route API con lai deu doi phien dang nhap hop le.
-const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders"]);
+const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
 // Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
