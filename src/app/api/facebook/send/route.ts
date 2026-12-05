@@ -18,6 +18,9 @@ export async function POST(req: NextRequest) {
     const recipientPsid = body.recipientPsid;
     const text = body.text;
     const attachments = body.attachments;
+    // Gui dang cap nhat don hang (Message Tag POST_PURCHASE_UPDATE): Meta cho
+    // phep gui ca khi qua cua so 24h. Chi bat khi nguoi dung chon o hop thu.
+    const asOrderUpdate = body.asOrderUpdate === true;
 
     if (!pageAccessToken || !recipientPsid || (!text && (!attachments || attachments.length === 0))) {
       return NextResponse.json(
@@ -28,7 +31,9 @@ export async function POST(req: NextRequest) {
 
     let textResult = null;
     if (text && text.trim()) {
-      textResult = await metaClient.sendMessage(pageAccessToken, recipientPsid, text);
+      textResult = asOrderUpdate
+        ? await metaClient.sendOrderUpdateMessage(pageAccessToken, recipientPsid, text)
+        : await metaClient.sendMessage(pageAccessToken, recipientPsid, text);
       // Lưu tin đã gửi vào store ngay để khung chat không bị mất tin ở lần poll sau.
       if (textResult?.message_id) {
         try {
