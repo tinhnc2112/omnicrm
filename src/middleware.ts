@@ -16,8 +16,12 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 // - /api/cron/webhook-health: kiem tra sang xem Meta co day tin thang ve
 //   app hay khong, tu xac thuc bang CRON_SECRET trong route
 //   (xem src/app/api/cron/webhook-health/route.ts)
+// - /api/cron/find-customer: chan doan chi doc tim khach theo ten (phuc vu
+//   dieu tra tin nhan can dong bo tay moi thay), tu xac thuc bang
+//   CRON_SECRET trong route
+//   (xem src/app/api/cron/find-customer/route.ts)
 // Tat ca page va route API con lai deu doi phien dang nhap hop le.
-const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health"]);
+const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
 // Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
