@@ -50,6 +50,8 @@ export interface AutoOrderInput {
   /** Thoi gian gui that cua tin (tu Meta/Zalo), dung de chan tin cu. */
   messageCreatedAt: Date | number;
   source: "facebook" | "zalo";
+  /** Ghi chu noi bo rieng cho don nay (vd don tu binh luan); mac dinh la cau chuan. */
+  internalNote?: string;
 }
 
 export interface AutoOrderResult {
@@ -157,7 +159,7 @@ export async function maybeCreateOrderFromPhone(
         shippingWard: "",
         shippingAddress: "",
         fullAddress: "",
-        internalNote: "Tự tạo khi khách gửi SĐT trong chat",
+        internalNote: input.internalNote || "Tự tạo khi khách gửi SĐT trong chat",
         printNote: null,
         carrierProvider: null,
         tags: [],
@@ -186,6 +188,52 @@ export async function maybeCreateOrderFromPhone(
   }
 }
 
+/**
+ * Tim hoac tao khach hang theo SDT — dung cho binh luan.
+ *
+ * Nguoi binh luan khong co danh tinh (Meta khong tra `from` voi token
+ * hien tai), 1 hoi thoai binh luan dung chung khach la bai viet
+ * (fb_post_<postId>). Neu dung customerId cua bai viet thi chong trung
+ * theo customerId se chan het nguoi binh luan thu 2 tro di tren cung
+ * bai. Nen moi SDT co khach rieng: tim khach da co SDT nay (uu tien id
+ * fb_phone_<sdt>, roi khach that co phone khop — BO QUA khach bai viet
+ * fb_post_* vi phone cua bai viet la SDT cua nguoi binh luan dau tien),
+ * khong co thi tao moi id fb_phone_<sdt>, ten "Khách bình luận".
+ * Hook tu chan trung theo SDT (da chuan hoa) nen khach nhan ca tren
+ * Messenger lan binh luan cung chi co 1 don mo.
+ */
+export async function resolvePhoneCustomer(
+  phoneRaw: string
+): Promise<{ customerId: string; customerName: string } | null> {
+  const phone = normalizeVietnamesePhone(phoneRaw);
+  if (!phone) return null;
+  const prisma = getPrisma();
+  const byId = await prisma.customer.findUnique({
+    where: { id: `fb_phone_${phone}` },
+    select: { id: true, name: true },
+  });
+  if (byId) return { customerId: byId.id, customerName: byId.name };
+  const byPhone = await prisma.customer.findMany({
+    where: { phone },
+    select: { id: true, name: true },
+    take: 5,
+  });
+  const real = byPhone.find((c) => !c.id.startsWith("fb_post_"));
+  if (real) return { customerId: real.id, customerName: real.name };
+  const cust = await prisma.customer.upsert({
+    where: { id: `fb_phone_${phone}` },
+    create: {
+      id: `fb_phone_${phone}`,
+      name: "Khách bình luận",
+      phone,
+      carrier: "Khác",
+    },
+    update: {},
+    select: { id: true, name: true },
+  });
+  return { customerId: cust.id, customerName: cust.name };
+}
+
 
 /**
  * Luoi an toan — QUET LAI tin khach chua duoc tu tao don.
@@ -201,7 +249,8 @@ export async function maybeCreateOrderFromPhone(
  * IDEMPOTENT: chay lai bao nhieu lan cung khong tao trung — moi khach
  * chi thu 1 lan moi luot quet, va hook tu chan neu khach da co don mo
  * (kiem tra theo ca customerId va SDT). Khong tao don cho tin cu hon
- * 48 gio, khong tao tu hoi thoai binh luan (fb_comment_*).
+ * 48 gio. Binh luan (fb_comment_*) DUOC tao don — moi SDT rieng 1 don
+ * (khach rieng theo SDT, khong dung khach bai viet chung).
  *
  * Ham KHONG bao gio nem loi ra ngoai (tra ve ket qua rong khi loi) de
  * duong goi (poll/cron) khong bao gio hong vi quet lai.
@@ -258,25 +307,43 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
     const chanMap = new Map(chans.map((c) => [c.id, c]));
 
     // 3. Duyet tin, moi khach chi thu 1 lan / luot quet.
+    //    Binh luan: 1 hoi thoai dung chung khach la bai viet nen chong
+    //    trung phai theo SDT (moi SDT 1 don), khong theo customerId.
     const handled = new Set<string>();
     for (const row of rows) {
       if (!row.content) continue;
-      // Bo hoi thoai binh luan (giong hook: khong tu tao don tu binh luan).
-      if (row.conversationId.startsWith("fb_comment_")) continue;
       const conv = convMap.get(row.conversationId);
       if (!conv) continue;
-      if (handled.has(conv.customerId)) continue;
       const phones = extractPhonesFromText(row.content);
       if (phones.length === 0) continue;
-      result.candidates++;
-      handled.add(conv.customerId);
+      const phone = normalizeVietnamesePhone(phones[0]);
+      if (!phone) continue;
+      const isComment = row.conversationId.startsWith("fb_comment_");
+      const dedupKey = isComment ? `phone:${phone}` : `cust:${conv.customerId}`;
+      if (handled.has(dedupKey)) continue;
+      handled.add(dedupKey);
 
-      const customer = custMap.get(conv.customerId);
+      // Binh luan: khach rieng theo SDT (khong dung khach bai viet).
+      let targetCustomerId = conv.customerId;
+      let targetCustomerName = custMap.get(conv.customerId)?.name || "";
+      let internalNote: string | undefined;
+      if (isComment) {
+        const resolved = await resolvePhoneCustomer(phones[0]);
+        if (!resolved) {
+          result.skipped++;
+          continue;
+        }
+        targetCustomerId = resolved.customerId;
+        targetCustomerName = resolved.customerName;
+        internalNote = "Tự tạo khi khách để SĐT trong bình luận bài viết — cần xác nhận tên khách";
+      }
+      result.candidates++;
+
       const chan = chanMap.get(conv.channelId);
       const isZalo = chan?.type === "ZALO_PERSONAL";
       const autoRes = await maybeCreateOrderFromPhone({
-        customerId: conv.customerId,
-        customerName: customer?.name || "",
+        customerId: targetCustomerId,
+        customerName: targetCustomerName,
         phoneRaw: phones[0],
         conversationId: row.conversationId,
         channelId: conv.channelId,
@@ -286,10 +353,11 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
             : undefined,
         messageCreatedAt: row.createdAt,
         source: isZalo ? "zalo" : "facebook",
+        internalNote,
       });
       if (autoRes.created && autoRes.orderCode) {
         result.created++;
-        result.createdOrders.push({ orderCode: autoRes.orderCode, customerId: conv.customerId });
+        result.createdOrders.push({ orderCode: autoRes.orderCode, customerId: targetCustomerId });
         console.log(
           `[auto-order] quet lai: da tao don ${autoRes.orderCode} cho khach ${conv.customerId} (tin gui luc ${row.createdAt.toISOString()})`
         );
