@@ -6,8 +6,10 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 // - /api/auth/*: cac route dang nhap (gui ma, xac minh, dang xuat, me)
 // - /api/webhooks/facebook: Meta goi den (GET xac minh + POST nhan tin)
 // - /api/zalo/incoming: sidecar Zalo goi den, tu xac thuc bang header x-zalo-sidecar-secret
+// - /api/cron/reconcile-auto-orders: Vercel Cron goi den, tu xac thuc bang
+//   CRON_SECRET trong route (xem src/app/api/cron/reconcile-auto-orders/route.ts)
 // Tat ca page va route API con lai deu doi phien dang nhap hop le.
-const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming"]);
+const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
 // Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
@@ -77,3 +79,4 @@ export async function middleware(req: NextRequest) {
 export const config = {
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };
+
