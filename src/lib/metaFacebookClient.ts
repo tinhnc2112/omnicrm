@@ -130,6 +130,49 @@ export class MetaFacebookClient {
   }
 
   /**
+   * 1c. Lấy lại quyền điều khiển đoạn chat (Handover Protocol /
+   * Conversation Routing).
+   * Meta AI (Business Agent) trên Trang có thể đang giữ đoạn chat — chỉ
+   * có MỘT ứng dụng được gửi tin trong một đoạn chat tại một thời điểm.
+   * Chỉ ứng dụng mặc định của Trang (default routing app) mới được phép
+   * lấy lại quyền bằng take_thread_control. Nếu OmniCRM chưa phải ứng
+   * dụng mặc định, Meta trả lỗi 2018464 (Conversation Routing chưa bật
+   * / app không phải mặc định) — route gửi sẽ báo rõ để đổi trong
+   * Cài đặt Trang thay vì cố gửi (sẽ lỗi #10 "another app is
+   * controlling this thread").
+   * POST https://graph.facebook.com/v21.0/{page_id}/thread_controls?access_token=...
+   * body: { recipient: { id: <PSID> }, metadata: "omnicrm-take-control" }
+   */
+  async takeThreadControl(
+    pageId: string,
+    pageAccessToken: string,
+    recipientPsid: string
+  ): Promise<any> {
+    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/thread_controls?access_token=${pageAccessToken}`;
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recipient: { id: recipientPsid },
+        metadata: "omnicrm-take-control",
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      // Giữ lại mã lỗi Meta (code / error_subcode) để route gửi phân biệt
+      // trường hợp 2018464 (chưa phải ứng dụng mặc định) với lỗi khác.
+      const err: any = new Error(data.error?.message || "Không lấy được quyền điều khiển đoạn chat");
+      err.metaCode = data.error?.code;
+      err.metaSubcode = data.error?.error_subcode;
+      throw err;
+    }
+
+    return data;
+  }
+
+  /**
    * 2. Lấy thông tin Fanpage từ Page Access Token
    * GET https://graph.facebook.com/v21.0/me?fields=id,name,picture&access_token=...
    */
