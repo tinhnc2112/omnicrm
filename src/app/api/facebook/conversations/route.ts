@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import {
   fastSyncLatestConversations,
   getConversationsDelta,
@@ -74,7 +74,11 @@ export async function GET(req: NextRequest) {
     // (Worker vua day thang tin khach gui ve app qua /api/webhooks/facebook
     // de xu ly realtime; D1 van luu de backup — duong keo nay bat tin nao
     // day thang bi sot.)
-    pullWorkerMessages().catch(() => {});
+    // Dung after() thay vi fire-and-forget: tren serverless Vercel, ham
+    // co the bi dong bang ngay sau khi tra response, giet tac vu nen
+    // dang chay do (tin moi khong ve kho du frontend da goi poll — dung
+    // vu Dieu Tram 05/12: tin 20:22 chi ve sau khi anh bam Dong bo tay).
+    after(() => pullWorkerMessages().catch(() => {}));
 
     // Quet Graph API theo moc thoi gian (watermark) lam luoi an toan —
     // chay toi da 1 lan moi POLL_SYNC_COOLDOWN_MS (15 phut) nho moc
@@ -99,23 +103,31 @@ export async function GET(req: NextRequest) {
           console.warn("Background fast sync failed, using cached store:", syncErr);
         }
       } else {
-        fastSyncLatestConversations().catch((syncErr) =>
-          console.warn("Background fast sync failed, using cached store:", syncErr)
+        // after(): dam bao dong bo nen chay xong sau khi tra response,
+        // thay vi bi dong bang cung ham serverless (xem ghi chu o tren).
+        after(() =>
+          fastSyncLatestConversations().catch((syncErr) =>
+            console.warn("Background fast sync failed, using cached store:", syncErr)
+          )
         );
       }
     }
     // Dong bo binh luan nhe (chi khi cooldown rieng 10 phut troi qua):
     // chay nen, khong chan response poll; tin moi se ve o lan poll sau.
-    syncCommentsFromMeta(false).catch((e) =>
-      console.warn("Background comment sync failed:", e)
+    after(() =>
+      syncCommentsFromMeta(false).catch((e) =>
+        console.warn("Background comment sync failed:", e)
+      )
     );
 
     // Quet lai tu tao don (safety net): neu co tin khach 48h qua co SDT
     // ma chua co don mo thi tao bu. Toi da 1 lan moi 15 phut (moc
     // auto_order_reconcile_last_run_at), chay nen khong chan response
     // poll; chay lai an toan (khong tao trung nho lop chong trung).
-    maybeReconcileMissingAutoOrders().catch((e) =>
-      console.warn("[auto-order] quet lai (poll) loi:", e)
+    after(() =>
+      maybeReconcileMissingAutoOrders().catch((e) =>
+        console.warn("[auto-order] quet lai (poll) loi:", e)
+      )
     );
 
     const sinceMs = sinceParam ? Number(sinceParam) || 0 : 0;
