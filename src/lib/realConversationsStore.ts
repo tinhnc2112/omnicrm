@@ -1222,6 +1222,10 @@ export interface BackfillConversationsResult {
   processedConversations: number;
   scannedMessages: number;
   createdOrders: number;
+  debug?: {
+    cutoffISO: string;
+    pages: { pageId: string; fetched: number; stopReason: string; sampleUpdated: (string | null)[]; stoppedAtUpdated?: string | null }[];
+  };
 }
 
 const BACKFILL_DAYS = 5;
@@ -1282,6 +1286,7 @@ export async function backfillConversationsPage(
     processedConversations: 0,
     scannedMessages: 0,
     createdOrders: 0,
+    debug: { cutoffISO: cutoff.toISOString(), pages: [] },
   };
 
   if (pagesToSync.length === 0) return result;
@@ -1300,6 +1305,8 @@ export async function backfillConversationsPage(
     }
 
     let finished = false;
+    let stopReason = "ok";
+    let stoppedAtUpdated: string | null = null;
 
     try {
       const { conversations, nextAfter } = await metaClient.getConversationsPage(
@@ -1309,18 +1316,25 @@ export async function backfillConversationsPage(
         after
       );
 
+      const sampleUpdated = conversations.slice(0, 5).map((r: any) => r.updated_time ?? null);
+      result.debug!.pages.push({ pageId: page.pageId, fetched: conversations.length, stopReason: "pending", sampleUpdated });
+
       if (conversations.length === 0) {
         finished = true;
+        stopReason = "empty";
       } else {
         let stoppedMidPage = false;
         for (const raw of conversations) {
           if (Date.now() - startedAt > BACKFILL_TIME_BUDGET_MS - 3000) {
             stoppedMidPage = true;
+            stopReason = "time";
             break;
           }
           const updatedAt = raw.updated_time ? new Date(raw.updated_time) : null;
           if (updatedAt && updatedAt < cutoff) {
             finished = true;
+            stopReason = "cutoff";
+            stoppedAtUpdated = raw.updated_time ?? null;
             break;
           }
           await mergeRawConversation(prisma, page, raw);
@@ -1330,19 +1344,29 @@ export async function backfillConversationsPage(
 
         if (finished) {
           // Da gap hoi thoai cu hon 5 ngay (hoac het trang) -> Trang xong.
+          if (stopReason === "ok") stopReason = "cutoff";
         } else if (stoppedMidPage) {
           // Dung giua trang: lay lai trang nay tu dau lan sau (merge upsert).
           remaining[page.pageId] = after;
         } else if (nextAfter) {
           remaining[page.pageId] = nextAfter;
+          stopReason = "more-pages";
         } else {
           finished = true;
+          stopReason = "nomore";
         }
+      }
+      const dbg = result.debug!.pages[result.debug!.pages.length - 1];
+      if (dbg) {
+        dbg.stopReason = stopReason;
+        if (stoppedAtUpdated) dbg.stoppedAtUpdated = stoppedAtUpdated;
       }
     } catch (err) {
       console.error("[backfill] loi lay trang hoi thoai:", page.pageId, err);
       // Thu lai trang nay lan sau.
       remaining[page.pageId] = after;
+      const dbg = result.debug!.pages[result.debug!.pages.length - 1];
+      if (dbg) dbg.stopReason = "error";
     }
 
     if (!finished && !(page.pageId in remaining)) {
