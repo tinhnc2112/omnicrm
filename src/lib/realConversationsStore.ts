@@ -596,7 +596,7 @@ export async function handleIncomingWebhookMessage(event: {
   // Tu tao don khi khach gui SDT (chi tin moi that — ham tu chan tin cu
   // qua moc thoi gian, de backfill/dong bo lich su khong sinh don oat).
   if (phones.length > 0) {
-    await maybeCreateOrderFromPhone({
+    const autoRes = await maybeCreateOrderFromPhone({
       customerId,
       customerName: customer.name,
       phoneRaw: phones[0],
@@ -605,6 +605,15 @@ export async function handleIncomingWebhookMessage(event: {
       messageCreatedAt: msgTime,
       source: "facebook",
     });
+
+    if (!autoRes.created && autoRes.reason) {
+      if (autoRes.reason === "old-message") {
+        const delayMin = Math.round((Date.now() - msgTime.getTime()) / 60000);
+        console.log(`[auto-order] bo qua tin cu: khach ${customerId}, gui luc ${msgTime.toISOString()}, xu ly luc ${new Date().toISOString()}, tre ${delayMin} phut`);
+      } else {
+        console.log(`[auto-order] khong tao don: khach ${customerId}, ly do ${autoRes.reason}`);
+      }
+    }
   }
 
   return { conversationId, customerId, messageId: newMessage.id };
@@ -935,8 +944,13 @@ async function mergeRawConversation(
         messageCreatedAt: createdAt,
         source: "facebook",
       });
-      if (!autoRes.created && autoRes.reason && autoRes.reason !== "old-message") {
-        console.log(`[auto-order] khong tao don tu tin ${msgId}: ${autoRes.reason}`);
+      if (!autoRes.created && autoRes.reason) {
+        if (autoRes.reason === "old-message") {
+          const delayMin = Math.round((Date.now() - createdAt.getTime()) / 60000);
+          console.log(`[auto-order] bo qua tin cu: khach ${customerId}, gui luc ${createdAt.toISOString()}, xu ly luc ${new Date().toISOString()}, tre ${delayMin} phut`);
+        } else {
+          console.log(`[auto-order] khong tao don tu tin ${msgId}: ${autoRes.reason}`);
+        }
       }
     }
   }
