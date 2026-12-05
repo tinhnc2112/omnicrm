@@ -1220,6 +1220,7 @@ export interface BackfillConversationsResult {
   done: boolean;
   nextCursor: string | null;
   processedConversations: number;
+  skippedConversations: number;
   scannedMessages: number;
   createdOrders: number;
   debug?: {
@@ -1264,6 +1265,48 @@ function decodeBackfillCursor(cursor: string | null | undefined): Record<string,
   return {};
 }
 
+// Kiem tra nhanh hoi thoai da hop nhat day du chua (1-2 truy van re thay
+// vi ~30 truy van cua merge day du). Dung de bo qua cac hoi thoai da xong
+// khi lay lai cung trang (do dung giua trang vi het thoi gian) — neu
+// khong, moi lan goi lai hop nhat tu dau va khong bao gio tien duoc
+// (livelock: so hoi thoai phai hop nhat lai tang dan moi lan goi). An toan:
+// chi bo qua khi lastMessageAt khop raw.updated_time (khong co tin moi —
+// merge dat lastMessageAt = new Date(raw.updated_time)) VA so tin trong
+// DB >= so tin trong raw (merge truoc khong bi ngat giua chung). Neu
+// khong khop thi merge day du binh thuong (khong mat tin).
+async function isConversationAlreadyMerged(
+  prisma: any,
+  page: { pageId: string },
+  raw: any
+): Promise<boolean> {
+  try {
+    const participants = raw.participants?.data || [];
+    const customerPart = participants.find((p: any) => p.id !== page.pageId) || participants[0];
+    const customerPsid = customerPart ? customerPart.id : raw.id;
+    const pageConvId = `fb_conv_${page.pageId}_${customerPsid}`;
+    const legacyConvId = `fb_conv_${customerPsid}`;
+    const rawTime = raw.updated_time ? new Date(raw.updated_time).getTime() : 0;
+    const rawMsgCount = (raw.messages?.data || []).length;
+    for (const convId of [pageConvId, legacyConvId]) {
+      const conv = await prisma.conversation.findUnique({
+        where: { id: convId },
+        select: { lastMessageAt: true },
+      });
+      if (!conv) continue;
+      const dbTime = conv.lastMessageAt ? new Date(conv.lastMessageAt).getTime() : 0;
+      if (rawTime && dbTime === rawTime) {
+        const dbMsgCount = await prisma.message.count({ where: { conversationId: convId } });
+        if (dbMsgCount >= rawMsgCount) return true;
+      }
+      // Tim thay hoi thoai nhung chua cap nhat -> can merge day du.
+      return false;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function backfillConversationsPage(
   cursor?: string | null
 ): Promise<BackfillConversationsResult> {
@@ -1293,6 +1336,7 @@ export async function backfillConversationsPage(
     done: true,
     nextCursor: null,
     processedConversations: 0,
+    skippedConversations: 0,
     scannedMessages: 0,
     createdOrders: 0,
     debug: { cutoffISO: cutoff.toISOString(), pages: [] },
@@ -1347,6 +1391,14 @@ export async function backfillConversationsPage(
             stopReason = "cutoff";
             stoppedAtUpdated = raw.updated_time ?? null;
             break;
+          }
+          // Bo qua hop nhat day du neu hoi thoai da xong (re, nhanh) —
+          // neu khong moi lan goi lai se hop nhat lai tu dau trang.
+          if (await isConversationAlreadyMerged(prisma, page, raw)) {
+            result.processedConversations++;
+            result.skippedConversations++;
+            result.scannedMessages += (raw.messages?.data || []).length;
+            continue;
           }
           await mergeRawConversation(prisma, page, raw);
           result.processedConversations++;
