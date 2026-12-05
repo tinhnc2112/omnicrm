@@ -29,6 +29,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Lấy lại quyền điều khiển đoạn chat trước khi gửi (Handover Protocol).
+    // Meta AI (Business Agent) trên Trang có thể đang giữ đoạn chat — chỉ
+    // ứng dụng mặc định mới được phép lấy lại quyền bằng take_thread_control.
+    const pageId = channelPage?.pageId || config.pageId;
+    if (pageId) {
+      try {
+        await metaClient.takeThreadControl(pageId, pageAccessToken, recipientPsid);
+      } catch (takeErr: any) {
+        const metaCode = takeErr?.metaCode;
+        const metaSubcode = takeErr?.metaSubcode;
+        if (metaCode === 2018464 || metaSubcode === 2018464) {
+          // OmniCRM chưa phải ứng dụng mặc định của Trang (Conversation
+          // Routing chưa bật / app không phải mặc định) — không cố gửi
+          // (sẽ lỗi #10 "another app is controlling this thread"), báo rõ
+          // để đổi trong Cài đặt Trang rồi gửi lại.
+          return NextResponse.json(
+            {
+              success: false,
+              code: "THREAD_CONTROL_NOT_DEFAULT_APP",
+              error:
+                "Không gửi được tin nhắn vì một ứng dụng khác đang kiểm soát đoạn chat này, và OmniCRM chưa phải là ứng dụng mặc định của Trang. Để gửi được: vào Cài đặt Trang → Tin nhắn nâng cao (Conversation Routing) → chọn Omni CRM làm ứng dụng mặc định, rồi gửi lại.",
+            },
+            { status: 409 }
+          );
+        }
+        // Lỗi khác (vd đoạn chat đã do app này kiểm soát, hoặc lỗi tạm
+        // thời) → vẫn thử gửi như cũ, để kết quả gửi quyết định.
+        console.error("Lỗi lấy quyền điều khiển đoạn chat (vẫn thử gửi):", takeErr?.message);
+      }
+    }
+
     let textResult = null;
     if (text && text.trim()) {
       textResult = asOrderUpdate
