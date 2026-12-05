@@ -7,10 +7,10 @@
  *
  * Chong tao trung (2 lop):
  *  1. Chi xu ly tin MOI: messageCreatedAt phai trong vong
- *     AUTO_ORDER_RECENT_WINDOW_MS (24 gio) truoc luc xu ly. Tin dong bo /
- *     backfill lich su cu hon 24 gio bi chan ngay — neu khong, dot
+ *     AUTO_ORDER_RECENT_WINDOW_MS (48 gio) truoc luc xu ly. Tin dong bo /
+ *     backfill lich su cu hon 48 gio bi chan ngay — neu khong, dot
  *     backfill 5 ngay sap toi se sinh hang loat don tu tin cu.
- *     (Tin trong 24 gio ma xu ly tre — do dong bo loi, pool het, cold
+ *     (Tin trong 48 gio ma xu ly tre — do dong bo loi, pool het, cold
  *     start — van duoc tao don; luoi an toan quet lai o cuoi file se
  *     bat not neu hook bo sot.)
  *  2. Chi tao khi khach CHUA co don dang mo. Don da dong la CANCELLED /
@@ -24,8 +24,8 @@
 import { getPrisma } from "./prisma";
 import { extractPhonesFromText, normalizeVietnamesePhone } from "./vietnameseAddressParser";
 
-/** Tin gui truoc thoi diem nay thi khong tu tao don (chan backfill/lich su cu hon 24 gio). */
-export const AUTO_ORDER_RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** Tin gui truoc thoi diem nay thi khong tu tao don (chan backfill/lich su cu hon 48 gio). */
+export const AUTO_ORDER_RECENT_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 /** Quet lai toi da 1 lan moi khoang nay (duong poll nen goi lien tuc). */
 export const RECONCILE_INTERVAL_MS = 15 * 60 * 1000;
@@ -66,7 +66,7 @@ export async function maybeCreateOrderFromPhone(
   input: AutoOrderInput
 ): Promise<AutoOrderResult> {
   try {
-    // 1. Chi tin moi that (trong 24 gio) moi duoc tao don.
+    // 1. Chi tin moi that (trong 48 gio) moi duoc tao don.
     const now = Date.now();
     const msgMs = new Date(input.messageCreatedAt).getTime();
     if (Number.isNaN(msgMs)) return { created: false, reason: "invalid-time" };
@@ -194,14 +194,14 @@ export async function maybeCreateOrderFromPhone(
  * duoc dong bo ve kho. Neu dong bo tre (loi P2002, het pool P2024, cold
  * start serverless, hoi thoai roi khoi top-5 poll) thi tin co the khong
  * bao gio di qua hook — khach gui SDT ma khong co don (vu Co Bay 04/12,
- * Toan Tran Duc 05/12). Ham nay quet lai DB, tim tin KHACH trong 24 gio
+ * Toan Tran Duc 05/12). Ham nay quet lai DB, tim tin KHACH trong 48 gio
  * qua co chua SDT ma khach chua co don mo, roi tao don bu Y HET nhu
  * hook (NEW, chi ten + SDT, khong san pham/dia chi/day DVVC).
  *
  * IDEMPOTENT: chay lai bao nhieu lan cung khong tao trung — moi khach
  * chi thu 1 lan moi luot quet, va hook tu chan neu khach da co don mo
  * (kiem tra theo ca customerId va SDT). Khong tao don cho tin cu hon
- * 24 gio, khong tao tu hoi thoai binh luan (fb_comment_*).
+ * 48 gio, khong tao tu hoi thoai binh luan (fb_comment_*).
  *
  * Ham KHONG bao gio nem loi ra ngoai (tra ve ket qua rong khi loi) de
  * duong goi (poll/cron) khong bao gio hong vi quet lai.
@@ -226,7 +226,7 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
     const prisma = getPrisma();
     const since = new Date(Date.now() - AUTO_ORDER_RECENT_WINDOW_MS);
 
-    // 1. Tin KHACH trong 24 gio qua (cu nhat truoc — tin SDT dau tien
+    // 1. Tin KHACH trong 48 gio qua (cu nhat truoc — tin SDT dau tien
     // cua moi khach se la tin tao don, giong hanh vi hook).
     const rows = await prisma.message.findMany({
       where: { senderType: "CUSTOMER", createdAt: { gte: since } },
