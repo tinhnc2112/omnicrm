@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getPrisma } from "@/lib/prisma";
-import { setAppConfigValue } from "@/lib/webhookConfig";
 import {
   spxCookieCheckSession,
   spxCookieTrackOrder,
@@ -232,15 +231,23 @@ export async function GET(req: NextRequest) {
     }
 
     // Ghi vet ket qua vao AppConfig de UI/health-check doc duoc (khong secret).
+    // Dung truc tiep prisma.appConfig.upsert (webhookConfig.ts khong export
+    // ham setAppConfigValue — chi co ham noi bo setAppConfig).
     try {
-      await setAppConfigValue("spx_tracking_last_check_at", new Date(now).toISOString());
-      await setAppConfigValue(
+      const setCfg = (key: string, value: string) =>
+        prisma.appConfig.upsert({
+          where: { key },
+          create: { key, value },
+          update: { value },
+        });
+      await setCfg("spx_tracking_last_check_at", new Date(now).toISOString());
+      await setCfg(
         "spx_tracking_last_error",
         conclusion === "SPX_COOKIE_EXPIRED" || conclusion === "TRACK_ERROR"
           ? String((trackTest as any)?.error || session.detail || conclusion)
           : ""
       );
-      await setAppConfigValue("spx_tracking_last_conclusion", conclusion);
+      await setCfg("spx_tracking_last_conclusion", conclusion);
     } catch (e) {
       console.warn("[cron spx-tracking-health] khong ghi duoc AppConfig:", e);
     }
