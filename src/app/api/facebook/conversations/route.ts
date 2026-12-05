@@ -102,7 +102,7 @@ export async function GET(req: NextRequest) {
       console.warn("Background comment sync failed:", e)
     );
 
-    // Quet lai tu tao don (safety net): neu co tin khach 24h qua co SDT
+    // Quet lai tu tao don (safety net): neu co tin khach 48h qua co SDT
     // ma chua co don mo thi tao bu. Toi da 1 lan moi 15 phut (moc
     // auto_order_reconcile_last_run_at), chay nen khong chan response
     // poll; chay lai an toan (khong tao trung nho lop chong trung).
