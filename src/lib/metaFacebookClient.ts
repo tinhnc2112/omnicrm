@@ -261,6 +261,34 @@ export class MetaFacebookClient {
   }
 
   /**
+   * 5b. Lấy MỘT trang hội thoại của Fanpage (dùng cho backfill 5 ngày).
+   * GET https://graph.facebook.com/v21.0/{page_id}/conversations?fields=...&limit=25[&after=...]
+   * Trả về { conversations, nextAfter } — nextAfter null khi hết trang.
+   * Dùng cùng fields như getConversations để mergeRawConversation xử lý
+   * giống hệt (kể cả hook tự tạo đơn khi gặp SĐT trong 48 giờ).
+   */
+  async getConversationsPage(
+    pageId: string,
+    pageAccessToken: string,
+    limit = 25,
+    after?: string | null
+  ): Promise<{ conversations: any[]; nextAfter: string | null }> {
+    const fields =
+      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,mime_type,name,size,file_url,image_data,video_data},sticker}";
+    let url = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=${limit}&access_token=${pageAccessToken}`;
+    if (after) url += `&after=${encodeURIComponent(after)}`;
+    const res: Response = await fetch(url);
+    const data: any = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không đọc được hội thoại từ Facebook");
+    }
+    return {
+      conversations: data.data || [],
+      nextAfter: data.paging?.cursors?.after || null,
+    };
+  }
+
+  /**
    * 6. Lấy bài viết của Fanpage
    * GET https://graph.facebook.com/v21.0/{page_id}/posts?fields=id,message,created_time,permalink_url,full_picture,likes.summary(true),comments.summary(true)
    * Cần quyền pages_read_engagement trên Page Access Token.
