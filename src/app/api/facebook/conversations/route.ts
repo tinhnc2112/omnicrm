@@ -71,23 +71,22 @@ export async function GET(req: NextRequest) {
     // Keo tin moi tu Worker webhook (Cloudflare D1): khong ton quota Graph
     // API. Chay nen, khong chan tra du lieu — tin moi se hien o lan poll
     // sau (<=5s). Loi keo khong bao gio lam hong hop thu.
-    // (Webhook hien ngung — Meta khong day tin ve tu 02/12 20:41, nghi do
-    // AI agent giu doan chat; anh KHONG tat AI duoc nen duong nay tam thoi
-    // khong dua tin moi ve.)
+    // (Worker vua day thang tin khach gui ve app qua /api/webhooks/facebook
+    // de xu ly realtime; D1 van luu de backup — duong keo nay bat tin nao
+    // day thang bi sot.)
     pullWorkerMessages().catch(() => {});
 
-    // Quet Graph API theo moc thoi gian (watermark) khi kho lau chua quet
-    // — KE CA trong luot poll tu dong 5s. Vi webhook ngung nen poll la
-    // duong duy nhat dua tin moi ve kho ma khong can bam Dong bo tay.
-    // Moi lan quet hop nhat MOI hoi thoai co tin moi ke tu lan truoc
-    // (khong chi top-5) nho moc fb_poll_watermark_<pageId>; chi chay toi
-    // da 1 lan moi POLL_SYNC_COOLDOWN_MS (2 phut) nho moc
-    // fb_last_synced_at (duoc cap nhat sau moi lan quet Graph, ke ca Dong
-    // bo tay). Tin moi ve kho se hien o lan poll delta sau (<=5s, nho
-    // lookback 15 phut cua getConversationsDelta). Dong bo tay (sync=true)
-    // thi doi xong de tra du lieu moi; poll tu dong thi chay nen khong
-    // chan response.
-    const POLL_SYNC_COOLDOWN_MS = 2 * 60 * 1000;
+    // Quet Graph API theo moc thoi gian (watermark) lam luoi an toan —
+    // chay toi da 1 lan moi POLL_SYNC_COOLDOWN_MS (15 phut) nho moc
+    // fb_last_synced_at. Webhook day thang ve app lo phan realtime roi
+    // nen poll chi can chay thua de bat tin nao day thang bi sot (ke ca
+    // tin co SDT: moi lan quet hop nhat MOI hoi thoai co tin moi ke tu
+    // lan truoc, khong chi top-5, nho moc fb_poll_watermark_<pageId>,
+    // va hook tu tao don chay cho moi SDT tim thay). Tin moi ve kho se
+    // hien o lan poll delta sau (<=5s, nho lookback 15 phut cua
+    // getConversationsDelta). Dong bo tay (sync=true) thi doi xong de
+    // tra du lieu moi; poll tu dong thi chay nen khong chan response.
+    const POLL_SYNC_COOLDOWN_MS = 15 * 60 * 1000;
     const lastSyncedAt = await getLastSyncedAtMs();
     const isStale = !lastSyncedAt || Date.now() - lastSyncedAt > POLL_SYNC_COOLDOWN_MS;
     const canSync = (config.pageAccessToken && config.pageId) || connectedPages.length > 0;
