@@ -89,6 +89,9 @@ export async function POST(req: NextRequest) {
             const timestamp = event.timestamp || Date.now();
 
             const webhookAttachments: any[] = [];
+            // Text that cua tin template (vd thong bao dang button template):
+            // webhook tra message.text rong, text that nam trong payload.text.
+            let templateText = "";
             if (stickerId) {
               webhookAttachments.push({
                 id: `sticker_${stickerId}`,
@@ -98,6 +101,10 @@ export async function POST(req: NextRequest) {
             }
             if (Array.isArray(rawAttachments)) {
               for (const a of rawAttachments) {
+                if (a.type === "template" && typeof a.payload?.text === "string" && a.payload.text.trim()) {
+                  templateText = templateText ? `${templateText}\n${a.payload.text.trim()}` : a.payload.text.trim();
+                  continue;
+                }
                 const payloadUrl = a.payload?.url;
                 if (payloadUrl) {
                   const isImg = a.type === "image" || a.type === "sticker";
@@ -110,12 +117,13 @@ export async function POST(req: NextRequest) {
               }
             }
 
-            if ((!messageText && webhookAttachments.length === 0) || senderPsid === pageId) continue;
+            const effectiveText = messageText || templateText;
+            if ((!effectiveText && webhookAttachments.length === 0) || senderPsid === pageId) continue;
 
             console.log(`=== [TIN NHẮN REAL-TIME TỪ FACEBOOK] ===`);
             console.log(`Page ID: ${pageId}`);
             console.log(`Khách hàng (PSID): ${senderPsid}`);
-            console.log(`Nội dung: ${messageText} (${webhookAttachments.length} đính kèm)`);
+            console.log(`Nội dung: ${effectiveText} (${webhookAttachments.length} đính kèm)`);
 
             // Lưu tin nhắn và khách hàng vào kho dữ liệu thật
             try {
@@ -124,7 +132,7 @@ export async function POST(req: NextRequest) {
                 senderPsid,
                 recipientId: pageId,
                 messageId,
-                text: messageText,
+                text: effectiveText,
                 attachments: webhookAttachments.length > 0 ? webhookAttachments : undefined,
                 timestamp,
               });
