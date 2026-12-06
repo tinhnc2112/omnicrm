@@ -232,7 +232,7 @@ export class MetaFacebookClient {
   ) {
     const allConversations: any[] = [];
     const fields =
-      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,mime_type,name,size,file_url,image_data,video_data},sticker}";
+      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}";
     const batchLimit = Math.min(maxConversations, 50);
     let nextUrl: string | null = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=${batchLimit}&access_token=${pageAccessToken}`;
 
@@ -274,7 +274,7 @@ export class MetaFacebookClient {
     after?: string | null
   ): Promise<{ conversations: any[]; nextAfter: string | null }> {
     const fields =
-      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,mime_type,name,size,file_url,image_data,video_data},sticker}";
+      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}";
     let url = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=${limit}&access_token=${pageAccessToken}`;
     if (after) url += `&after=${encodeURIComponent(after)}`;
     const res: Response = await fetch(url);
