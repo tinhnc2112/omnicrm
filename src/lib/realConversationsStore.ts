@@ -186,24 +186,29 @@ export interface ConversationsDelta {
 /** Initial load: 100 hoi thoai moi nhat + tin cua hoi thoai moi nhat. */
 export async function getInitialConversations(limit = 100): Promise<ConversationsDelta> {
   const prisma = getPrisma();
-  const convs = await prisma.conversation.findMany({
-    include: CONV_INCLUDE,
-    // Sap phu theo id de thu tu on dinh khi nhieu hoi thoai trung
-    // lastMessageAt (import Neon dat cung moc cho 631 hoi thoai).
-    orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
-    take: limit,
-  });
-  // Gom them cac hoi thoai binh luan moi nhat (toi da 20): binh luan cuoi
-  // cung tren Trang la thang 11, nam o vi tri ~924 trong danh sach nen neu
-  // chi lay top 100 thi loc "Binh luan" se trong tron du binh luan da co
-  // trong kho. Gop vao roi sap lai theo lastMessageAt (giu dung thu tu
-  // thoi gian, chi de loc thay ngay ma khong can cuon ~10 trang).
-  const commentConvs = await prisma.conversation.findMany({
-    where: { id: { startsWith: "fb_comment_" } },
-    include: CONV_INCLUDE,
-    orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
-    take: 20,
-  });
+  // Chay song song 2 truy van hoi thoai (truoc day chay noi tiep, moi truy
+  // van phai doi 1 ket noi trong pool Neon chi co 5 ket noi — luc pool
+  // ban thi initial load cho rat lau).
+  const [convs, commentConvs] = await Promise.all([
+    prisma.conversation.findMany({
+      include: CONV_INCLUDE,
+      // Sap phu theo id de thu tu on dinh khi nhieu hoi thoai trung
+      // lastMessageAt (import Neon dat cung moc cho 631 hoi thoai).
+      orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+      take: limit,
+    }),
+    // Gom them cac hoi thoai binh luan moi nhat (toi da 20): binh luan cuoi
+    // cung tren Trang la thang 11, nam o vi tri ~924 trong danh sach nen neu
+    // chi lay top 100 thi loc "Binh luan" se trong tron du binh luan da co
+    // trong kho. Gop vao roi sap lai theo lastMessageAt (giu dung thu tu
+    // thoi gian, chi de loc thay ngay ma khong can cuon ~10 trang).
+    prisma.conversation.findMany({
+      where: { id: { startsWith: "fb_comment_" } },
+      include: CONV_INCLUDE,
+      orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+      take: 20,
+    }),
+  ]);
   const seenIds = new Set(convs.map((c: any) => c.id));
   for (const c of commentConvs) {
     if (!seenIds.has(c.id)) {
@@ -308,12 +313,24 @@ export async function getConversationsDelta(
   const messages: Record<string, Message[]> = {};
   for (const c of convs) {
     if (c.customer) customers[c.customer.id] = toCustomer(c.customer);
+  }
+  // 1 truy van tin cho tat ca hoi thoai doi (truoc day 1 truy van cho MOI
+  // hoi thoai, chay noi tiep — toi da 50 lan doi ket noi pool moi lan
+  // poll 5s; pool Neon chi co 5 ket noi nen poll nao cung cham).
+  // Giu dung gioi han 100 tin/hoi thoai nhu cu (cat trong bo nho).
+  if (convs.length > 0) {
     const rows = await prisma.message.findMany({
-      where: { conversationId: c.id, createdAt: { gt: msgSince } },
+      where: {
+        conversationId: { in: convs.map((c: any) => c.id) },
+        createdAt: { gt: msgSince },
+      },
       orderBy: MSG_ORDER,
-      take: 100,
+      take: 500,
     });
-    if (rows.length > 0) messages[c.id] = rows.map((m: any) => toMessage(m));
+    for (const m of rows as any[]) {
+      const list = messages[m.conversationId] || (messages[m.conversationId] = []);
+      if (list.length < 100) list.push(toMessage(m));
+    }
   }
   return {
     serverTime: Date.now(),
@@ -1164,6 +1181,45 @@ async function setPollWatermark(prisma: any, pageId: string, ms: number): Promis
   });
 }
 
+const SYNC_LEASE_KEY = "fb_sync_lease_until";
+const SYNC_LEASE_TTL_MS = 3 * 60 * 1000;
+
+/**
+ * Claim lease DB cho 1 luot fastSync (06/12 — vu inbox load cham):
+ * frontend poll 5s/lan, moc fb_last_synced_at chi cap nhat KHI chay xong
+ * nen trong ~40s chay, moi poll deu thay "cu" va dang ky them 1 fastSync;
+ * guard pollFlight chi chan trong 1 instance Vercel, con cac instance
+ * khac nhau cung chay song song, doi het 5 ket noi pool Neon + loi P2002
+ * (2 luot cung upsert 1 khach/tin). Lease 3 phut: chi 1 luot chay tai 1
+ * thoi diem tren toan bo instance; het han thi luot sau duoc chay lai.
+ * Tra false neu lease dang co hieu luc (co luot khac dang chay).
+ */
+async function claimSyncLease(prisma: any): Promise<boolean> {
+  const untilIso = new Date(Date.now() + SYNC_LEASE_TTL_MS).toISOString();
+  try {
+    // Tao moi neu chua co dong (chi thang khi chua co — 2 luot cung tao
+    // thi 1 thang, 1 loi unique roi roi xuong buoc cap nhat co dieu kien).
+    await prisma.appConfig.create({ data: { key: SYNC_LEASE_KEY, value: untilIso } });
+    return true;
+  } catch {
+    // Da co dong: chi chiem khi lease cu da het han (so chuoi ISO cung
+    // dinh dang nen so sanh tu dien dung).
+    try {
+      const updated = await prisma.appConfig.updateMany({
+        where: { key: SYNC_LEASE_KEY, value: { lt: new Date().toISOString() } },
+        data: { value: untilIso },
+      });
+      return updated.count > 0;
+    } catch {
+      return true; // Loi DB khi claim: cho chay tiep de khong ket cung.
+    }
+  }
+}
+
+async function releaseSyncLease(prisma: any): Promise<void> {
+  await prisma.appConfig.deleteMany({ where: { key: SYNC_LEASE_KEY } });
+}
+
 /**
  * Dong bo poll theo moc thoi gian (watermark): hop nhat MOI hoi thoai co
  * tin moi ke tu lan poll truoc, khong chi top-5. Tra ve so hoi thoai da
@@ -1176,9 +1232,16 @@ async function setPollWatermark(prisma: any, pageId: string, ms: number): Promis
  */
 export async function fastSyncLatestConversations(maxPerPage = 200): Promise<number> {
   if (pollFlight.isInFlight()) return pollFlight.current()!;
+  // Lease co duoc giu boi luot chay nay khong (de finally biet co can
+  // giai phong khong). Khai o ngoai IIFE vi finally o ngoai can doc.
+  let leaseHeld = false;
   const promise = (async () => {
     const startedAt = Date.now();
     const prisma = getPrisma();
+    // Claim lease (xem claimSyncLease): khong claim duoc thi co luot
+    // khac dang chay — bo qua ngay, khong dang ky them viec.
+    leaseHeld = await claimSyncLease(prisma);
+    if (!leaseHeld) return 0;
     const config = await getFbWebhookConfig();
     const allPages = (await getAllConnectedPages()).filter(
       (p) => p.isActive && p.pageAccessToken && p.pageId
@@ -1294,8 +1357,22 @@ export async function fastSyncLatestConversations(maxPerPage = 200): Promise<num
       console.error("Lỗi fastSyncLatestConversations:", err);
     }
     return merged;
-  })().finally(() => {
+  })().finally(async () => {
     pollFlight.clear();
+    if (!leaseHeld) return;
+    const prisma = getPrisma();
+    // Giai phong lease + cap nhat moc KE CA khi chay loi/do giua chung:
+    // truoc day loi se bo qua cap nhat moc nen moi poll 5s sau lai dang
+    // ky them 1 fastSync (stampede). Watermark rieng van giu moc cu khi
+    // dung som nen khong sot tin (fix 06/12).
+    await releaseSyncLease(prisma).catch(() => {});
+    await prisma.appConfig
+      .upsert({
+        where: { key: "fb_last_synced_at" },
+        create: { key: "fb_last_synced_at", value: new Date().toISOString() },
+        update: { value: new Date().toISOString() },
+      })
+      .catch(() => {});
   });
   return pollFlight.begin(promise);
 }
