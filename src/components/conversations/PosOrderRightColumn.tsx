@@ -555,13 +555,16 @@ export function PosOrderRightColumn() {
         if (draftOrder.paymentMethod) patch.paymentMethod = draftOrder.paymentMethod;
         await updateOrderInfo(openOrder.id, patch);
         resetDraftOrder();
-        setViewingOrder({ ...openOrder, ...patch });
+        // Luu xong khong mo modal chi tiet nua: chi luu roi o lai man
+        // hinh POS (anh yeu cau 06/12/2026). Nguoi dung muon xem chi tiet
+        // thi bam vao don o danh sach "Don hang cua khach" ben duoi.
         return;
       }
       const order = await submitCreateOrder(customer);
       if (order) {
         setCreatedOrderCode(order.code || (order as any).orderCode);
-        setViewingOrder(order);
+        // Luu xong khong mo modal chi tiet nua: chi hien banner
+        // "Da tao thanh cong" roi o lai man hinh POS.
         setTimeout(() => setCreatedOrderCode(null), 8000);
       }
     } finally {
