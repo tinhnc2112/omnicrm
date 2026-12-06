@@ -23,9 +23,13 @@ export const dynamic = "force-dynamic";
  *   (returned_time) thi don chuyen sang RETURNED. Chi doi khi don con dang
  *   van chuyen (WAITING_SHIPPER / SHIPPED) — xem resolveSpxTerminalStatus
  *   trong src/lib/spxOrderStatus.ts. KHONG tao/huy van don.
- * - Goi tuan tu, cach nhau 1 giay, toi da 100 don/lan — tong don SPX hien
- *   chi ~30 nen 1 lan chay phu het; gap cookie het han thi DUNG NGAY (khong
- *   goi tiep cac don con lai) va ghi loi vao AppConfig de giao dien biet.
+ * - Chay song song co gioi han (5 don cung luc, 2 lan goi SPX bat dau
+ *   cach nhau toi thieu 200ms de khong ham portal), toi da 100 don/lan —
+ *   tong don SPX hien chi ~30 nen 1 lan chay phu het; truoc day goi tuan
+ *   tu cach nhau 1 giay nen 28 don mat ~29s, 100 don vuot 100s. Cap nhat
+ *   DB gom 1 transaction o cuoi thay vi update xen giua moi lan goi.
+ *   Gap cookie het han thi DUNG NGAY (khong phat sinh don moi) va ghi
+ *   loi vao AppConfig de giao dien biet.
  * - Ket qua ghi vao AppConfig (spx_tracking_last_refresh_*): moc lam moi
  *   cuoi, tom tat so don lam moi/thanh cong/loi/doi trang thai, loi cuoi
  *   (neu co).
@@ -39,7 +43,10 @@ export const dynamic = "force-dynamic";
 const IN_TRANSIT_STATUSES = ["WAITING_SHIPPER", "SHIPPED"];
 // Tong don SPX hien chi ~30 — 100 du de 1 lan chay phu het.
 const MAX_ORDERS = 100;
-const GAP_MS = 1000;
+// So don SPX goi song song (worker pool, khong them dependency moi).
+const CONCURRENCY = 5;
+// Khoang cach toi thieu giua 2 lan goi SPX bat dau (chong ham portal).
+const MIN_START_GAP_MS = 200;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -92,14 +99,17 @@ export async function GET(req: NextRequest) {
       )
       .slice(0, MAX_ORDERS);
 
-    const results: Array<{
+    const fetchedResults: Array<{
       code: string;
       ok: boolean;
       statusText?: string | null;
       eventCount?: number;
       statusChangedTo?: string | null;
       error?: string;
-    }> = [];
+    } | undefined> = new Array(targets.length);
+    // Cap nhat DB gom lai o cuoi (1 transaction) thay vi update xen giua
+    // moi lan goi SPX.
+    const pendingUpdates: Array<{ id: string; data: Record<string, unknown> }> = [];
     let refreshed = 0;
     let failed = 0;
     let deliveredCount = 0;
@@ -107,51 +117,102 @@ export async function GET(req: NextRequest) {
     let cookieExpired = false;
     let lastError = "";
 
-    for (const o of targets) {
-      const trackingNo = String(o.carrierTrackingCode || "").trim();
-      try {
-        const info = await spxCookieTrackOrder(trackingNo);
-        const eventCount = Array.isArray(info.events) ? info.events.length : 0;
-        // Trang thai cuoi tu SPX — chi doi khi don con dang van chuyen.
-        const newStatus = resolveSpxTerminalStatus(info, String(o.status));
-        const statusChanged =
-          newStatus && newStatus !== String(o.status) ? newStatus : null;
-        if (statusChanged === "DELIVERED") deliveredCount += 1;
-        if (statusChanged === "RETURNED") returnedCount += 1;
-        const updateData: Record<string, unknown> = {};
-        if (info.statusText) updateData.spxStatusText = info.statusText;
-        if (statusChanged) updateData.status = statusChanged;
-        if (Object.keys(updateData).length > 0) {
-          await prisma.order.update({
-            where: { id: o.id },
-            data: updateData as any,
-          });
+    // Gioi han toc do goi SPX: cac worker xep hang qua chuoi promise nay
+    // de 2 lan goi khong bao gio bat dau cach nhau duoi MIN_START_GAP_MS.
+    let lastCallStartedAt = 0;
+    let throttleChain: Promise<void> = Promise.resolve();
+    const throttleStart = (): Promise<void> => {
+      const run = throttleChain.then(async () => {
+        const waitMs = lastCallStartedAt + MIN_START_GAP_MS - Date.now();
+        if (waitMs > 0) await sleep(waitMs);
+        lastCallStartedAt = Date.now();
+      });
+      throttleChain = run.catch(() => {});
+      return run;
+    };
+
+    // Worker pool: moi worker lay don tiep theo cho den khi het hoac gap
+    // cookie het han / chua cau hinh (stopped) thi dung phat sinh don moi.
+    // Ket qua giu dung thu tu targets (ghi theo chi so) de response khong doi.
+    let nextIndex = 0;
+    let stopped = false;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (stopped) return;
+        const idx = nextIndex++;
+        if (idx >= targets.length) return;
+        const o = targets[idx];
+        await throttleStart();
+        if (stopped) return;
+        const trackingNo = String(o.carrierTrackingCode || "").trim();
+        try {
+          const info = await spxCookieTrackOrder(trackingNo);
+          const eventCount = Array.isArray(info.events) ? info.events.length : 0;
+          // Trang thai cuoi tu SPX — chi doi khi don con dang van chuyen.
+          const newStatus = resolveSpxTerminalStatus(info, String(o.status));
+          const statusChanged =
+            newStatus && newStatus !== String(o.status) ? newStatus : null;
+          if (statusChanged === "DELIVERED") deliveredCount += 1;
+          if (statusChanged === "RETURNED") returnedCount += 1;
+          const updateData: Record<string, unknown> = {};
+          if (info.statusText) updateData.spxStatusText = info.statusText;
+          if (statusChanged) updateData.status = statusChanged;
+          if (Object.keys(updateData).length > 0) {
+            pendingUpdates.push({ id: o.id, data: updateData });
+          }
+          refreshed += 1;
+          fetchedResults[idx] = {
+            code: o.code,
+            ok: true,
+            statusText: info.statusText || null,
+            eventCount,
+            statusChangedTo: statusChanged,
+          };
+        } catch (err: any) {
+          failed += 1;
+          const msg = String(err?.message || err);
+          lastError = msg;
+          if (err instanceof SpxCookieSessionExpiredError) {
+            cookieExpired = true;
+            fetchedResults[idx] = { code: o.code, ok: false, error: msg };
+            // Cookie da het han — goi tiep chi toan loi, dung ngay.
+            stopped = true;
+            return;
+          }
+          if (err instanceof SpxCookieNotConfiguredError) {
+            fetchedResults[idx] = { code: o.code, ok: false, error: msg };
+            stopped = true;
+            return;
+          }
+          fetchedResults[idx] = { code: o.code, ok: false, error: msg };
         }
-        refreshed += 1;
-        results.push({
-          code: o.code,
-          ok: true,
-          statusText: info.statusText || null,
-          eventCount,
-          statusChangedTo: statusChanged,
-        });
-      } catch (err: any) {
-        failed += 1;
-        const msg = String(err?.message || err);
-        lastError = msg;
-        if (err instanceof SpxCookieSessionExpiredError) {
-          cookieExpired = true;
-          results.push({ code: o.code, ok: false, error: msg });
-          // Cookie da het han — goi tiep chi toan loi, dung ngay.
-          break;
-        }
-        if (err instanceof SpxCookieNotConfiguredError) {
-          results.push({ code: o.code, ok: false, error: msg });
-          break;
-        }
-        results.push({ code: o.code, ok: false, error: msg });
       }
-      await sleep(GAP_MS);
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker())
+    );
+    // Don nao chua kip chay khi gap cookie het han thi khong co ket qua
+    // (giong ban cu: break khoi vong lap, don sau khong xuat hien).
+    const results = fetchedResults.filter(
+      (r): r is NonNullable<typeof r> => Boolean(r)
+    );
+
+    // Ghi DB 1 lan o cuoi (1 transaction) — cac don da fetch xong, chi
+    // con ghi nhanh vao Neon thay vi giu ket noi trong luc doi SPX.
+    if (pendingUpdates.length > 0) {
+      try {
+        await prisma.$transaction(
+          pendingUpdates.map((u) =>
+            prisma.order.update({ where: { id: u.id }, data: u.data as any })
+          ),
+          { maxWait: 15000, timeout: 60000 }
+        );
+      } catch (e: any) {
+        console.error("[cron spx-tracking-refresh] ghi batch loi:", e);
+        if (!lastError) lastError = String(e?.message || e);
+        // Lan chay sau se fetch lai va ghi bu (mapping theo SPX la luy thua).
+      }
     }
 
     // Ghi vet vao AppConfig (dung truc tiep prisma.appConfig.upsert).
@@ -196,3 +257,4 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "internal" }, { status: 500 });
   }
 }
+
