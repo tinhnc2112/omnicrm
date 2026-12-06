@@ -948,6 +948,26 @@ async function mergeRawConversation(
       }
     }
 
+    // TAM CHAN DOAN (se go sau khi tim ra ly do): ghi cau truc dinh
+    // kem cua tin khong co text thuong — chi ghi key/type, khong ghi
+    // noi dung tin.
+    if (!m.message && m.attachments?.data?.length) {
+      try {
+        console.log(
+          `[template-debug] msg ${msgId} atts: ` +
+            JSON.stringify(
+              m.attachments.data.map((a: any) => ({
+                type: a.type,
+                hasPayload: !!a.payload,
+                payloadKeys: a.payload && typeof a.payload === "object" ? Object.keys(a.payload) : typeof a.payload,
+                templateType: a.payload?.template_type,
+                hasText: typeof a.payload?.text === "string",
+                textLen: typeof a.payload?.text === "string" ? a.payload.text.length : 0,
+              }))
+            )
+        );
+      } catch {}
+    }
     let msgText = m.message || "";
     // Uu tien text that trong template truoc nhan dan dinh kem;
     // thong bao van chuyen chi giu trang thai ngan de xem nhanh
