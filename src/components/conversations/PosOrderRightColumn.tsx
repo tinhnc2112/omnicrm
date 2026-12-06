@@ -144,6 +144,8 @@ export function PosOrderRightColumn() {
     updateOrderItemPrice,
     removeOrderItem,
     submitCreateOrder,
+    updateOrderInfo,
+    resetDraftOrder,
     orders,
     fetchOrders,
   } = useCrmStore();
@@ -532,6 +534,30 @@ export function PosOrderRightColumn() {
   const handleCreateOrder = async () => {
     setIsSubmitting(true);
     try {
+      // Khach da co don MOI (thuong la don he thong tu tao khi khach gui
+      // SDT, chua co mon): ghi noi dung draft len don do thay vi tao don
+      // moi gay trung don o tab Don hang. Chi don NEW moi tinh; don da
+      // day van chuyen thi tao moi nhu cu. Khong hien banner "Da tao
+      // thanh cong" o nhanh nay de khoi hieu nham la da tao don moi.
+      const openOrder = (customerOrders || []).find((o) => o.status === "NEW");
+      if (openOrder) {
+        const patch: any = {
+          items: draftOrder.items,
+          shippingFee: draftOrder.isFreeShipping ? 0 : draftOrder.shippingFee,
+          discount: draftOrder.discount,
+        };
+        if (draftOrder.carrierProvider) patch.carrierProvider = draftOrder.carrierProvider;
+        if (draftOrder.warehouseId) patch.warehouseId = draftOrder.warehouseId;
+        const addr = (customer.fullAddress || customer.detailAddress || "").trim();
+        if (addr) patch.customerAddress = addr;
+        if (draftOrder.internalNote) patch.internalNote = draftOrder.internalNote;
+        if (draftOrder.printNote) patch.printNote = draftOrder.printNote;
+        if (draftOrder.paymentMethod) patch.paymentMethod = draftOrder.paymentMethod;
+        await updateOrderInfo(openOrder.id, patch);
+        resetDraftOrder();
+        setViewingOrder({ ...openOrder, ...patch });
+        return;
+      }
       const order = await submitCreateOrder(customer);
       if (order) {
         setCreatedOrderCode(order.code || (order as any).orderCode);
