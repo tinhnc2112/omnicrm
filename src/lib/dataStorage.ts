@@ -315,75 +315,88 @@ export async function getOrders(): Promise<Order[]> {
   return rows.map((o: any) => toOrder(o));
 }
 
+// Map 1 don JSON sang du lieu ghi DB — dung chung cho saveOrders (ghi
+// lai toan bo) va saveOrder (chi ghi 1 don). Khong doi truong nao, khong
+// doi gia tri nao; chi tach ra de 2 ham ghi giong het nhau.
+function orderToDbData(o: Order): any {
+  return {
+    code: o.orderCode || o.code || o.id,
+    customerId: o.customerId,
+    channelId: o.channelId,
+    warehouseId: o.warehouseId,
+    assignedSaleName: o.assignedSale || null,
+    status: o.status,
+    paymentMethod: o.paymentMethod === "BANK_TRANSFER" ? "BANK_TRANSFER" : "COD",
+    isFreeShipping: !!o.isFreeShipping,
+    isPaid: !!o.isPaid,
+    subtotal: o.subtotal ?? 0,
+    shippingFee: o.shippingFee ?? 0,
+    discount: o.discount ?? 0,
+    totalAmount: o.totalAmount ?? 0,
+    codAmount: o.codAmount ?? 0,
+    customerName: o.customerName || "",
+    customerPhone: o.customerPhone || "",
+    shippingProvince: o.province || "",
+    shippingDistrict: o.district || "",
+    shippingWard: o.ward || "",
+    shippingAddress: o.detailAddress || o.customerAddress || "",
+    fullAddress: o.fullAddress || o.customerAddress || "",
+    internalNote: o.internalNote || null,
+    printNote: o.printNote || null,
+    carrierProvider: o.carrierProvider || null,
+    carrierTrackingCode: o.carrierTrackingCode || null,
+    carrierFee: o.carrierFee ?? null,
+    carrierNote: o.carrierNote || null,
+    spxTrackingLink: o.spxTrackingLink || null,
+    spxStatus: o.spxStatus ?? null,
+    spxStatusText: o.spxStatusText || null,
+    tags: o.tags || [],
+    pageId: o.pageId || null,
+    pageName: o.pageName || null,
+    customerAddress: o.customerAddress || null,
+    receiverName: o.receiverName || null,
+    receiverPhone: o.receiverPhone || null,
+    reconciled: !!o.reconciled,
+    reconciledAt: o.reconciledAt ? new Date(o.reconciledAt) : null,
+  };
+}
+
+// Ghi 1 don trong giao dich (upsert + xoa het dong mon cu + tao lai).
+// Dung chung cho saveOrders va saveOrder.
+async function saveOneOrderTx(tx: any, o: Order): Promise<void> {
+  const data = orderToDbData(o);
+  await tx.order.upsert({
+    where: { id: o.id },
+    create: { id: o.id, ...data },
+    update: data,
+  });
+  // Chi tiet don: xoa het roi tao lai theo danh sach (don gian, don it).
+  await tx.orderItem.deleteMany({ where: { orderId: o.id } });
+  for (const it of o.items || []) {
+    await tx.orderItem.create({
+      data: {
+        id: it.id || undefined,
+        orderId: o.id,
+        productId: it.productId,
+        variantId: it.variantId || null,
+        productName: it.productName || "",
+        sku: it.sku || "",
+        quantity: it.quantity || 1,
+        unitPrice: it.unitPrice ?? 0,
+        discount: it.discount ?? 0,
+        totalPrice: it.totalPrice ?? 0,
+        weightGrams: it.weightGrams ?? 0,
+      },
+    });
+  }
+}
+
 export async function saveOrders(orders: Order[]): Promise<void> {
   const prisma = getPrisma();
   const ids = new Set(orders.map((o) => o.id));
   await prisma.$transaction(async (tx: any) => {
     for (const o of orders) {
-      const data: any = {
-        code: o.orderCode || o.code || o.id,
-        customerId: o.customerId,
-        channelId: o.channelId,
-        warehouseId: o.warehouseId,
-        assignedSaleName: o.assignedSale || null,
-        status: o.status,
-        paymentMethod: o.paymentMethod === "BANK_TRANSFER" ? "BANK_TRANSFER" : "COD",
-        isFreeShipping: !!o.isFreeShipping,
-        isPaid: !!o.isPaid,
-        subtotal: o.subtotal ?? 0,
-        shippingFee: o.shippingFee ?? 0,
-        discount: o.discount ?? 0,
-        totalAmount: o.totalAmount ?? 0,
-        codAmount: o.codAmount ?? 0,
-        customerName: o.customerName || "",
-        customerPhone: o.customerPhone || "",
-        shippingProvince: o.province || "",
-        shippingDistrict: o.district || "",
-        shippingWard: o.ward || "",
-        shippingAddress: o.detailAddress || o.customerAddress || "",
-        fullAddress: o.fullAddress || o.customerAddress || "",
-        internalNote: o.internalNote || null,
-        printNote: o.printNote || null,
-        carrierProvider: o.carrierProvider || null,
-        carrierTrackingCode: o.carrierTrackingCode || null,
-        carrierFee: o.carrierFee ?? null,
-        carrierNote: o.carrierNote || null,
-        spxTrackingLink: o.spxTrackingLink || null,
-        spxStatus: o.spxStatus ?? null,
-        spxStatusText: o.spxStatusText || null,
-        tags: o.tags || [],
-        pageId: o.pageId || null,
-        pageName: o.pageName || null,
-        customerAddress: o.customerAddress || null,
-        receiverName: o.receiverName || null,
-        receiverPhone: o.receiverPhone || null,
-        reconciled: !!o.reconciled,
-        reconciledAt: o.reconciledAt ? new Date(o.reconciledAt) : null,
-      };
-      await tx.order.upsert({
-        where: { id: o.id },
-        create: { id: o.id, ...data },
-        update: data,
-      });
-      // Chi tiet don: xoa het roi tao lai theo danh sach (don gian, don it).
-      await tx.orderItem.deleteMany({ where: { orderId: o.id } });
-      for (const it of o.items || []) {
-        await tx.orderItem.create({
-          data: {
-            id: it.id || undefined,
-            orderId: o.id,
-            productId: it.productId,
-            variantId: it.variantId || null,
-            productName: it.productName || "",
-            sku: it.sku || "",
-            quantity: it.quantity || 1,
-            unitPrice: it.unitPrice ?? 0,
-            discount: it.discount ?? 0,
-            totalPrice: it.totalPrice ?? 0,
-            weightGrams: it.weightGrams ?? 0,
-          },
-        });
-      }
+      await saveOneOrderTx(tx, o);
     }
     const existing = await tx.order.findMany({ select: { id: true } });
     for (const row of existing) {
@@ -391,6 +404,17 @@ export async function saveOrders(orders: Order[]): Promise<void> {
         await tx.order.delete({ where: { id: row.id } });
       }
     }
+  }, DATA_TX_OPTS);
+}
+
+// Chi ghi 1 don (khong quet/xoa don khac). Dung cho duong day don SPX:
+// sau khi tao van don that chi can luu ma van don cua don do, khong can
+// ghi lai toan bo ~40 don (vua cham, vua de vuot timeout giao dich).
+// Ket qua luu giong het saveOrders cho don nay, chi nhanh hon.
+export async function saveOrder(order: Order): Promise<void> {
+  const prisma = getPrisma();
+  await prisma.$transaction(async (tx: any) => {
+    await saveOneOrderTx(tx, order);
   }, DATA_TX_OPTS);
 }
 
