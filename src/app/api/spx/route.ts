@@ -30,7 +30,7 @@ import {
   SpxCookieSessionExpiredError,
   SpxCookieNotConfiguredError,
 } from "@/lib/spxCookieClient";
-import { resolveSpxTerminalStatus } from "@/lib/spxOrderStatus";
+import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
 
 // Các thao tác SPX trên đơn FB CRM. Mọi key đều nằm phía server, route này
 // không bao giờ trả key về client.
@@ -303,9 +303,9 @@ async function handleSpxCookieAction(
         (order as any).spxStatusText = info.statusText;
       }
       // Trang thai don di theo SPX (giong cron spx-tracking-refresh):
-      // giao thanh cong -> DELIVERED, hoan -> RETURNED, chi khi don con
-      // dang van chuyen.
-      const _spxNewStatus = resolveSpxTerminalStatus(
+      // lay hang -> SHIPPED, giao thanh cong -> DELIVERED, hoan ->
+      // RETURNED, chi khi don con dang van chuyen.
+      const _spxNewStatus = resolveSpxOrderStatus(
         info,
         String((order as any).status || "")
       );
