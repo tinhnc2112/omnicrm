@@ -3005,25 +3005,33 @@ export default function OrdersPage() {
                         <div className="mt-2 border border-border rounded-xl divide-y divide-border bg-background">
                           {products
                             .filter((p) => (p as any).status !== "INACTIVE")
-                            .map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => handleCreateAddProduct(p)}
-                                className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2"
-                              >
-                                <span className="min-w-0">
-                                  <span className="block truncate text-[14px]">{p.name}</span>
-                                  <span className="block truncate text-xs text-muted-foreground">
-                                    Mã: {p.sku}
-                                    {typeof p.availableStock === "number" ? ` | Tồn: ${p.availableStock}` : ""}
+                            .flatMap((p) =>
+                              p.variants && p.variants.length > 0
+                                ? p.variants.map((v) => ({ product: p, variant: v as ProductVariant }))
+                                : [{ product: p, variant: undefined as ProductVariant | undefined }]
+                            )
+                            .map(({ product: p, variant: v }) => {
+                              const stock = v?.availableStock ?? v?.stock ?? p.availableStock;
+                              return (
+                                <button
+                                  key={v ? `${p.id}_${v.id}` : p.id}
+                                  type="button"
+                                  onClick={() => handleCreateAddProduct(p, v)}
+                                  className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2"
+                                >
+                                  <span className="min-w-0">
+                                    <span className="block truncate text-[14px]">{v ? `${p.name} - ${v.name}` : p.name}</span>
+                                    <span className="block truncate text-xs text-muted-foreground">
+                                      Mã: {v ? v.sku : p.sku}
+                                      {typeof stock === "number" ? ` | Tồn: ${stock}` : ""}
+                                    </span>
                                   </span>
-                                </span>
-                                <span className="text-primary font-medium shrink-0 tabular-nums text-[14px]">
-                                  {formatVND(p.basePrice || 0)}
-                                </span>
-                              </button>
-                            ))}
+                                  <span className="text-primary font-medium shrink-0 tabular-nums text-[14px]">
+                                    {formatVND((v?.price ?? p.basePrice) || 0)}
+                                  </span>
+                                </button>
+                              );
+                            })}
                         </div>
                       )}
                       {createProductSearch.trim() !== "" && createMatchingItems.length > 0 && (
