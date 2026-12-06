@@ -138,9 +138,21 @@ export async function GET(req: NextRequest) {
 
     const sinceMs = sinceParam ? Number(sinceParam) || 0 : 0;
     const isDelta = isAutoPoll && sinceMs > 0;
-    const delta = isDelta
-      ? await getConversationsDelta(sinceMs, limit)
-      : await getInitialConversations(100);
+    // Pool Neon chi co 5 ket noi: luc ban, doc co the chet P2024.
+    // Thu lai 1 lan sau 500ms thay vi tra 500 ngay (frontend giu
+    // danh sach cu, nhung doc thanh cong thi hien du lieu luon).
+    let delta;
+    try {
+      delta = isDelta
+        ? await getConversationsDelta(sinceMs, limit)
+        : await getInitialConversations(100);
+    } catch (readErr: any) {
+      console.error("[conversations] doc loi, thu lai 1 lan:", readErr?.message || readErr);
+      await new Promise((r) => setTimeout(r, 500));
+      delta = isDelta
+        ? await getConversationsDelta(sinceMs, limit)
+        : await getInitialConversations(100);
+    }
 
     return NextResponse.json({
       success: true,
@@ -176,6 +188,7 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (error: any) {
+    console.error("[conversations] GET loi:", error?.message || error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
 }
