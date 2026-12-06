@@ -140,7 +140,7 @@ interface CrmStore {
   applyDetectedPhoneToCustomer: (customerId: string, phone: string) => void;
   applyDetectedAddressToCustomer: (
     customerId: string,
-    parsed: { detail: string; ward: string; district: string; province: string; fullText: string }
+    parsed: { detail: string; ward: string; district: string; province: string; fullText: string; hamlet?: string }
   ) => void;
   resolveCustomerFacebookProfile: (params: {
     customerId: string;
@@ -1376,6 +1376,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   applyDetectedAddressToCustomer: (customerId, parsed) => {
+    // Hamlet (thon/xom/ap) phai giu trong detailAddress: bo tach tach
+    // rieng hamlet khoi detail, nhung nhan van don + picker can no
+    // (fullText da gom hamlet san).
+    const detailWithHamlet = [parsed.hamlet, parsed.detail].filter(Boolean).join(", ");
     set((state) => {
       const customer = state.customers[customerId];
       if (!customer) return state;
@@ -1387,7 +1391,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             province: parsed.province,
             district: parsed.district,
             ward: parsed.ward,
-            detailAddress: parsed.detail,
+            detailAddress: detailWithHamlet,
             fullAddress: parsed.fullText,
           },
         },
@@ -1405,7 +1409,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           province: parsed.province,
           district: parsed.district,
           ward: parsed.ward,
-          detailAddress: parsed.detail,
+          detailAddress: detailWithHamlet,
           fullAddress: parsed.fullText,
         },
       }),
@@ -1939,6 +1943,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         // deu co customerAvatar rong.
         customerAvatar: (customer as any).avatar || activeConv?.customerAvatar || "",
         customerAddress: customer.fullAddress || customer.detailAddress || "",
+        // Dia chi co cau truc (picker): server luu vao cac cot province/
+        // district/ward + detailAddress/shippingAddress thay vi de "".
+        province: customer.province || "",
+        district: customer.district || "",
+        ward: customer.ward || "",
+        detailAddress: customer.detailAddress || "",
         items: state.draftOrder.items,
         shippingFee: state.draftOrder.isFreeShipping ? 0 : state.draftOrder.shippingFee,
         discount: state.draftOrder.discount,
