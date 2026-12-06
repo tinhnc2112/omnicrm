@@ -1490,6 +1490,12 @@ export default function OrdersPage() {
     if (!d || Number.isNaN(d.getTime())) return "";
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   };
+  // Ngay gio tao don dang "HH:MM DD/MM" cho cot Thoi gian o bang desktop.
+  const orderDateTimeStr = (o: Order): string => {
+    const d = o.createdAt ? new Date(o.createdAt) : null;
+    if (!d || Number.isNaN(d.getTime())) return "";
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")} ${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+  };
   // Tom tat san pham kieu Pancake: "Chua co san pham" / "Nhieu san pham (n)" /
   // "Ten xSL" khi chi co 1 mat hang.
   const productSummaryText = (o: Order): string => {
@@ -1907,7 +1913,7 @@ export default function OrdersPage() {
 
       {/* 3. The trang noi dung (trang) kieu Poscake. Mobile: nen trong suot de
           cac the don doc nhu the rieng tren nen xam (kieu Pancake). */}
-      <div className="flex-1 min-h-0 bg-card rounded-lg flex flex-col overflow-hidden max-md:bg-transparent max-md:rounded-none">
+      <div className="flex-1 min-h-0 bg-card rounded-[18px] border border-border shadow-sm flex flex-col overflow-hidden max-md:bg-transparent max-md:rounded-none">
         {/* 3a. Tab phu kieu Poscake: Don hang / Can xu ly + icon tai lai, lich.
             Chi hien tren desktop. */}
         <div className="hidden md:flex items-center justify-between px-4 shrink-0 border-b border-border">
@@ -2139,27 +2145,28 @@ export default function OrdersPage() {
         </div>
       )}
 
-      {/* 4. Bang danh sach: 10 cot du lieu (checkbox | ID | VC | Hanh trinh |
-          The | Ghi chu | Khach hang | San pham | SDT | Dia chi | Trang thai).
-          Chi hien tren desktop (md+); mobile dung danh sach the ben duoi. */}
+      {/* 4. Bang danh sach: 10 cot du lieu (checkbox | ID | VC | Khach hang |
+          SDT | San pham | Dia chi | Hanh trinh | Thoi gian | The/Ghi chu |
+          Trang thai). Chi hien tren desktop (md+); mobile dung danh sach the
+          ben duoi. */}
       <div className="flex-1 overflow-auto hidden md:block">
         <table className="w-full border-collapse text-[13px] text-left table-fixed">
           <colgroup>
-            <col className="w-10" />
-            <col className="w-[100px]" />
-            <col className="w-[72px]" />
-            <col className="w-[167px]" />
-            <col className="w-[130px]" />
-            <col className="w-[56px]" />
-            <col className="w-[170px]" />
-            <col className="w-[170px]" />
-            <col className="w-[200px]" />
+            <col className="w-9" />
+            <col className="w-[92px]" />
+            <col className="w-[64px]" />
+            <col className="w-[168px]" />
+            <col className="w-[176px]" />
+            <col className="w-[150px]" />
             <col />
-            <col className="w-[160px]" />
+            <col className="w-[150px]" />
+            <col className="w-[88px]" />
+            <col className="w-[110px]" />
+            <col className="w-[150px]" />
           </colgroup>
           <TableHeader className="bg-muted sticky top-0 z-10 whitespace-nowrap">
             <TableRow className="border-b hover:bg-muted">
-              <TableHead className="h-10 w-10 px-3 py-0 text-center">
+              <TableHead className="h-10 w-9 px-3 py-0 text-center text-xs font-medium text-muted-foreground">
                 <Checkbox
                   checked={
                     selectedOrderIds.length > 0 &&
@@ -2168,16 +2175,16 @@ export default function OrdersPage() {
                   onCheckedChange={(v) => handleSelectAll(v === true)}
                 />
               </TableHead>
-              <TableHead className="h-10 w-[100px] px-3 py-0">ID</TableHead>
-              <TableHead className="h-10 w-[72px] px-2 py-0">VC</TableHead>
-              <TableHead className="h-10 w-[167px] px-2 py-0">Hành trình</TableHead>
-              <TableHead className="h-10 w-[130px] px-2 py-0">Thẻ</TableHead>
-              <TableHead className="h-10 w-[56px] px-2 py-0 text-center">Ghi chú</TableHead>
-              <TableHead className="h-10 w-[170px] px-3 py-0">Khách hàng</TableHead>
-              <TableHead className="h-10 w-[170px] px-2 py-0">Sản phẩm</TableHead>
-              <TableHead className="h-10 w-[200px] px-3 py-0">SĐT</TableHead>
-              <TableHead className="h-10 px-3 py-0">Địa chỉ</TableHead>
-              <TableHead className="h-10 w-[160px] px-3 py-0">Trạng thái</TableHead>
+              <TableHead className="h-10 w-[92px] px-3 py-0 text-xs font-medium text-muted-foreground">ID</TableHead>
+              <TableHead className="h-10 w-[64px] px-2 py-0 text-xs font-medium text-muted-foreground">VC</TableHead>
+              <TableHead className="h-10 w-[168px] px-3 py-0 text-xs font-medium text-muted-foreground">Khách hàng</TableHead>
+              <TableHead className="h-10 w-[176px] px-3 py-0 text-xs font-medium text-muted-foreground">SĐT</TableHead>
+              <TableHead className="h-10 w-[150px] px-2 py-0 text-xs font-medium text-muted-foreground">Sản phẩm</TableHead>
+              <TableHead className="h-10 px-3 py-0 text-xs font-medium text-muted-foreground">Địa chỉ</TableHead>
+              <TableHead className="h-10 w-[150px] px-2 py-0 text-xs font-medium text-muted-foreground">Hành trình</TableHead>
+              <TableHead className="h-10 w-[88px] px-2 py-0 text-xs font-medium text-muted-foreground">Thời gian</TableHead>
+              <TableHead className="h-10 w-[110px] px-2 py-0 text-xs font-medium text-muted-foreground">Thẻ/Ghi chú</TableHead>
+              <TableHead className="h-10 w-[150px] px-3 py-0 text-xs font-medium text-muted-foreground">Trạng thái</TableHead>
             </TableRow>
           </TableHeader>
 
@@ -2246,11 +2253,11 @@ export default function OrdersPage() {
                   <TableRow
                     key={o.id}
                     className={
-                      isSelected ? "bg-sky-100 hover:bg-sky-100/80" : "even:bg-muted/50"
+                      isSelected ? "h-[52px] bg-sky-100 hover:bg-sky-100/80" : "h-[52px] hover:bg-muted/50"
                     }
                   >
                     {/* Checkbox */}
-                    <TableCell className="px-3 py-1.5 text-center">
+                    <TableCell className="px-3 py-0 text-center">
                       <Checkbox
                         checked={isSelected}
                         onCheckedChange={() => toggleSelectOrder(o.id)}
@@ -2259,7 +2266,7 @@ export default function OrdersPage() {
 
                     {/* ID: icon kenh (14px) + ma, bam de sao chep (nhu Poscake);
                         bam ten khach moi mo chi tiet */}
-                    <TableCell className="px-3 py-1.5">
+                    <TableCell className="px-3 py-0">
                       <div className="flex items-center gap-1.5 whitespace-nowrap">
                         <OrderChannelIcon channelId={o.channelId} channelName={o.channelName} />
                         <span
@@ -2274,10 +2281,10 @@ export default function OrdersPage() {
 
                     {/* VC: chi chu ma hang ngan + dau tick (khong logo).
                         Ghi chu DVVC gop vao tooltip. */}
-                    <TableCell className="px-2 py-1.5">
+                    <TableCell className="px-2 py-0">
                       {o.carrierProvider ? (
                         <span
-                          className="inline-flex items-center gap-1 whitespace-nowrap select-none"
+                          className="inline-flex items-center gap-1 whitespace-nowrap select-none rounded-md bg-muted px-1.5 py-0.5"
                           title={o.carrierNote ? `Ghi chú ĐVVC: ${o.carrierNote}` : o.carrierProvider}
                         >
                           <span className="font-medium text-foreground">
@@ -2288,12 +2295,101 @@ export default function OrdersPage() {
                       ) : null}
                     </TableCell>
 
+                    {/* Khach hang: avatar + ten; bam ten mo chi tiet. Ghi chu noi bo
+                        gop vao tooltip cua ten khach. */}
+                    <TableCell className="px-3 py-0">
+                      <div
+                        onClick={() => setSelectedOrderToEdit(o)}
+                        className="flex items-center gap-2 cursor-pointer group/cust hover:opacity-95"
+                        title={o.internalNote ? `Ghi chú: ${o.internalNote}` : undefined}
+                      >
+                        <CustomerAvatar
+                          name={o.customerName}
+                          avatar={o.customerAvatar || customers[o.customerId]?.avatar || ""}
+                          customerId={o.customerId}
+                          sizeClassName="w-7 h-7"
+                          showBadge={false}
+                          clickable={false}
+                        />
+                        <span className="font-medium text-foreground group-hover/cust:text-muted-foreground truncate max-w-[110px]">
+                          {o.customerName}
+                        </span>
+                      </div>
+                    </TableCell>
+
+                    {/* SDT + huy hieu nha mang mau theo nha mang; bam SDT thi
+                        sao chep so (nhu bam ma don / ma van don). */}
+                    <TableCell className="px-3 py-0">
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
+                        {o.customerPhone ? (
+                          <button
+                            type="button"
+                            title="Bấm để sao chép số điện thoại"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopyPhone(o.id, o.customerPhone);
+                            }}
+                            className="flex items-center gap-1 font-medium text-primary tabular-nums cursor-pointer hover:underline"
+                          >
+                            {copiedPhoneId === o.id ? (
+                              <Check className="h-3.5 w-3.5 text-green-600" />
+                            ) : null}
+                            {o.customerPhone}
+                          </button>
+                        ) : (
+                          <span className="font-medium text-primary tabular-nums">-</span>
+                        )}
+                        {o.customerPhone && renderSimCarrierBadge(o.customerPhone)}
+                      </div>
+                    </TableCell>
+
+                    {/* San pham: ten san pham dau + so luong, con lai gom "+n",
+                        di chuot xem du danh sach. Dung flex (khong wrap) thay cho
+                        'block truncate' co span long: globals.css dat text-wrap:
+                        pretty cho moi span, lam khoang trang truoc '+n' thanh diem
+                        ngat dong -> o cao 2 dong, dong cao 53px. Flex thi '+n' la
+                        muc rieng, khong con diem ngat; ten SP van truncate. */}
+                    <TableCell className="px-2 py-0">
+                      {orderItems.length > 0 && firstItem ? (
+                        <div className="min-w-0">
+                          <span
+                            className="flex items-center gap-1 truncate"
+                          title={orderItems.map((it) => `${it.productName} ×${it.quantity}`).join(", ")}
+                        >
+                          <span className="min-w-0 truncate">
+                            {firstItem.productName} ×{firstItem.quantity}
+                          </span>
+                          {orderItems.length > 1 && (
+                            <span className="shrink-0 text-muted-foreground">
+                              +{orderItems.length - 1}
+                            </span>
+                          )}
+                          </span>
+                          <span className="block truncate text-[11px] text-muted-foreground tabular-nums">
+                            {formatVND(o.codAmount ?? o.totalAmount ?? 0)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">-</span>
+                      )}
+                    </TableCell>
+
+                    {/* Dia chi: cat ngan 1 dong + tooltip toan van */}
+                    <TableCell className="px-3 py-0 text-muted-foreground">
+                      <span
+                        className="block truncate"
+                        title={o.customerAddress || o.fullAddress || ""}
+                      >
+                        {o.customerAddress || o.fullAddress || "-"}
+                      </span>
+                    </TableCell>
+
                     {/* Hanh trinh: moc SPX moi nhat (mo ta + gio) neu tra duoc;
                         chua co ma van don thi "Chưa đẩy ĐVVC". Di chuot xem
                         du cac moc; nut xoay tai lai hanh trinh tu SPX. Tra loi
                         thi hien loi do chu (vd het han cookie) thay vi lang le
                         giu du lieu cu — vu cookie SPX het han 05/12. */}
-                    <TableCell className="px-2 py-1.5">
+                    <TableCell className="px-2 py-0">
                       <div className="min-w-0" title={journeyTooltip}>
                         {journeyLatest ? (
                           <>
@@ -2333,12 +2429,18 @@ export default function OrdersPage() {
                       </div>
                     </TableCell>
 
-                    {/* The: chi hien the dau tien dang vien thuoc nhat (cham xanh),
-                        the con lai gom "+n", di chuot xem du — tranh tran cot nhu truoc. */}
-                    <TableCell className="px-2 py-1.5">
-                      {o.tags && o.tags.length > 0 ? (
+                    {/* Thời gian: giờ + ngày tạo đơn */}
+                    <TableCell className="px-2 py-0">
+                      <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                        {orderDateTimeStr(o)}
+                      </span>
+                    </TableCell>
+                    {/* The/Ghi chú: thẻ đầu tiên + icon ghi chú gộp trong một ô */}
+                    <TableCell className="px-2 py-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {o.tags && o.tags.length > 0 ? (
                         <span
-                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-muted text-xs text-muted-foreground whitespace-nowrap max-w-[110px] overflow-hidden"
+                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-muted text-xs text-muted-foreground whitespace-nowrap max-w-[72px] min-w-0 overflow-hidden"
                           title={o.tags.join(", ")}
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-status-received shrink-0" />
@@ -2348,112 +2450,23 @@ export default function OrdersPage() {
                           )}
                         </span>
                       ) : null}
-                    </TableCell>
-
-                    {/* Ghi chu: icon ghi chu khi don co ghi chu (noi bo hoac in),
-                        di chuot xem toan van. */}
-                    <TableCell className="px-2 py-1.5 text-center">
-                      {noteText ? (
+                        {noteText ? (
                         <span
                           title={noteText}
-                          className="inline-flex items-center justify-center cursor-pointer"
+                          className="inline-flex shrink-0 items-center justify-center cursor-pointer"
                         >
                           <StickyNote className="w-4 h-4 text-muted-foreground" />
                         </span>
                       ) : null}
-                    </TableCell>
-
-                    {/* Khach hang: avatar + ten; bam ten mo chi tiet. Ghi chu noi bo
-                        gop vao tooltip cua ten khach. */}
-                    <TableCell className="px-3 py-1.5">
-                      <div
-                        onClick={() => setSelectedOrderToEdit(o)}
-                        className="flex items-center gap-2 cursor-pointer group/cust hover:opacity-95"
-                        title={o.internalNote ? `Ghi chú: ${o.internalNote}` : undefined}
-                      >
-                        <CustomerAvatar
-                          name={o.customerName}
-                          avatar={o.customerAvatar || customers[o.customerId]?.avatar || ""}
-                          customerId={o.customerId}
-                          sizeClassName="w-6 h-6"
-                          showBadge={false}
-                          clickable={false}
-                        />
-                        <span className="font-medium text-foreground group-hover/cust:text-muted-foreground truncate max-w-[110px]">
-                          {o.customerName}
-                        </span>
                       </div>
                     </TableCell>
-
-                    {/* San pham: ten san pham dau + so luong, con lai gom "+n",
-                        di chuot xem du danh sach. Dung flex (khong wrap) thay cho
-                        'block truncate' co span long: globals.css dat text-wrap:
-                        pretty cho moi span, lam khoang trang truoc '+n' thanh diem
-                        ngat dong -> o cao 2 dong, dong cao 53px. Flex thi '+n' la
-                        muc rieng, khong con diem ngat; ten SP van truncate. */}
-                    <TableCell className="px-2 py-1.5">
-                      {orderItems.length > 0 && firstItem ? (
-                        <span
-                          className="flex items-center gap-1 truncate"
-                          title={orderItems.map((it) => `${it.productName} ×${it.quantity}`).join(", ")}
-                        >
-                          <span className="min-w-0 truncate">
-                            {firstItem.productName} ×{firstItem.quantity}
-                          </span>
-                          {orderItems.length > 1 && (
-                            <span className="shrink-0 text-muted-foreground">
-                              +{orderItems.length - 1}
-                            </span>
-                          )}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">-</span>
-                      )}
-                    </TableCell>
-
-                    {/* SDT + huy hieu nha mang mau theo nha mang; bam SDT thi
-                        sao chep so (nhu bam ma don / ma van don). */}
-                    <TableCell className="px-3 py-1.5">
-                      <div className="flex items-center gap-1.5 whitespace-nowrap">
-                        {o.customerPhone ? (
-                          <button
-                            type="button"
-                            title="Bấm để sao chép số điện thoại"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleCopyPhone(o.id, o.customerPhone);
-                            }}
-                            className="flex items-center gap-1 font-medium text-primary tabular-nums cursor-pointer hover:underline"
-                          >
-                            {copiedPhoneId === o.id ? (
-                              <Check className="h-3.5 w-3.5 text-green-600" />
-                            ) : null}
-                            {o.customerPhone}
-                          </button>
-                        ) : (
-                          <span className="font-medium text-primary tabular-nums">-</span>
-                        )}
-                        {o.customerPhone && renderSimCarrierBadge(o.customerPhone)}
-                      </div>
-                    </TableCell>
-
-                    {/* Dia chi: cat ngan 1 dong + tooltip toan van */}
-                    <TableCell className="px-3 py-1.5 text-muted-foreground">
-                      <span
-                        className="block truncate"
-                        title={o.customerAddress || o.fullAddress || ""}
-                      >
-                        {o.customerAddress || o.fullAddress || "-"}
-                      </span>
-                    </TableCell>
-
                     {/* Trang thai: pill NHAT (Badge variant trang thai moi) — giu
                         hinh dang cu (tran cot, cao 24px, bo rounded-md), chu can
                         trai, mui ten xuong ben phai. Hover mo menu, bam de ghim
                         (HoverDropdownMenu): chuyen trang thai + Huy don + Xoa
                         don + Tao trung lap. Don da huy chi con Xoa don +
                         Tao trung lap. */}
-                    <TableCell className="px-3 py-1.5">
+                    <TableCell className="px-3 py-0">
                       <HoverDropdownMenu
                         trigger={
                           <button
@@ -2462,7 +2475,7 @@ export default function OrdersPage() {
                               badgeVariants({
                                 variant: STATUS_BADGE_VARIANT[o.status] || "statusReceived",
                               }),
-                              "h-6 w-full cursor-pointer justify-between rounded-md px-2.5 text-[13px] font-normal"
+                              "h-6 inline-flex w-auto max-w-full cursor-pointer justify-between rounded-md px-2.5 text-[13px] font-normal"
                             )}
                           >
                             <span className="truncate">
@@ -2471,7 +2484,7 @@ export default function OrdersPage() {
                             <ChevronDown className="h-3 w-3 shrink-0" />
                           </button>
                         }
-                        triggerClassName="w-full"
+                        triggerClassName="w-auto max-w-full"
                         align="end"
                         contentClassName="w-52"
                       >
