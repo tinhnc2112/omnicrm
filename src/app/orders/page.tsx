@@ -2807,7 +2807,11 @@ export default function OrdersPage() {
                       className="p-2 bg-card border border-destructive/20 rounded-lg text-xs"
                     >
                       <span className="font-medium text-foreground">{b.code}</span>
-                      <span className="text-destructive"> — Thiếu: {b.missingLabels.join(", ")}</span>
+                      {b.missing?.includes("spx") || b.missing?.includes("error") ? (
+                        <span className="text-destructive"> — Lỗi: {b.missingLabels.join(", ")}</span>
+                      ) : (
+                        <span className="text-destructive"> — Thiếu: {b.missingLabels.join(", ")}</span>
+                      )}
                     </div>
                   ))}
                 </div>
