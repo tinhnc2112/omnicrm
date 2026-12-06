@@ -11,7 +11,7 @@ import {
 } from "@/lib/realConversationsStore";
 import { getFbWebhookConfig, getAllConnectedPages } from "@/lib/webhookConfig";
 import { pullWorkerMessages } from "@/lib/fbWebhookPull";
-import { maybeReconcileMissingAutoOrders } from "@/lib/autoOrderFromPhone";
+import { maybeReconcileMissingAutoOrders, RECONCILE_INTERVAL_MS } from "@/lib/autoOrderFromPhone";
 
 // GET /api/facebook/conversations
 // - ?poll=true&since=<ms>&limit=50 : poll delta — chi tra hoi thoai/tin
@@ -28,9 +28,16 @@ export async function GET(req: NextRequest) {
     // goi getAllConnectedPages rieng — trung voi truy van channel trong
     // getFbWebhookConfig — va publicConnectedPages o cuoi ham goi lai
     // lan 3; moi lan deu phai doi 1 ket noi pool Neon chi co 5 ket noi).
-    const [config, lastSyncedAt] = await Promise.all([
+    const [config, lastSyncedAt, jobLastRun] = await Promise.all([
       getFbWebhookConfig(),
       getLastSyncedAtMs(),
+      // Moc chay cuoi cua 2 tac vu nen (1 truy van) — de gate after() o
+      // duoi truoc khi spawn, thay vi spawn moi lan poll roi de tac vu
+      // tu no-op ben trong.
+      getJobLastRunMs([
+        "fb_comments_last_synced_at",
+        "auto_order_reconcile_last_run_at",
+      ]),
     ]);
     const connectedPages = config.connectedPages || [];
     const { searchParams } = new URL(req.url);
@@ -142,23 +149,47 @@ export async function GET(req: NextRequest) {
         );
       }
     }
+    // Gate tac vu nen O ROUTE (moc da doc 1 lan o dau ham): chi spawn
+    // after() khi cooldown that su het — thay vi spawn moi lan poll (5s)
+    // roi de tac vu tu no-op ben trong (moi lan van ton 1 ket noi Neon +
+    // 1 cuoc goi HTTP, va after() giu invocation mo). Tac vu ben trong
+    // van giu cooldown + chong chay chong cua no, nen 2 poll song song
+    // cung thay het han cung khong chay trung. Keo D1 o tren giu nhu cu:
+    // no khong co moc last-run trong DB (chi chan 2s + single-flight
+    // trong tien trinh) va phai chay moi lan poll de tin realtime ve kip.
+    // (COMMENTS_SYNC_COOLDOWN_MS = 10 phut — mirror hang so rieng trong
+    // src/lib/realConversationsStore.ts; RECONCILE_INTERVAL_MS = 15 phut
+    // import tu src/lib/autoOrderFromPhone.ts.)
+    const COMMENTS_SYNC_COOLDOWN_MS = 10 * 60 * 1000;
+    const nowMs = Date.now();
+    const commentsStale =
+      nowMs - (jobLastRun.get("fb_comments_last_synced_at") ?? 0) >
+      COMMENTS_SYNC_COOLDOWN_MS;
+    const reconcileStale =
+      nowMs - (jobLastRun.get("auto_order_reconcile_last_run_at") ?? 0) >
+      RECONCILE_INTERVAL_MS;
+
     // Dong bo binh luan nhe (chi khi cooldown rieng 10 phut troi qua):
     // chay nen, khong chan response poll; tin moi se ve o lan poll sau.
-    after(() =>
-      syncCommentsFromMeta(false).catch((e) =>
-        console.warn("Background comment sync failed:", e)
-      )
-    );
+    if (commentsStale) {
+      after(() =>
+        syncCommentsFromMeta(false).catch((e) =>
+          console.warn("Background comment sync failed:", e)
+        )
+      );
+    }
 
     // Quet lai tu tao don (safety net): neu co tin khach 48h qua co SDT
     // ma chua co don mo thi tao bu. Toi da 1 lan moi 15 phut (moc
     // auto_order_reconcile_last_run_at), chay nen khong chan response
     // poll; chay lai an toan (khong tao trung nho lop chong trung).
-    after(() =>
-      maybeReconcileMissingAutoOrders().catch((e) =>
-        console.warn("[auto-order] quet lai (poll) loi:", e)
-      )
-    );
+    if (reconcileStale) {
+      after(() =>
+        maybeReconcileMissingAutoOrders().catch((e) =>
+          console.warn("[auto-order] quet lai (poll) loi:", e)
+        )
+      );
+    }
 
     const sinceMs = sinceParam ? Number(sinceParam) || 0 : 0;
     const isDelta = isAutoPoll && sinceMs > 0;
@@ -229,6 +260,27 @@ async function getLastSyncedAtMs(): Promise<number | null> {
   }
 }
 
+// Doc 1 lan moc chay cuoi cua cac tac vu nen (AppConfig) de route gate
+// after() truoc khi spawn. Loi doc -> tra Map rong (moi tac vu coi nhu
+// het han, spawn nhu cu) de khong bao gio mat tac vu vi loi doc.
+async function getJobLastRunMs(keys: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  try {
+    const { getPrisma } = await import("@/lib/prisma");
+    const rows = await getPrisma().appConfig.findMany({
+      where: { key: { in: keys } },
+      select: { key: true, value: true },
+    });
+    for (const row of rows) {
+      const ms = new Date(row.value).getTime();
+      if (!Number.isNaN(ms)) out.set(row.key, ms);
+    }
+  } catch {
+    // Giu Map rong — caller coi nhu het han.
+  }
+  return out;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const config = await getFbWebhookConfig();
@@ -278,5 +330,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
 
 
