@@ -515,6 +515,8 @@ export default function OrdersPage() {
   const [journeyLoadingIds, setJourneyLoadingIds] = useState<Record<string, boolean>>({});
   // Sao chep ma van don: id don vua copy (hien tick xanh trong 2 giay).
   const [copiedTrackingId, setCopiedTrackingId] = useState<string | null>(null);
+  // Sao chep SDT: id don vua copy (hien tick xanh trong 2 giay).
+  const [copiedPhoneId, setCopiedPhoneId] = useState<string | null>(null);
   const journeyFetchingRef = useRef<Set<string>>(new Set());
   const journeyFetchedIdsRef = useRef<Set<string>>(new Set());
   // Mốc tra lỗi gần nhất theo đơn (để tự thử lại sau JOURNEY_RETRY_AFTER_MS).
@@ -896,6 +898,27 @@ export default function OrdersPage() {
     setCopiedTrackingId(orderId);
     setTimeout(() => setCopiedTrackingId((cur) => (cur === orderId ? null : cur)), 2000);
     showToast(`Đã sao chép mã vận đơn ${code}`);
+  };
+
+  // Bấm SĐT ở cột SĐT thì sao chép số (như sao chép mã vận đơn): clipboard
+  // API + fallback textarea; copy số gốc (chỉ chữ số) để dán thẳng vào
+  // trình quay số/tin nhắn; báo toast + hiện tick xanh 2 giây.
+  const handleCopyPhone = async (orderId: string, phone: string) => {
+    const digits = (phone || "").replace(/[^0-9+]/g, "").trim();
+    if (!digits) return;
+    try {
+      await navigator.clipboard.writeText(digits);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = digits;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopiedPhoneId(orderId);
+    setTimeout(() => setCopiedPhoneId((cur) => (cur === orderId ? null : cur)), 2000);
+    showToast(`Đã sao chép số điện thoại ${digits}`);
   };
 
   // Xóa đơn vĩnh viễn (từ menu trạng thái): server DELETE đã tự hoàn kho
@@ -2358,12 +2381,28 @@ export default function OrdersPage() {
                       )}
                     </TableCell>
 
-                    {/* SDT + huy hieu nha mang mau theo nha mang */}
+                    {/* SDT + huy hieu nha mang mau theo nha mang; bam SDT thi
+                        sao chep so (nhu bam ma don / ma van don). */}
                     <TableCell className="px-3 py-1.5">
                       <div className="flex items-center gap-1.5 whitespace-nowrap">
-                        <span className="font-medium text-primary tabular-nums">
-                          {o.customerPhone || "-"}
-                        </span>
+                        {o.customerPhone ? (
+                          <button
+                            type="button"
+                            title="Bấm để sao chép số điện thoại"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopyPhone(o.id, o.customerPhone);
+                            }}
+                            className="flex items-center gap-1 font-medium text-primary tabular-nums cursor-pointer hover:underline"
+                          >
+                            {copiedPhoneId === o.id ? (
+                              <Check className="h-3.5 w-3.5 text-green-600" />
+                            ) : null}
+                            {o.customerPhone}
+                          </button>
+                        ) : (
+                          <span className="font-medium text-primary tabular-nums">-</span>
+                        )}
                         {o.customerPhone && renderSimCarrierBadge(o.customerPhone)}
                       </div>
                     </TableCell>
