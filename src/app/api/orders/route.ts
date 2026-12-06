@@ -29,76 +29,106 @@ const ALLOWED_UPDATE_FIELDS = new Set([
 
 const CANCELLED_OR_RETURNED = new Set(["CANCELLED", "RETURNED"]);
 
-/** Tru ton kho trong 1 transaction: tru availableStock, cong shippingStock. */
-async function deductInventoryTx(tx: any, orderItems: any[], warehouseId: string) {
+// Transaction tao/sua/xoa don chay nhieu query tuan tu tren pooled Neon:
+// mac dinh Prisma chi cho 5s (timeout) + 2s cho ket noi (maxWait). Don
+// nhieu mon vuot qua 5s thi Prisma huy transaction giua chung, query
+// tiep theo chet voi loi "Transaction not found" (gap 06/12/2026 khi
+// luu don 5 mon tren ban online). Tang len 60s/15s cho du.
+const ORDER_TX_OPTS = { maxWait: 15000, timeout: 60000 };
+
+/** Gom cac dong cung san pham + bien the (don co the co 2 dong trung ten
+    nhu don 0008): tru kho 1 lan theo tong so luong, ket qua giong he
+    xu ly tung dong. */
+function groupOrderItems(orderItems: any[]) {
+  const groups = new Map<string, { productId: string; variantId: string | null; quantity: number }>();
   for (const item of orderItems || []) {
-    const qty = Math.max(1, Number(item.quantity) || 1);
-    const productId = item.productId;
+    const productId = item?.productId;
     if (!productId) continue;
-    // Tim bien the (neu co) de tru dung dong ton kho.
     const variantId = item.variantId || null;
-    const inv = await tx.productInventory.findFirst({
-      where: { productId, variantId, warehouseId },
-    });
-    const target = inv
-      ? inv
-      : await tx.productInventory.findFirst({
-          where: { productId },
-          orderBy: { warehouseId: "asc" },
-        });
+    const key = `${productId}__${variantId ?? ""}`;
+    const qty = Math.max(1, Number(item.quantity) || 1);
+    const g = groups.get(key);
+    if (g) g.quantity += qty;
+    else groups.set(key, { productId, variantId, quantity: qty });
+  }
+  return [...groups.values()];
+}
+
+/** Chon dung dong ton kho nhu logic cu: uu tien dung (productId,
+    variantId, kho), neu khong co thi dong dau tien cua san pham do
+    theo warehouseId. `rows` da sap theo warehouseId asc. */
+function pickInventoryRow(rows: any[], productId: string, variantId: string | null, warehouseId: string) {
+  return (
+    rows.find(
+      (r: any) =>
+        r.productId === productId && (r.variantId ?? null) === (variantId ?? null) && r.warehouseId === warehouseId
+    ) ||
+    rows.find((r: any) => r.productId === productId) ||
+    null
+  );
+}
+
+/** Tru ton kho trong 1 transaction: tru availableStock, cong shippingStock.
+    Doc gom 1 lan (1 findMany ton kho + 1 findMany san pham) thay cho
+    3 query doc/dong — don 5 mon giam tu ~25 query xuong ~13 query
+    trong transaction, khoi vuot timeout. */
+async function deductInventoryTx(tx: any, orderItems: any[], warehouseId: string) {
+  const groups = groupOrderItems(orderItems);
+  if (groups.length === 0) return;
+  const prodIds = [...new Set(groups.map((g) => g.productId))];
+  const rows = await tx.productInventory.findMany({
+    where: { productId: { in: prodIds } },
+    orderBy: { warehouseId: "asc" },
+  });
+  const prods = await tx.product.findMany({
+    where: { id: { in: prodIds } },
+    select: { id: true, allowNegativeStock: true },
+  });
+  const allowNeg = new Map(prods.map((p: any) => [p.id, !!p.allowNegativeStock]));
+  for (const g of groups) {
+    const target = pickInventoryRow(rows, g.productId, g.variantId, warehouseId);
     if (!target) continue;
-    const prod = await tx.product.findUnique({
-      where: { id: productId },
-      select: { allowNegativeStock: true },
+    const nextAvailable = (target.availableStock ?? 0) - g.quantity;
+    // Cap nhat ban sao trong bo nho de dong sau cung nham dong ton kho
+    // nay doc dung so ton moi (giong xu ly tuan tu truoc day).
+    const clamped = nextAvailable < 0 && !allowNeg.get(g.productId) ? 0 : nextAvailable;
+    target.availableStock = clamped;
+    await tx.productInventory.update({
+      where: { id: target.id },
+      data: { availableStock: clamped },
     });
-    const nextAvailable = (target.availableStock ?? 0) - qty;
-    if (nextAvailable < 0 && !prod?.allowNegativeStock) {
-      // Khong cho am ton (tru khi san pham cho phep): giu 0, van cong shippingStock.
-      await tx.productInventory.update({
-        where: { id: target.id },
-        data: { availableStock: 0 },
-      });
-    } else {
-      await tx.productInventory.update({
-        where: { id: target.id },
-        data: { availableStock: nextAvailable },
-      });
-    }
     await tx.product.update({
-      where: { id: productId },
-      data: { shippingStock: { increment: qty } },
+      where: { id: g.productId },
+      data: { shippingStock: { increment: g.quantity } },
     });
   }
 }
 
-/** Hoan ton kho trong 1 transaction: cong availableStock, tru shippingStock. */
+/** Hoan ton kho trong 1 transaction: cong availableStock, tru shippingStock.
+    Doc gom 1 lan nhu deductInventoryTx; cac phep cong/tru dung increment/
+    decrement nen khong bi doc cu khi 2 dong cung nham 1 dong ton kho. */
 async function restoreInventoryTx(tx: any, orderItems: any[], warehouseId: string) {
-  for (const item of orderItems || []) {
-    const qty = Math.max(1, Number(item.quantity) || 1);
-    const productId = item.productId;
-    if (!productId) continue;
-    const variantId = item.variantId || null;
-    const inv = await tx.productInventory.findFirst({
-      where: { productId, variantId, warehouseId },
-    });
-    const target = inv
-      ? inv
-      : await tx.productInventory.findFirst({
-          where: { productId },
-          orderBy: { warehouseId: "asc" },
-        });
+  const groups = groupOrderItems(orderItems);
+  if (groups.length === 0) return;
+  const prodIds = [...new Set(groups.map((g) => g.productId))];
+  const rows = await tx.productInventory.findMany({
+    where: { productId: { in: prodIds } },
+    orderBy: { warehouseId: "asc" },
+  });
+  for (const g of groups) {
+    const target = pickInventoryRow(rows, g.productId, g.variantId, warehouseId);
     if (!target) continue;
     await tx.productInventory.update({
       where: { id: target.id },
-      data: { availableStock: { increment: qty } },
+      data: { availableStock: { increment: g.quantity } },
     });
     await tx.product.update({
-      where: { id: productId },
-      data: { shippingStock: { decrement: qty } },
+      where: { id: g.productId },
+      data: { shippingStock: { decrement: g.quantity } },
     });
     // shippingStock khong am.
     await tx.product.updateMany({
-      where: { id: productId, shippingStock: { lt: 0 } },
+      where: { id: g.productId, shippingStock: { lt: 0 } },
       data: { shippingStock: 0 },
     });
   }
@@ -336,7 +366,7 @@ export async function POST(req: NextRequest) {
       });
       await deductInventoryTx(tx, orderItems, finalWarehouseId);
       return order;
-    });
+    }, ORDER_TX_OPTS);
 
     return NextResponse.json({ success: true, data: toOrder(created) });
   } catch (error: any) {
@@ -476,7 +506,7 @@ export async function PATCH(req: NextRequest) {
           });
         }
       }
-    });
+    }, ORDER_TX_OPTS);
 
     if (isPush) {
       for (const id of targetIds) {
@@ -529,7 +559,7 @@ export async function DELETE(req: NextRequest) {
         );
       }
       await tx.order.delete({ where: { id } });
-    });
+    }, ORDER_TX_OPTS);
 
     return NextResponse.json({ success: true, message: "Đã xóa đơn hàng và hoàn tồn kho" });
   } catch (error: any) {
