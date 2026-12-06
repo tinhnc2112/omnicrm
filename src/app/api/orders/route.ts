@@ -13,6 +13,10 @@ const ALLOWED_UPDATE_FIELDS = new Set([
   "customerName",
   "customerPhone",
   "customerAddress",
+  "province",
+  "district",
+  "ward",
+  "detailAddress",
   "printNote",
   "internalNote",
   "items",
@@ -147,6 +151,10 @@ export async function POST(req: NextRequest) {
       customerName,
       customerPhone,
       customerAddress,
+      province,
+      district,
+      ward,
+      detailAddress,
       customerAvatar,
       items,
       shippingFee,
@@ -163,6 +171,12 @@ export async function POST(req: NextRequest) {
       tags,
     } = body;
 
+    // Dia chi co cau truc tu picker (submitCreateOrder gui kem chuoi
+    // dia chi): "" khi khong chon — khong mac dinh tinh, khong doan.
+    const addrProvince = (province || "").trim();
+    const addrDistrict = (district || "").trim();
+    const addrWard = (ward || "").trim();
+    const addrDetail = (detailAddress || "").trim();
     const finalCustomerName = customerName && customerName.trim() ? customerName.trim() : "Khách Facebook";
     const rawPageId = pageId || (channelId ? channelId.replace(/^fb_/, "") : "");
     const finalPageName = pageName || channelName || "Fanpage Facebook";
@@ -299,10 +313,10 @@ export async function POST(req: NextRequest) {
           name: finalCustomerName,
           phone: customerPhone ? customerPhone.trim() : null,
           avatar: customerAvatar || "",
-          province: "",
-          district: "",
-          ward: "",
-          detailAddress: customerAddress ? customerAddress.trim() : "",
+          province: addrProvince,
+          district: addrDistrict,
+          ward: addrWard,
+          detailAddress: addrDetail,
           fullAddress: customerAddress ? customerAddress.trim() : null,
           totalOrders: 0,
           totalSpent: 0,
@@ -310,6 +324,17 @@ export async function POST(req: NextRequest) {
           isBlacklisted: false,
         },
       });
+    } else {
+      // Khach da co: chi cap nhat cac phan dia chi gui len khac rong.
+      const custAddrData: any = {};
+      if (addrProvince) custAddrData.province = addrProvince;
+      if (addrDistrict) custAddrData.district = addrDistrict;
+      if (addrWard) custAddrData.ward = addrWard;
+      if (addrDetail) custAddrData.detailAddress = addrDetail;
+      if (customerAddress && customerAddress.trim()) custAddrData.fullAddress = customerAddress.trim();
+      if (Object.keys(custAddrData).length > 0) {
+        await prisma.customer.update({ where: { id: finalCustomerId }, data: custAddrData });
+      }
     }
 
     // Ma don chay tu 0001: lay so lon nhat hien co trong DB.
@@ -346,10 +371,10 @@ export async function POST(req: NextRequest) {
           codAmount,
           customerName: finalCustomerName,
           customerPhone: customerPhone ? customerPhone.trim() : "",
-          shippingProvince: "",
-          shippingDistrict: "",
-          shippingWard: "",
-          shippingAddress: customerAddress ? customerAddress.trim() : "",
+          shippingProvince: addrProvince,
+          shippingDistrict: addrDistrict,
+          shippingWard: addrWard,
+          shippingAddress: addrDetail,
           fullAddress: customerAddress ? customerAddress.trim() : "",
           internalNote: internalNote || null,
           printNote: printNote || null,
@@ -477,6 +502,30 @@ export async function PATCH(req: NextRequest) {
         if (patch.customerAddress !== undefined) {
           data.customerAddress = patch.customerAddress;
           data.shippingAddress = patch.customerAddress;
+        }
+        // Dia chi co cau truc (POS ghi don NEW co san len draft): chi 4
+        // truong nay duoc them vao whitelist — khong them truong van don
+        // hay hang van chuyen. shippingAddress lay phan chi tiet thang
+        // phan chi tiet trong customerAddress o tren.
+        if (patch.province !== undefined) data.shippingProvince = patch.province || "";
+        if (patch.district !== undefined) data.shippingDistrict = patch.district || "";
+        if (patch.ward !== undefined) data.shippingWard = patch.ward || "";
+        if (patch.detailAddress !== undefined) data.shippingAddress = patch.detailAddress || "";
+        if (
+          patch.province !== undefined ||
+          patch.district !== undefined ||
+          patch.ward !== undefined ||
+          patch.detailAddress !== undefined
+        ) {
+          const fa = [
+            patch.detailAddress !== undefined ? patch.detailAddress : o.detailAddress,
+            patch.ward !== undefined ? patch.ward : o.ward,
+            patch.district !== undefined ? patch.district : o.district,
+            patch.province !== undefined ? patch.province : o.province,
+          ]
+            .filter(Boolean)
+            .join(", ");
+          if (fa) data.fullAddress = fa;
         }
         if (patch.printNote !== undefined) data.printNote = patch.printNote;
         if (patch.internalNote !== undefined) data.internalNote = patch.internalNote;
