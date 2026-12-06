@@ -540,7 +540,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         const custs = result.customers ?? result.data?.customers;
         const serverTime = result.serverTime || Date.now();
         const deletedIds: string[] = result.deletedConversationIds || [];
-        if (convs) {
+        // Initial load tra ve 0 hoi thoai trong khi kho co du lieu thi la
+        // doc loi (vd pool Neon ban) — khong xoa danh sach cu, khong tang
+        // moc, de lan poll sau lay lai full thay vi delta (delta khong
+        // khoi phuc duoc danh sach da bi xoa).
+        const emptyInitial = !useDelta && (!convs || convs.length === 0);
+        if (convs && !emptyInitial) {
           const currentActiveId = get().selectedConversationId;
           const prevById = new Map(get().conversations.map((c) => [c.id, c]));
           let mergedConversations: any[];
@@ -652,8 +657,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             }, 1500);
           }
         }
-        // Chi tang moc sau poll thanh cong; poll loi giu moc cu de lay bu.
-        lastPollAtMs = serverTime;
+        // Chi tang moc sau poll thanh cong co du lieu; poll loi hoac
+        // initial rong giu moc cu de lan sau lay bu (lay lai full).
+        if (!emptyInitial) {
+          lastPollAtMs = serverTime;
+        }
       }
     } catch (e) {
       console.error("Lỗi tải hội thoại Facebook:", e);
@@ -1644,7 +1652,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         get().fetchQuickReplies(),
         get().fetchTags(),
       ]);
-      set({ hasLoadedInitialData: true });
+      // Chi danh dau da tai khi co du lieu (hoi thoai hoac don). Neu ca 2
+      // deu trong (vd pool ban lam ca 7 fetch loi) thi giu co false de
+      // lan chuyen tab / mo lai sau tu tai lai, thay vi ket dinh trang
+      // thai trong.
+      if (get().conversations.length > 0 || get().orders.length > 0) {
+        set({ hasLoadedInitialData: true });
+      }
     } finally {
       set({ isLoadingInitialData: false });
     }
