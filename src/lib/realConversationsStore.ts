@@ -358,6 +358,67 @@ export async function getConversationMessages(
   return rows.reverse().map((m: any) => toMessage(m));
 }
 
+/**
+ * Tim kiem hoi thoai tren server — theo ten/SDT khach, doan tin cuoi,
+ * hoac SDT nam trong tin nhan.
+ *
+ * O tim kiem o Hop thu chi loc danh sach DA TAI o client (initial load
+ * chi top 100 hoi thoai moi nhat + 20 binh luan moi nhat) nen hoi thoai
+ * ngay 04-05/12 nam sau do rat xa khong bao gio tim thay bang o tim.
+ * Ham nay hoi thang kho du lieu nen tim duoc ca hoi thoai cu.
+ *
+ * Khop ca SDT trong tin nhan (detectedPhones / noi dung tin) de tim
+ * duoc hoi thoai binh luan cua nguoi binh luan thu 2 tro di tren cung
+ * 1 bai: khach bai viet fb_post_* chi giu SDT cua nguoi binh luan dau
+ * tien, don cua nguoi sau thuoc khach fb_phone_<sdt> rieng nen tim
+ * theo ten/SDT tren hoi thoai khong bao gio ra.
+ */
+export async function searchConversations(
+  query: string,
+  limit = 50
+): Promise<ConversationsDelta> {
+  const prisma = getPrisma();
+  const q = (query || "").trim();
+  const qDigits = q.replace(/\D/g, "");
+  const or: any[] = [
+    { customer: { name: { contains: q, mode: "insensitive" } } },
+    { snippet: { contains: q, mode: "insensitive" } },
+  ];
+  if (qDigits.length >= 3) {
+    or.push({ customer: { phone: { contains: qDigits } } });
+    // SDT trong tin nhan: khop chinh xac phan tu trong mang
+    // detectedPhones (so day du 10 so) + khop chuoi trong noi dung tin
+    // (phong khi khach go SDT kem dau cham/gach noi).
+    or.push({ messages: { some: { detectedPhones: { has: qDigits } } } });
+    or.push({ messages: { some: { content: { contains: qDigits } } } });
+    // Dang 9 so cuoi (bo dau 0 / bo 84): bat ca truong hop go thieu dau.
+    if (qDigits.length >= 9) {
+      const last9 = qDigits.slice(-9);
+      if (last9 !== qDigits) {
+        or.push({ customer: { phone: { contains: last9 } } });
+        or.push({ messages: { some: { detectedPhones: { has: last9 } } } });
+      }
+    }
+  }
+  const convs = await prisma.conversation.findMany({
+    where: { OR: or },
+    include: CONV_INCLUDE,
+    orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+    take: Math.min(100, Math.max(1, limit)),
+  });
+  const customers: Record<string, Customer> = {};
+  for (const c of convs) {
+    if (c.customer) customers[c.customer.id] = toCustomer(c.customer);
+  }
+  return {
+    serverTime: Date.now(),
+    conversations: convs.map((c: any) => toConversation(c)),
+    messages: {},
+    customers,
+    deletedConversationIds: [],
+  };
+}
+
 /** Tat ca khach (dung cho trang Khach hang) — khong kem tin nhan. */
 export async function getAllCustomers(): Promise<Customer[]> {
   const prisma = getPrisma();
@@ -2166,3 +2227,4 @@ export async function markAllConversationsAsRead(channelId?: string): Promise<{
   });
   return { success: true, count: res.count };
 }
+
