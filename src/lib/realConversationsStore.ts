@@ -969,18 +969,6 @@ async function mergeRawConversation(
     if (!m.message && !templateText && attachments.length === 0 && page.pageAccessToken) {
       try {
         const full = await metaClient.getMessageById(msgId, page.pageAccessToken);
-        console.log(
-          `[template-debug3] msg ${msgId} single-fetch: ` +
-            JSON.stringify({
-              hasMessage: typeof full?.message === "string" && full.message.length > 0,
-              atts: (full?.attachments?.data || []).map((a: any) => ({
-                type: a.type,
-                hasPayload: !!a.payload,
-                templateType: a.payload?.template_type,
-                hasText: typeof a.payload?.text === "string",
-              })),
-            })
-        );
         const fetchedText = typeof full?.message === "string" ? full.message : "";
         let fetchedTemplate = "";
         if (Array.isArray(full?.attachments?.data)) {
@@ -991,8 +979,8 @@ async function mergeRawConversation(
         }
         const realText = fetchedText || fetchedTemplate;
         if (realText) msgText = shortenShippingStatus(realText);
-      } catch (e: any) {
-        console.log(`[template-debug3] msg ${msgId} single-fetch loi:`, e?.message);
+      } catch {
+        // Doc lai tin theo ID that bai thi giu placeholder cu.
       }
     }
 
