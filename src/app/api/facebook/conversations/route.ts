@@ -8,7 +8,7 @@ import {
   syncCommentsFromMeta,
   syncConversationsFromMeta,
 } from "@/lib/realConversationsStore";
-import { getFbWebhookConfig, getAllConnectedPages, publicConnectedPages } from "@/lib/webhookConfig";
+import { getFbWebhookConfig, getAllConnectedPages } from "@/lib/webhookConfig";
 import { pullWorkerMessages } from "@/lib/fbWebhookPull";
 import { maybeReconcileMissingAutoOrders } from "@/lib/autoOrderFromPhone";
 
@@ -23,8 +23,15 @@ import { maybeReconcileMissingAutoOrders } from "@/lib/autoOrderFromPhone";
 // - ?sync=true : dong bo Graph truoc roi tra delta/initial.
 export async function GET(req: NextRequest) {
   try {
-    const config = await getFbWebhookConfig();
-    const connectedPages = await getAllConnectedPages();
+    // Chay song song + tai dung danh sach trang trong config (truoc day
+    // goi getAllConnectedPages rieng — trung voi truy van channel trong
+    // getFbWebhookConfig — va publicConnectedPages o cuoi ham goi lai
+    // lan 3; moi lan deu phai doi 1 ket noi pool Neon chi co 5 ket noi).
+    const [config, lastSyncedAt] = await Promise.all([
+      getFbWebhookConfig(),
+      getLastSyncedAtMs(),
+    ]);
+    const connectedPages = config.connectedPages || [];
     const { searchParams } = new URL(req.url);
     const forceSync = searchParams.get("sync") === "true";
     const isAutoPoll = searchParams.get("poll") === "true";
@@ -91,7 +98,6 @@ export async function GET(req: NextRequest) {
     // getConversationsDelta). Dong bo tay (sync=true) thi doi xong de
     // tra du lieu moi; poll tu dong thi chay nen khong chan response.
     const POLL_SYNC_COOLDOWN_MS = 15 * 60 * 1000;
-    const lastSyncedAt = await getLastSyncedAtMs();
     const isStale = !lastSyncedAt || Date.now() - lastSyncedAt > POLL_SYNC_COOLDOWN_MS;
     const canSync = (config.pageAccessToken && config.pageId) || connectedPages.length > 0;
 
@@ -147,7 +153,14 @@ export async function GET(req: NextRequest) {
             avatar: config.pageAvatar,
           }
         : null,
-      connectedPages: await publicConnectedPages(),
+      // Dung lai danh sach trang trong config (khong truy van lai DB).
+      connectedPages: (config.connectedPages || []).map((p) => ({
+        pageId: p.pageId,
+        pageName: p.pageName,
+        pageAvatar: p.pageAvatar || "",
+        connectedAt: p.connectedAt || "",
+        isActive: p.isActive,
+      })),
       // Shape moi (delta): conversations/messages/customers chi phan doi.
       // Giu them `data` dang cu (initial load) de component cu van doc duoc.
       conversations: delta.conversations,
