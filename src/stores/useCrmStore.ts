@@ -2162,6 +2162,23 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         const j = await res.json();
         pushed = Array.isArray(j.pushed) ? j.pushed : [];
         serverBlocked = [...serverBlocked, ...(Array.isArray(j.blocked) ? j.blocked : [])];
+        // PATCH loi 500 (vd giao dich Prisma chet) ma khong co blocked thi
+        // phai hien loi that — truoc day loi nay bi nuot im, don khong day
+        // duoc ma hop ket qua cung khong bao gi.
+        if (!res.ok && !(Array.isArray(j.blocked) && j.blocked.length > 0)) {
+          serverBlocked = [
+            ...serverBlocked,
+            ...idsToMark.map((id) => {
+              const o: any = state.orders.find((x) => x.id === id);
+              return {
+                orderId: id,
+                code: o?.code || o?.orderCode || id,
+                missing: ["error"],
+                missingLabels: [j?.error || "Lỗi máy chủ khi cập nhật đơn"],
+              };
+            }),
+          ];
+        }
         set((s) => ({
           orders: s.orders.map((o) =>
             pushed.some((p) => p.orderId === o.id)
