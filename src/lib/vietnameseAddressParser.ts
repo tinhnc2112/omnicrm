@@ -5,6 +5,7 @@ import {
   canonicalDistrictName,
   canonicalWardName,
   findUniqueDistrictNationwide,
+  listProvinces,
 } from "./vietnamAddressGazetteer";
 
 // Regex chuẩn nhận diện số điện thoại Việt Nam (10 chữ số)
@@ -72,6 +73,7 @@ export function normalizeVietnamesePhone(raw: string): string | null {
 export interface ParsedAddress {
   original: string;
   detail: string;
+  hamlet: string;
   ward: string;
   district: string;
   province: string;
@@ -104,9 +106,37 @@ function stripAccents(s: string): string {
     .join("");
 }
 
+// Tien to don vi hamlet (xom/thon/ap...) dung dau dia chi nong thon.
+const HAMLET_PREFIXES = "xóm|thôn|ấp|khu phố|tổ|khu dân cư|bản|làng";
+const HAMLET_PREFIX_RE = new RegExp(`^(${HAMLET_PREFIXES})\\b`, "i");
+
+// Doan chi gom hamlet, khong chua don vi hanh chinh khac — de khong
+// nhan nham ca cum khong dau phay ("Xom 7 xa Tien Thang...") lam hamlet.
+function isHamletSegment(segment: string): boolean {
+  const s = segment.trim();
+  if (!HAMLET_PREFIX_RE.test(s)) return false;
+  const rest = s.replace(new RegExp(`^(${HAMLET_PREFIXES})\\s*`, "i"), "");
+  return !/(xã|phường|phuong|quận|quan|huyện|huyen|tỉnh|tinh|thành phố|đường|duong|thị xã|thi xa|thị trấn|thi tran|hẻm|hem|ngõ|ngo|ngách|ngach)/i.test(rest);
+}
+
+// So nha dung dau doan: "So A148B", "17a", "180/73", "sn 17a".
+function isHouseNumberSegment(segment: string): boolean {
+  const s = segment.trim();
+  return (
+    /^(số|so|sn)\s+(nhà\s+)?[a-z0-9]+/i.test(s) ||
+    /^\d+[a-zA-Z]?(?:\/\d+[a-zA-Z]?)?\b/.test(s)
+  );
+}
+
 // Ten tinh/thanh khach hay viet (dang khong dau) -> ten hien thi.
 // Gom ca ten cu van duoc dung (vi du Long An) vi khach van ghi theo ten cu.
-const PROVINCE_ALIASES: Array<[string, string]> = [
+//
+// Bang duoc sinh TU BANG DIA GIOI (63 tinh) de khong tinh nao bi sot
+// (truoc day ghi tay nen thieu Ha Nam va Ba Ria - Vung Tau): moi tinh
+// sinh khoa ten tran khong dau, them bien the bo dau "-" va bien the
+// viet lien khong khoang trang. Cac ten goi rieng (sai gon, hcm, sg...)
+// ghi tay o duoi, de len tren neu trung khoa.
+const HAND_PROVINCE_ALIASES: Array<[string, string]> = [
   ["thanh pho ho chi minh", "TP. Hồ Chí Minh"],
   ["ho chi minh", "TP. Hồ Chí Minh"],
   ["hochiminh", "TP. Hồ Chí Minh"],
@@ -189,6 +219,27 @@ const PROVINCE_ALIASES: Array<[string, string]> = [
   ["ca mau", "Cà Mau"],
 ];
 
+function buildProvinceAliases(): Array<[string, string]> {
+  const byKey = new Map<string, string>();
+  for (const { name } of listProvinces()) {
+    const bare = stripAccents(name.replace(/^TP\.\s*/i, "")).trim();
+    if (!bare) continue;
+    const variants = [bare];
+    if (bare.includes(" - ")) variants.push(bare.replace(/ - /g, " "));
+    const spaceless = bare.replace(/[\s-]+/g, "");
+    if (spaceless !== bare) variants.push(spaceless);
+    for (const key of variants) {
+      if (!byKey.has(key)) byKey.set(key, name);
+    }
+  }
+  for (const [key, display] of HAND_PROVINCE_ALIASES) {
+    byKey.set(key, display); // ten goi tay thang neu trung khoa
+  }
+  return [...byKey.entries()];
+}
+
+const PROVINCE_ALIASES: Array<[string, string]> = buildProvinceAliases();
+
 function findProvince(text: string): { name: string; start: number; end: number } | null {
   const norm = stripAccents(text);
   // Uu tien ten tinh co tien to ro rang ("tinh X", "tp X", "thanh pho X").
@@ -220,7 +271,7 @@ function findProvince(text: string): { name: string; start: number; end: number 
 // ra khoi cau chuyen dat hang, ten nguoi, so dien thoai...).
 function hasAddressMarker(segment: string): boolean {
   if (
-    /(ấp|xã|phường|phuong|quận|quan|huyện|huyen|tỉnh|tinh|thành phố|đường|duong|hẻm|thôn|tổ|khu phố|thị trấn|thị xã|q\.?\s*\d|f\.?\s*\d|p\.?\s*\d)/i.test(
+    /(ấp|xã|phường|phuong|quận|quan|huyện|huyen|tỉnh|tinh|thành phố|đường|duong|hẻm|thôn|xóm|bản|làng|khu dân cư|tổ|khu phố|thị trấn|thị xã|q\.?\s*\d|f\.?\s*\d|p\.?\s*\d)/i.test(
       segment
     )
   ) {
@@ -257,6 +308,18 @@ function extractAddressPortion(text: string): string {
   }
   if (start === -1) return text;
 
+  // Giu lai doan hamlet / so nha dung TRUOC doan co dau hieu dia chi
+  // dau tien ("Xom 7, Thon 6, xa..." hay "So A148B, duong..."): cac
+  // doan nay khong co dau hieu rieng nen vong lap tren bo qua, nhung
+  // chung la mot phan cua dia chi, khong phai chuyen dat hang.
+  for (let i = start - 1; i >= 0; i--) {
+    if (isHamletSegment(segments[i]) || isHouseNumberSegment(segments[i])) {
+      start = i;
+    } else {
+      break;
+    }
+  }
+
   const kept: string[] = [];
   for (let i = start; i < segments.length; i++) {
     const seg = segments[i];
@@ -272,29 +335,37 @@ function extractAddressPortion(text: string): string {
   // ngach/ngo/hem/duong/pho (vi du "100g bot sa toi sn 17a ngach...") thi
   // cat tu so nha do, khong cat het (giu "17a ngach..."), cung khong giu
   // nguyen ca phan chuyen tro.
-  const firstStrong = portion.search(/(ấp|xã|đường|hẻm|thôn|tổ|khu phố|phường|quận|huyện|tỉnh|thị trấn|thị xã|số nhà|ngách|ngõ|(?<!thành\s)phố)/i);
+  const firstStrong = portion.search(/(ấp|xã|đường|hẻm|thôn|xóm|bản|làng|khu dân cư|tổ|khu phố|phường|quận|huyện|tỉnh|thị trấn|thị xã|số nhà|ngách|ngõ|(?<!thành\s)phố)/i);
   if (firstStrong > 0) {
     const prefix = portion.slice(0, firstStrong);
-    const strongWord = (
-      portion
-        .slice(firstStrong)
-        .match(/^(ấp|xã|đường|hẻm|thôn|tổ|khu phố|phường|quận|huyện|tỉnh|thị trấn|thị xã|số nhà|ngách|ngõ|phố)/i) || [""]
-    )[0].toLowerCase();
-    const houseAtEnd = prefix.match(/(\d+[a-zA-Z]?(?:\/\d+[a-zA-Z]?)?)\s*$/);
-    if (
-      houseAtEnd &&
-      ["ngách", "ngõ", "hẻm", "đường", "phố"].includes(strongWord)
-    ) {
-      portion = portion.slice(firstStrong - houseAtEnd[0].length);
-    } else {
-      // Phan truoc van la dia chi neu: bat dau bang so nha, co so kieu
-      // 180/73, hoac ngach/ngo/hem/so/nha kem so -> GIU NGUYEN, khong cat.
-      const prefixIsAddress =
-        /^\s*\d/.test(prefix) ||
-        /\d+\/\d+/.test(prefix) ||
-        /(ngách|ngõ|hẻm|số|nhà)\s*\d/i.test(prefix);
-      if (!prefixIsAddress) {
-        portion = portion.slice(firstStrong);
+    // Phan truoc CHI la so nha ("So A148B, ", "17a ") hoac hamlet
+    // ("Xom 7, ") thi GIU NGUYEN ca doan — do chinh la dia chi.
+    const prefixIsJustHouseNumber =
+      /^\s*(số|so|sn)\s+(nhà\s+)?[a-z0-9]+(?:\/[a-z0-9]+)?\s*,?\s*$/i.test(prefix) ||
+      /^\s*\d+[a-zA-Z]?(?:\/\d+[a-zA-Z]?)?\s*,?\s*$/i.test(prefix);
+    const prefixIsHamlet = new RegExp(`^\\s*(${HAMLET_PREFIXES})\\b`, "i").test(prefix);
+    if (!prefixIsJustHouseNumber && !prefixIsHamlet) {
+      const strongWord = (
+        portion
+          .slice(firstStrong)
+          .match(/^(ấp|xã|đường|hẻm|thôn|xóm|bản|làng|khu dân cư|tổ|khu phố|phường|quận|huyện|tỉnh|thị trấn|thị xã|số nhà|ngách|ngõ|phố)/i) || [""]
+      )[0].toLowerCase();
+      const houseAtEnd = prefix.match(/(\d+[a-zA-Z]?(?:\/\d+[a-zA-Z]?)?)\s*$/);
+      if (
+        houseAtEnd &&
+        ["ngách", "ngõ", "hẻm", "đường", "phố"].includes(strongWord)
+      ) {
+        portion = portion.slice(firstStrong - houseAtEnd[0].length);
+      } else {
+        // Phan truoc van la dia chi neu: bat dau bang so nha, co so kieu
+        // 180/73, hoac ngach/ngo/hem/so/nha kem so -> GIU NGUYEN, khong cat.
+        const prefixIsAddress =
+          /^\s*\d/.test(prefix) ||
+          /\d+\/\d+/.test(prefix) ||
+          /(ngách|ngõ|hẻm|số|nhà)\s*\d/i.test(prefix);
+        if (!prefixIsAddress) {
+          portion = portion.slice(firstStrong);
+        }
       }
     }
   }
@@ -348,7 +419,12 @@ function removeSpan(text: string, span: SpanMatch): string {
  * -> Detail: "Nhà đỏ 15 đường 218 Cao Lỗ"
  * -> Ward: "Phường 4"
  * -> District: "Quận 8"
- * -> Province: "TP. Hồ Chí Minh"
+ * -> Province: "" (khong ghi tinh thi khong mac dinh — gate day don se chan)
+ * Vi du: "Xom 7, Thon 6, xa Tien Thang, huyen Ly Nhan, tinh Ha Nam"
+ * -> Hamlet: "Xóm 7, Thôn 6"
+ * -> Ward: "Xã Tiến Thắng"
+ * -> District: "Huyện Lý Nhân"
+ * -> Province: "Hà Nam"
  * Vi du tin dai: "cho em 2 hop, dia chi ap 4 xa Tan Trach huyen Can Duoc Long An
  * so dien thoai 09..." -> chi lay phan dia chi, bo chuyen dat hang va so dien thoai.
  */
@@ -358,9 +434,34 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
 
   let working = extractAddressPortion(clean);
 
+  // 0. Xom/thon/ap (hamlet): lay cac doan dau tien co tien to hamlet,
+  // giu nguyen van ban goc, noi bang dau phay. Doan so nha dung truoc
+  // hamlet (vd "So 12, Xom 7, ...") khong phai hamlet — bo qua khi
+  // quet nhung giu lai trong working de xuong detail.
+  let hamlet = "";
+  {
+    const segs = working.split(",").map((s) => s.trim()).filter(Boolean);
+    const hamletIdx: number[] = [];
+    for (let idx = 0; idx < segs.length; idx++) {
+      const s = segs[idx];
+      if (isHamletSegment(s)) {
+        hamletIdx.push(idx);
+        continue;
+      }
+      if (hamletIdx.length === 0 && isHouseNumberSegment(s)) continue;
+      break;
+    }
+    if (hamletIdx.length > 0) {
+      hamlet = hamletIdx.map((i) => segs[i]).join(", ");
+      working = segs.filter((_, i) => !hamletIdx.includes(i)).join(", ");
+    }
+  }
+
   // 1. Tinh / TP: lay ten xuat hien som nhat trong tin (neu co 2 tinh thi
   // lay tinh dau tien, vi dia chi that thuong dung truoc dia chi cu).
-  let province = "TP. Hồ Chí Minh"; // Mac dinh quan so thuong thuoc HCM
+  // KHONG mac dinh tinh khi khong tim thay: tra "" de gate day don
+  // fail-closed thay vi day nham sang TP. Ho Chi Minh.
+  let province = "";
   let provinceFound = false;
   const prov = findProvince(working);
   if (prov) provinceFound = true;
@@ -534,15 +635,16 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
     return null;
   }
 
-  const parts = [detail, ward, district, province].filter(Boolean);
+  const parts = [detail, hamlet, ward, district, province].filter(Boolean);
   const fullText = parts.join(", ");
 
   return {
     original: text,
     detail,
+    hamlet,
     ward,
     district,
-    province: province || "TP. Hồ Chí Minh",
+    province,
     fullText,
   };
 }
