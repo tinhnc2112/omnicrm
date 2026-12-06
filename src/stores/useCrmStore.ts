@@ -93,6 +93,15 @@ interface CrmStore {
   isLoadingMoreConversations: boolean;
   loadMoreConversations: () => Promise<void>;
 
+  // Tim kiem hoi thoai tren server (tim ca hoi thoai chua tai — vd don
+  // ngay 04-05/12 nam sau top 100 — va hoi thoai binh luan theo SDT
+  // trong tin nhan). Ket qua luu rieng, khong ghi de danh sach chinh.
+  searchResults: Conversation[];
+  searchResultsQuery: string;
+  isSearchingConversations: boolean;
+  searchConversationsRemote: (q: string) => Promise<void>;
+  clearConversationSearch: () => void;
+
   // Quet avatar hang loat (backfill) qua Extension
   avatarBackfill: {
     status: "idle" | "running" | "done" | "stopped" | "error";
@@ -329,6 +338,9 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   conversations: [],
   selectedConversationId: "",
   searchQuery: "",
+  searchResults: [],
+  searchResultsQuery: "",
+  isSearchingConversations: false,
   filterTagId: null,
   filterType: "ALL",
   filterKind: "ALL",
@@ -748,6 +760,59 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       console.error("Lỗi tải thêm hội thoại:", e);
       set({ isLoadingMoreConversations: false });
     }
+  },
+
+  // Tim kiem hoi thoai tren server: tim ca hoi thoai chua tai (vd don
+  // ngay 04-05/12) va hoi thoai binh luan cua nguoi binh luan thu 2 tro
+  // di (SDT nam trong tin nhan, khong nam tren khach bai viet). Ket qua
+  // luu rieng vao searchResults; dong thoi gop vao danh sach chinh
+  // (upsert theo id) de bam mo hoi thoai tu ket qua tim hoat dong nhu
+  // hoi thoai da tai. Khong dong den moc poll.
+  searchConversationsRemote: async (q: string) => {
+    const query = (q || "").trim();
+    if (!query) {
+      set({ searchResults: [], searchResultsQuery: "", isSearchingConversations: false });
+      return;
+    }
+    if (get().searchResultsQuery === query) return;
+    set({ isSearchingConversations: true });
+    try {
+      const res = await fetch(`/api/facebook/conversations?search=${encodeURIComponent(query)}`);
+      const result = await res.json();
+      if (result.success) {
+        const convs = (result.conversations ?? result.data?.conversations ?? []) as any[];
+        const custs = (result.customers ?? result.data?.customers ?? {}) as Record<string, any>;
+        set((state) => {
+          const map = new Map<string, any>(state.conversations.map((c: any) => [c.id, c]));
+          for (const c of convs) {
+            const prev: any = map.get(c.id);
+            map.set(c.id, { ...(prev || {}), ...c });
+          }
+          const merged = [...map.values()].sort((a: any, b: any) => {
+            const ta = new Date(a.lastMessageAt || a.updatedAt || 0).getTime();
+            const tb = new Date(b.lastMessageAt || b.updatedAt || 0).getTime();
+            if (tb !== ta) return tb - ta;
+            return (b.id || "").localeCompare(a.id || "");
+          });
+          return {
+            conversations: merged,
+            searchResults: convs,
+            searchResultsQuery: query,
+            isSearchingConversations: false,
+            customers: { ...state.customers, ...custs },
+          };
+        });
+      } else {
+        set({ searchResults: [], searchResultsQuery: query, isSearchingConversations: false });
+      }
+    } catch (e) {
+      console.error("Lỗi tìm kiếm hội thoại:", e);
+      set({ searchResults: [], searchResultsQuery: query, isSearchingConversations: false });
+    }
+  },
+
+  clearConversationSearch: () => {
+    set({ searchResults: [], searchResultsQuery: "", isSearchingConversations: false });
   },
 
   // Quet avatar hang loat (backfill) qua Extension: chay theo tung trang 50,
@@ -2123,3 +2188,4 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     return { pushed, blocked: serverBlocked };
   },
 }));
+
