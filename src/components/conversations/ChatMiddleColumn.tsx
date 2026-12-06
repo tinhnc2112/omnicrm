@@ -234,6 +234,19 @@ export function ChatMiddleColumn({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders, activeCustomer?.id, activeCustomer?.phone]);
 
+  // Bam "Tao don" trong hoi thoai: neu khach da co don MOI (thuong la don
+  // he thong tu tao khi khach gui SDT, chua co mon) thi mo don do ra de
+  // them mon — khong tao don moi gay trung don o tab Don hang. Chi don
+  // NEW moi tinh; don da day van chuyen thi tao moi nhu cu.
+  const handleCreateOrderFromConversation = () => {
+    const openOrder = (customerOrders || []).find((o) => o.status === "NEW");
+    if (openOrder) {
+      setViewingOrder(openOrder);
+      return;
+    }
+    setIsCreateOrderOpen(true);
+  };
+
   // Chi tai don khi mo menu hanh dong (khong tai them moi lan mo chat).
   useEffect(() => {
     if (!isActionDrawerOpen) return;
@@ -1320,8 +1333,8 @@ export function ChatMiddleColumn({
           setSearchQuery(activeCustomer.name);
           onBackToList?.();
         }}
-        onCreateOrder={() => setIsCreateOrderOpen(true)}
-        onCreateOrderPOS={() => setIsCreateOrderOpen(true)}
+        onCreateOrder={handleCreateOrderFromConversation}
+        onCreateOrderPOS={handleCreateOrderFromConversation}
         showToast={showToast}
       />
       {/* Chi tiet don mo tu menu hanh dong (modal full man hinh tren mobile) */}
