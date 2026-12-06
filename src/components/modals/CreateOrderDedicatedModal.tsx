@@ -23,6 +23,12 @@ import {
   Store,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
+import {
+  AddressPicker,
+  buildFullAddress,
+  EMPTY_ADDRESS,
+  type AddressPickerValue,
+} from "@/components/orders/AddressPicker";
 import { CarrierProvider, Customer, Order, OrderItem, ProductVariant } from "@/types";
 import { HoverDropdownMenu } from "@/components/ui/hover-dropdown-menu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -61,10 +67,9 @@ export function CreateOrderDedicatedModal({
 
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const [province, setProvince] = useState("");
-  const [district, setDistrict] = useState("");
-  const [ward, setWard] = useState("");
-  const [detailAddress, setDetailAddress] = useState("");
+  // Dia chi giao hang: 1 gia tri picker (che do dia gioi + tinh/
+  // huyen/xa + so nha/duong/thon xom), thay cho 4 o nhap tay roi rac.
+  const [addr, setAddr] = useState<AddressPickerValue>(EMPTY_ADDRESS);
   const [searchProduct, setSearchProduct] = useState("");
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
 
@@ -84,10 +89,13 @@ export function CreateOrderDedicatedModal({
     if (!isOpen) return;
     setCustomerName(customer?.name || "");
     setCustomerPhone(customer?.phone || "");
-    setProvince(customer?.province || "");
-    setDistrict(customer?.district || "");
-    setWard(customer?.ward || "");
-    setDetailAddress(customer?.detailAddress || "");
+    setAddr({
+      era: "old",
+      province: customer?.province || "",
+      district: customer?.district || "",
+      ward: customer?.ward || "",
+      detail: customer?.detailAddress || "",
+    });
   }, [isOpen, customer?.id]);
 
   // Modal tu tai san pham + kho khi mo (trang Hoi thoai khong tai 2 thu
@@ -136,15 +144,23 @@ export function CreateOrderDedicatedModal({
     if (n) override.name = n;
     const p = customerPhone.trim();
     if (p) override.phone = p;
-    const da = detailAddress.trim();
+    // Dia chi co cau truc tu picker: gui ca 4 phan rieng (server luu
+    // vao cot province/district/ward/detailAddress) lan chuoi day du.
+    const da = addr.detail.trim();
     if (da) override.detailAddress = da;
-    const pv = province.trim();
+    const pv = addr.province.trim();
     if (pv) override.province = pv;
-    const dt = district.trim();
+    const dt = addr.district.trim();
     if (dt) override.district = dt;
-    const w = ward.trim();
+    const w = addr.ward.trim();
     if (w) override.ward = w;
-    const fa = [da, w, dt, pv].filter(Boolean).join(", ");
+    const fa = buildFullAddress({
+      era: addr.era,
+      province: pv,
+      district: dt,
+      ward: w,
+      detail: da,
+    });
     if (fa) override.fullAddress = fa;
     const res = await submitCreateOrder(override);
     if (res) {
@@ -555,34 +571,7 @@ export function CreateOrderDedicatedModal({
                 </div>
               </div>
               <div className="mt-2">
-                <label className="mb-1 block text-xs font-medium text-[#6E6E73]">
-                  Địa chỉ chi tiết
-                </label>
-                <input
-                  value={detailAddress}
-                  onChange={(e) => setDetailAddress(e.target.value)}
-                  className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
-                />
-              </div>
-              <div className="mt-2 grid grid-cols-3 gap-1.5">
-                <input
-                  value={province}
-                  onChange={(e) => setProvince(e.target.value)}
-                  placeholder="Tỉnh / TP"
-                  className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
-                />
-                <input
-                  value={district}
-                  onChange={(e) => setDistrict(e.target.value)}
-                  placeholder="Quận / Huyện"
-                  className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
-                />
-                <input
-                  value={ward}
-                  onChange={(e) => setWard(e.target.value)}
-                  placeholder="Phường / Xã"
-                  className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
-                />
+                <AddressPicker value={addr} onChange={setAddr} />
               </div>
               {mobileShipEditOpen && (
                 <div className="mt-3 space-y-1.5 border-t border-[#D2D2D7] pt-3">
@@ -711,46 +700,8 @@ export function CreateOrderDedicatedModal({
                 </div>
               </div>
 
-              {/* Location inputs */}
-              <div className="grid grid-cols-3 gap-1.5">
-                <div>
-                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Tỉnh / TP</label>
-                  <input
-                    type="text"
-                    value={province}
-                    onChange={(e) => setProvince(e.target.value)}
-                    className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Quận / Huyện</label>
-                  <input
-                    type="text"
-                    value={district}
-                    onChange={(e) => setDistrict(e.target.value)}
-                    className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Phường / Xã</label>
-                  <input
-                    type="text"
-                    value={ward}
-                    onChange={(e) => setWard(e.target.value)}
-                    className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] outline-hidden"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Địa chỉ chi tiết</label>
-                <input
-                  type="text"
-                  value={detailAddress}
-                  onChange={(e) => setDetailAddress(e.target.value)}
-                  className="w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] outline-hidden"
-                />
-              </div>
+              {/* Dia chi giao hang (picker: dan dia chi / chon dia gioi cu-moi) */}
+              <AddressPicker value={addr} onChange={setAddr} />
 
               <div>
                 <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Ghi chú in trên phiếu gửi</label>
