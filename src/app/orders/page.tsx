@@ -2151,18 +2151,22 @@ export default function OrdersPage() {
           ben duoi. */}
       <div className="flex-1 overflow-auto hidden md:block">
         <table className="w-full border-collapse text-[13px] text-left table-fixed">
+          {/* Do rong cot can theo noi dung that (do screenshot 06/12):
+              pill trang thai dai nhat "Cho chuyen hang" can ~175px nut,
+              SDT + huy hieu nha mang dai nhat "Vietnamobile" can ~200px;
+              tong co dinh giu 1393px, cot Dia chi (flex) hap thu chenh lech. */}
           <colgroup>
             <col className="w-9" />
-            <col className="w-[92px]" />
-            <col className="w-[64px]" />
-            <col className="w-[168px]" />
-            <col className="w-[176px]" />
-            <col className="w-[150px]" />
+            <col className="w-[80px]" />
+            <col className="w-[72px]" />
+            <col className="w-[154px]" />
+            <col className="w-[224px]" />
+            <col className="w-[134px]" />
             <col />
-            <col className="w-[150px]" />
-            <col className="w-[88px]" />
+            <col className="w-[140px]" />
+            <col className="w-[104px]" />
             <col className="w-[110px]" />
-            <col className="w-[150px]" />
+            <col className="w-[204px]" />
           </colgroup>
           <TableHeader className="bg-muted sticky top-0 z-10 whitespace-nowrap">
             <TableRow className="border-b hover:bg-muted">
@@ -2175,16 +2179,16 @@ export default function OrdersPage() {
                   onCheckedChange={(v) => handleSelectAll(v === true)}
                 />
               </TableHead>
-              <TableHead className="h-10 w-[92px] px-3 py-0 text-xs font-medium text-muted-foreground">ID</TableHead>
-              <TableHead className="h-10 w-[64px] px-2 py-0 text-xs font-medium text-muted-foreground">VC</TableHead>
-              <TableHead className="h-10 w-[168px] px-3 py-0 text-xs font-medium text-muted-foreground">Khách hàng</TableHead>
-              <TableHead className="h-10 w-[176px] px-3 py-0 text-xs font-medium text-muted-foreground">SĐT</TableHead>
-              <TableHead className="h-10 w-[150px] px-2 py-0 text-xs font-medium text-muted-foreground">Sản phẩm</TableHead>
+              <TableHead className="h-10 w-[80px] px-3 py-0 text-xs font-medium text-muted-foreground">ID</TableHead>
+              <TableHead className="h-10 w-[72px] px-1 py-0 text-xs font-medium text-muted-foreground">VC</TableHead>
+              <TableHead className="h-10 w-[154px] px-3 py-0 text-xs font-medium text-muted-foreground">Khách hàng</TableHead>
+              <TableHead className="h-10 w-[224px] px-3 py-0 text-xs font-medium text-muted-foreground">SĐT</TableHead>
+              <TableHead className="h-10 w-[134px] px-2 py-0 text-xs font-medium text-muted-foreground">Sản phẩm</TableHead>
               <TableHead className="h-10 px-3 py-0 text-xs font-medium text-muted-foreground">Địa chỉ</TableHead>
-              <TableHead className="h-10 w-[150px] px-2 py-0 text-xs font-medium text-muted-foreground">Hành trình</TableHead>
-              <TableHead className="h-10 w-[88px] px-2 py-0 text-xs font-medium text-muted-foreground">Thời gian</TableHead>
+              <TableHead className="h-10 w-[140px] px-2 py-0 text-xs font-medium text-muted-foreground">Hành trình</TableHead>
+              <TableHead className="h-10 w-[104px] px-2 py-0 text-xs font-medium text-muted-foreground">Thời gian</TableHead>
               <TableHead className="h-10 w-[110px] px-2 py-0 text-xs font-medium text-muted-foreground">Thẻ/Ghi chú</TableHead>
-              <TableHead className="h-10 w-[150px] px-3 py-0 text-xs font-medium text-muted-foreground">Trạng thái</TableHead>
+              <TableHead className="h-10 w-[204px] px-3 py-0 text-xs font-medium text-muted-foreground">Trạng thái</TableHead>
             </TableRow>
           </TableHeader>
 
@@ -2281,7 +2285,7 @@ export default function OrdersPage() {
 
                     {/* VC: chi chu ma hang ngan + dau tick (khong logo).
                         Ghi chu DVVC gop vao tooltip. */}
-                    <TableCell className="px-2 py-0">
+                    <TableCell className="px-1 py-0">
                       {o.carrierProvider ? (
                         <span
                           className="inline-flex items-center gap-1 whitespace-nowrap select-none rounded-md bg-muted px-1.5 py-0.5"
@@ -2311,7 +2315,7 @@ export default function OrdersPage() {
                           showBadge={false}
                           clickable={false}
                         />
-                        <span className="font-medium text-foreground group-hover/cust:text-muted-foreground truncate max-w-[110px]">
+                        <span className="font-medium text-foreground group-hover/cust:text-muted-foreground truncate max-w-[94px]">
                           {o.customerName}
                         </span>
                       </div>
