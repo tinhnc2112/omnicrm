@@ -6,7 +6,7 @@ import {
   SpxCookieNotConfiguredError,
   SpxCookieSessionExpiredError,
 } from "@/lib/spxCookieClient";
-import { resolveSpxTerminalStatus } from "@/lib/spxOrderStatus";
+import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +18,11 @@ export const dynamic = "force-dynamic";
  *
  * - Cap nhat spxStatusText (chu trang thai / moc moi nhat) da luu, giong
  *   route /api/spx action "track".
- * - TRANG THAI DON DI THEO SPX (doi tu 06/12/2026 theo y anh): SPX bao giao
- *   thanh cong (delivered_time) thi don chuyen sang DELIVERED; SPX bao hoan
- *   (returned_time) thi don chuyen sang RETURNED. Chi doi khi don con dang
- *   van chuyen (WAITING_SHIPPER / SHIPPED) — xem resolveSpxTerminalStatus
+ * - TRANG THAI DON DI THEO SPX (doi tu 06/12/2026 theo y anh): SPX bao lay
+ *   hang (pickup_time) thi don chuyen sang SHIPPED (Da gui hang); SPX bao
+ *   giao thanh cong (delivered_time) thi don chuyen sang DELIVERED; SPX bao
+ *   hoan (returned_time) thi don chuyen sang RETURNED. Chi doi khi don con
+ *   dang van chuyen (WAITING_SHIPPER / SHIPPED) — xem resolveSpxOrderStatus
  *   trong src/lib/spxOrderStatus.ts. KHONG tao/huy van don.
  * - Chay song song co gioi han (5 don cung luc, 2 lan goi SPX bat dau
  *   cach nhau toi thieu 200ms de khong ham portal), toi da 100 don/lan —
@@ -114,6 +115,7 @@ export async function GET(req: NextRequest) {
     let failed = 0;
     let deliveredCount = 0;
     let returnedCount = 0;
+    let shippedCount = 0;
     let cookieExpired = false;
     let lastError = "";
 
@@ -148,12 +150,13 @@ export async function GET(req: NextRequest) {
         try {
           const info = await spxCookieTrackOrder(trackingNo);
           const eventCount = Array.isArray(info.events) ? info.events.length : 0;
-          // Trang thai cuoi tu SPX — chi doi khi don con dang van chuyen.
-          const newStatus = resolveSpxTerminalStatus(info, String(o.status));
+          // Trang thai don theo SPX — chi doi khi don con dang van chuyen.
+          const newStatus = resolveSpxOrderStatus(info, String(o.status));
           const statusChanged =
             newStatus && newStatus !== String(o.status) ? newStatus : null;
           if (statusChanged === "DELIVERED") deliveredCount += 1;
           if (statusChanged === "RETURNED") returnedCount += 1;
+          if (statusChanged === "SHIPPED") shippedCount += 1;
           const updateData: Record<string, unknown> = {};
           if (info.statusText) updateData.spxStatusText = info.statusText;
           if (statusChanged) updateData.status = statusChanged;
@@ -232,6 +235,7 @@ export async function GET(req: NextRequest) {
           failed,
           deliveredCount,
           returnedCount,
+          shippedCount,
           cookieExpired,
         })
       );
@@ -248,6 +252,7 @@ export async function GET(req: NextRequest) {
       failed,
       deliveredCount,
       returnedCount,
+      shippedCount,
       cookieExpired,
       error: lastError || null,
       results,
