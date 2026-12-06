@@ -6,33 +6,39 @@ import {
   SpxCookieNotConfiguredError,
   SpxCookieSessionExpiredError,
 } from "@/lib/spxCookieClient";
+import { resolveSpxTerminalStatus } from "@/lib/spxOrderStatus";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/cron/spx-tracking-refresh
  *
- * Lam moi hanh trinh SPX hang ngay cho cac don dang van chuyen (trang thai
- * WAITING_SHIPPER / SHIPPED, co ma van don SPX) — de cot Hanh trinh tu cap
- * nhat ma khong can anh mo trang Don hang.
+ * Lam moi hanh trinh SPX hang ngay cho TAT CA don SPX co ma van don (tru don
+ * da huy) — de cot Hanh trinh tu cap nhat ma khong can anh mo trang Don hang.
  *
- * - Chi cap nhat spxStatusText (chu trang thai / moc moi nhat) da luu, giong
- *   route /api/spx action "track". KHONG doi trang thai don, KHONG tao/huy
- *   van don, KHONG dong den don hang nao khac.
- * - Goi tuan tu, cach nhau 1 giay, toi da 20 don/lan — cung muc goi nhu khi
- *   mo trang Don hang (toi da 10 don, cach 500ms) nen khong don dap SPX.
- *   Gap cookie het han thi DUNG NGAY (khong goi tiep cac don con lai) va
- *   ghi loi vao AppConfig de giao dien biet.
+ * - Cap nhat spxStatusText (chu trang thai / moc moi nhat) da luu, giong
+ *   route /api/spx action "track".
+ * - TRANG THAI DON DI THEO SPX (doi tu 06/12/2026 theo y anh): SPX bao giao
+ *   thanh cong (delivered_time) thi don chuyen sang DELIVERED; SPX bao hoan
+ *   (returned_time) thi don chuyen sang RETURNED. Chi doi khi don con dang
+ *   van chuyen (WAITING_SHIPPER / SHIPPED) — xem resolveSpxTerminalStatus
+ *   trong src/lib/spxOrderStatus.ts. KHONG tao/huy van don.
+ * - Goi tuan tu, cach nhau 1 giay, toi da 100 don/lan — tong don SPX hien
+ *   chi ~30 nen 1 lan chay phu het; gap cookie het han thi DUNG NGAY (khong
+ *   goi tiep cac don con lai) va ghi loi vao AppConfig de giao dien biet.
  * - Ket qua ghi vao AppConfig (spx_tracking_last_refresh_*): moc lam moi
- *   cuoi, tom tat so don lam moi/thanh cong/loi, loi cuoi (neu co).
+ *   cuoi, tom tat so don lam moi/thanh cong/loi/doi trang thai, loi cuoi
+ *   (neu co).
  *
  * Xac thuc: giong cac cron khac — neu dat CRON_SECRET thi request phai co
  * Authorization: Bearer <CRON_SECRET> hoac user-agent Vercel-Cron; neu
  * chua dat thi chap nhan + ghi canh bao.
  */
 
-const REFRESHABLE_STATUSES = ["WAITING_SHIPPER", "SHIPPED"];
-const MAX_ORDERS = 20;
+// Don con dang van chuyen — chi nhung don nay moi duoc doi trang thai theo SPX.
+const IN_TRANSIT_STATUSES = ["WAITING_SHIPPER", "SHIPPED"];
+// Tong don SPX hien chi ~30 — 100 du de 1 lan chay phu het.
+const MAX_ORDERS = 100;
 const GAP_MS = 1000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -71,6 +77,9 @@ export async function GET(req: NextRequest) {
       },
     });
 
+    // Tat ca don SPX co ma van don, tru don da huy (van don da huy thi tra
+    // hanh trinh vo ich). Don DELIVERED / RETURNED van duoc lam moi chu hanh
+    // trinh — vd don da giao roi bi tra lai thi lan sau SPX se bao hoan.
     const targets = withTracking
       .filter(
         (o) =>
@@ -79,7 +88,7 @@ export async function GET(req: NextRequest) {
               .trim()
               .toUpperCase()
               .startsWith("SPX")) &&
-          REFRESHABLE_STATUSES.includes(String(o.status))
+          String(o.status) !== "CANCELLED"
       )
       .slice(0, MAX_ORDERS);
 
@@ -88,10 +97,13 @@ export async function GET(req: NextRequest) {
       ok: boolean;
       statusText?: string | null;
       eventCount?: number;
+      statusChangedTo?: string | null;
       error?: string;
     }> = [];
     let refreshed = 0;
     let failed = 0;
+    let deliveredCount = 0;
+    let returnedCount = 0;
     let cookieExpired = false;
     let lastError = "";
 
@@ -100,14 +112,29 @@ export async function GET(req: NextRequest) {
       try {
         const info = await spxCookieTrackOrder(trackingNo);
         const eventCount = Array.isArray(info.events) ? info.events.length : 0;
-        if (info.statusText) {
+        // Trang thai cuoi tu SPX — chi doi khi don con dang van chuyen.
+        const newStatus = resolveSpxTerminalStatus(info, String(o.status));
+        const statusChanged =
+          newStatus && newStatus !== String(o.status) ? newStatus : null;
+        if (statusChanged === "DELIVERED") deliveredCount += 1;
+        if (statusChanged === "RETURNED") returnedCount += 1;
+        const updateData: Record<string, unknown> = {};
+        if (info.statusText) updateData.spxStatusText = info.statusText;
+        if (statusChanged) updateData.status = statusChanged;
+        if (Object.keys(updateData).length > 0) {
           await prisma.order.update({
             where: { id: o.id },
-            data: { spxStatusText: info.statusText },
+            data: updateData as any,
           });
         }
         refreshed += 1;
-        results.push({ code: o.code, ok: true, statusText: info.statusText || null, eventCount });
+        results.push({
+          code: o.code,
+          ok: true,
+          statusText: info.statusText || null,
+          eventCount,
+          statusChangedTo: statusChanged,
+        });
       } catch (err: any) {
         failed += 1;
         const msg = String(err?.message || err);
@@ -138,7 +165,14 @@ export async function GET(req: NextRequest) {
       await setCfg("spx_tracking_last_refresh_at", new Date(now).toISOString());
       await setCfg(
         "spx_tracking_last_refresh_result",
-        JSON.stringify({ total: targets.length, refreshed, failed, cookieExpired })
+        JSON.stringify({
+          total: targets.length,
+          refreshed,
+          failed,
+          deliveredCount,
+          returnedCount,
+          cookieExpired,
+        })
       );
       await setCfg("spx_tracking_last_error", cookieExpired || failed > 0 ? lastError : "");
     } catch (e) {
@@ -151,6 +185,8 @@ export async function GET(req: NextRequest) {
       total: targets.length,
       refreshed,
       failed,
+      deliveredCount,
+      returnedCount,
       cookieExpired,
       error: lastError || null,
       results,
