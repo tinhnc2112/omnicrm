@@ -1081,27 +1081,44 @@ async function mergeRawConversation(
   }
 }
 
-let inFlightSyncPromise: Promise<number> | null = null;
-// Moc bat dau cua lan dong bo dang chay (de phat hien promise ket do
-// serverless dong bang giua chung — xem isSyncInFlight).
-let inFlightSyncStartedAt = 0;
 // Qua thoi gian nay thi coi nhu lan dong bo cu da chet (bi dong bang),
 // cho phep lan moi chay thay vi doi mai 1 promise khong bao gio xong.
 const IN_FLIGHT_STALE_MS = 90 * 1000;
 
-function isSyncInFlight(): boolean {
-  if (!inFlightSyncPromise) return false;
-  if (Date.now() - inFlightSyncStartedAt < IN_FLIGHT_STALE_MS) return true;
-  // Promise cu ket qua lau — bo qua de lan moi chay lai.
-  inFlightSyncPromise = null;
-  return false;
+// Chong chay chong cheo RIENG cho tung duong dong bo (06/12 — vu Phuong
+// Nhi Nguyen): truoc day poll watermark va Dong bo tay DUNG CHUNG 1 co
+// in-flight, nen nut Dong bo tay co the tra ve promise cua poll dang
+// chay thay vi tu quet — poll bo sot hoi thoai (do moc watermark) thi
+// Dong bo tay cung bo sot theo. Tach rieng de Dong bo tay luon tu lay
+// top-60 va hop nhat day du, khong phu thuoc poll.
+function makeSingleFlight() {
+  let promise: Promise<number> | null = null;
+  // Moc bat dau cua lan dong bo dang chay (de phat hien promise ket do
+  // serverless dong bang giua chung).
+  let startedAt = 0;
+  return {
+    isInFlight(): boolean {
+      if (!promise) return false;
+      if (Date.now() - startedAt < IN_FLIGHT_STALE_MS) return true;
+      // Promise cu ket qua lau — bo qua de lan moi chay lai.
+      promise = null;
+      return false;
+    },
+    current(): Promise<number> | null {
+      return promise;
+    },
+    begin(p: Promise<number>): Promise<number> {
+      promise = p;
+      startedAt = Date.now();
+      return p;
+    },
+    clear() {
+      promise = null;
+    },
+  };
 }
-
-function beginSync(promise: Promise<number>): Promise<number> {
-  inFlightSyncPromise = promise;
-  inFlightSyncStartedAt = Date.now();
-  return promise;
-}
+const pollFlight = makeSingleFlight();
+const manualFlight = makeSingleFlight();
 
 // ---------------------------------------------------------------------------
 // MOC DONG BO POLL (watermark) — 05/12
@@ -1113,9 +1130,11 @@ function beginSync(promise: Promise<number>): Promise<number> {
 // (AppConfig fb_poll_watermark_<pageId>) = updated_time moi nhat da dong
 // bo xong; moi lan poll phan trang qua hoi thoai (moi nhat truoc) va hop
 // nhat tat ca hoi thoai co updated_time >= moc, dung lai khi gap hoi
-// thoai cu hon moc. Moc duoc luu tien trien sau moi trang (phong khi
-// serverless ngat giua chung) va chot o cuoi lan. Lan dau chua co moc:
-// lay tu tin moi nhat da co trong DB (khong quet lai lich su).
+// thoai cu hon moc. Moc CHI tien khi quet het toi moc cu (06/12: tien
+// moc giua chung khi dung som se lam sot hoi thoai chua xu ly — vu
+// Phuong Nhi Nguyen). Dung som thi giu moc cu de lan sau quet lai.
+// Lan dau chua co moc: lay tu tin moi nhat da co trong DB (khong quet
+// lai lich su).
 const POLL_WATERMARK_PREFIX = "fb_poll_watermark_";
 const POLL_PAGE_LIMIT = 25;
 const POLL_TIME_BUDGET_MS = 40 * 1000;
@@ -1151,10 +1170,12 @@ async function setPollWatermark(prisma: any, pageId: string, ms: number): Promis
  * xu ly (hop nhat day du hoac bo qua vi da xong). Route doc lai delta tu
  * Prisma sau khi goi. maxPerPage la gioi han an toan so hoi thoai xu ly
  * moi Trang moi lan (mac dinh 200); ngan sach thoi gian 40 giay/lan —
- * het gio thi dung va luu moc de lan sau quet tiep tu do.
+ * het gio thi dung va GIU moc cu de lan sau quet lai tu moc cu
+ * (khong tien moc giua chung — tien moc khi chua quet het se lam
+ * sot hoi thoai chua xu ly).
  */
 export async function fastSyncLatestConversations(maxPerPage = 200): Promise<number> {
-  if (isSyncInFlight()) return inFlightSyncPromise!;
+  if (pollFlight.isInFlight()) return pollFlight.current()!;
   const promise = (async () => {
     const startedAt = Date.now();
     const prisma = getPrisma();
@@ -1185,7 +1206,6 @@ export async function fastSyncLatestConversations(maxPerPage = 200): Promise<num
         const watermark = await getPollWatermark(prisma, page.pageId);
         let after: string | null = null;
         let newestSeen: number | null = null;
-        let lastMergedUpdated: number | null = null;
         let reachedWatermark = false;
         let processedThisPage = 0;
 
@@ -1225,20 +1245,20 @@ export async function fastSyncLatestConversations(maxPerPage = 200): Promise<num
             if (newestSeen === null && updatedMs) newestSeen = updatedMs;
             // Bo qua nhanh hoi thoai da hop nhat day du (khong lap lai).
             if (await isConversationAlreadyMerged(prisma, page, raw)) {
-              if (updatedMs) lastMergedUpdated = updatedMs;
               merged++;
               processedThisPage++;
               continue;
             }
             await mergeRawConversation(prisma, page, raw);
-            if (updatedMs) lastMergedUpdated = updatedMs;
             merged++;
             processedThisPage++;
           }
-          // Luu moc tien trien sau moi trang (phong khi bi ngat giua chung).
-          if (lastMergedUpdated !== null) {
-            await setPollWatermark(prisma, page.pageId, lastMergedUpdated);
-          }
+          // KHONG luu moc tien trien giua lan (06/12 — vu Phuong Nhi
+          // Nguyen): luu moc = hoi thoai xu ly cuoi cung se lam moc vuot
+          // qua cac hoi thoai chua xu ly trong trang do/trang sau; lan
+          // sau dung ngay o hoi thoai dau tien cu hon moc va khong bao
+          // gio hop nhat chung. Giu moc cu de lan sau quet lai tu moc
+          // cu; hoi thoai da xong duoc bo qua nhanh (re, 1-2 query).
           if (reachedWatermark || stoppedMidPage) break;
           if (!nextAfter) {
             reachedWatermark = true;
@@ -1247,13 +1267,23 @@ export async function fastSyncLatestConversations(maxPerPage = 200): Promise<num
           after = nextAfter;
         }
 
-        // Moc cuoi lan: quet het toi moc cu -> moc = moi nhat thay trong
-        // lan nay; dung giua chung (het gio/gioi han) -> moc = hoi thoai
-        // hop nhat cuoi cung (lan sau quet tiep tu do, khong mat tin).
-        const newWatermark = reachedWatermark
-          ? (newestSeen ?? watermark)
-          : (lastMergedUpdated ?? watermark);
-        await setPollWatermark(prisma, page.pageId, newWatermark);
+        // Chi tien moc khi quet het toi moc cu (reachedWatermark): moi
+        // hoi thoai moi hon moc cu deu da duoc xu ly nen tien len
+        // newestSeen la an toan. Dung giua chung (het gio, gioi han,
+        // loi lay trang) thi GIU NGUYEN moc cu — lan sau quet lai tu
+        // moc cu va se gap lai hoi thoai chua xu ly.
+        if (reachedWatermark && newestSeen !== null) {
+          await setPollWatermark(prisma, page.pageId, newestSeen);
+        } else if (!reachedWatermark) {
+          console.warn(
+            "[poll-watermark] dung giua chung chua toi moc cu, giu moc cu:",
+            page.pageId,
+            "moc cu:",
+            new Date(watermark).toISOString(),
+            "da xu ly:",
+            processedThisPage
+          );
+        }
       }
       await prisma.appConfig.upsert({
         where: { key: "fb_last_synced_at" },
@@ -1265,9 +1295,9 @@ export async function fastSyncLatestConversations(maxPerPage = 200): Promise<num
     }
     return merged;
   })().finally(() => {
-    inFlightSyncPromise = null;
+    pollFlight.clear();
   });
-  return beginSync(promise);
+  return pollFlight.begin(promise);
 }
 
 /**
@@ -1277,7 +1307,7 @@ export async function fastSyncLatestConversations(maxPerPage = 200): Promise<num
 export async function syncConversationsFromMeta(
   maxConversationsPerSource = 60
 ): Promise<number> {
-  if (isSyncInFlight()) return inFlightSyncPromise!;
+  if (manualFlight.isInFlight()) return manualFlight.current()!;
   const promise = (async () => {
     const prisma = getPrisma();
     const config = await getFbWebhookConfig();
@@ -1332,9 +1362,9 @@ export async function syncConversationsFromMeta(
     }
     return merged;
   })().finally(() => {
-    inFlightSyncPromise = null;
+    manualFlight.clear();
   });
-  return beginSync(promise);
+  return manualFlight.begin(promise);
 }
 
 // ---------------------------------------------------------------------------
