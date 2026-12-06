@@ -289,6 +289,25 @@ export class MetaFacebookClient {
   }
 
   /**
+   * 5c. Đọc MỘT tin nhắn theo ID (dùng khi embed trong conversations không
+   * có text/dính kèm — vd thong bao template SPX: edge conversations khong
+   * tra payload, phai doc truc tiep node message moi lay duoc
+   * attachment.payload.text).
+   * GET https://graph.facebook.com/v21.0/{message-id}?fields=...
+   */
+  async getMessageById(messageId: string, pageAccessToken: string) {
+    const fields =
+      "id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload}";
+    const url = `${this.baseUrl}/${this.apiVersion}/${encodeURIComponent(messageId)}?fields=${fields}&access_token=${pageAccessToken}`;
+    const res: Response = await fetch(url);
+    const data: any = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || "Không đọc được tin nhắn");
+    }
+    return data;
+  }
+
+  /**
    * 6. Lấy bài viết của Fanpage
    * GET https://graph.facebook.com/v21.0/{page_id}/posts?fields=id,message,created_time,permalink_url,full_picture,likes.summary(true),comments.summary(true)
    * Cần quyền pages_read_engagement trên Page Access Token.
