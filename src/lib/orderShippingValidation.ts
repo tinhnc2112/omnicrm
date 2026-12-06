@@ -62,12 +62,19 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
   // fuzzy_search tra du province/city/detailed_address, uncertain_tag=0).
   // Chi can co quan/huyen + (phuong/xa hoac so nha) la du; detail rong thi
   // deliverRaw bo qua phan rong, SPX van phan giai duoc.
+  // FAIL-CLOSED: bo tach tra province "" khi khong tim thay tinh (khong
+  // mac dinh TP. Ho Chi Minh nua) — dia chi thieu tinh KHONG duoc day
+  // sang DVVC, ke ca khi co du huyen + xa. Kiem tra rieng o day vi
+  // resolveCarrierAddress chi yeu cau district + (ward hoac detail).
+  if (!parsed.province) return null;
   if (!district || (!parsed.ward && !detail)) return null;
   return {
     state: parsed.province,
     city: district,
     district: parsed.ward || "",
-    detail,
+    // Hamlet (thon/xom/ap) phai len nhan van don: bo tach tach rieng
+    // hamlet khoi detail nen ghep lai o day.
+    detail: [parsed.hamlet, detail].filter(Boolean).join(", "),
   };
 }
 
