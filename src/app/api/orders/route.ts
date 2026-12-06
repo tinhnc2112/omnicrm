@@ -195,10 +195,23 @@ export async function POST(req: NextRequest) {
         );
       }
       const prodIds = [...new Set(orderItems.map((it: any) => String(it.productId)))];
-      const existingProds = await prisma.product.findMany({
-        where: { id: { in: prodIds } },
-        select: { id: true },
-      });
+      const varIds = [
+        ...new Set(orderItems.map((it: any) => it.variantId).filter(Boolean).map(String)),
+      ];
+      // 2 doc doc lap (san pham / bien the) chay song song thay cho
+      // 2 await noi tiep — thu tu kiem tra loi giu nguyen ben duoi.
+      const [existingProds, existingVars] = await Promise.all([
+        prisma.product.findMany({
+          where: { id: { in: prodIds } },
+          select: { id: true },
+        }),
+        varIds.length > 0
+          ? prisma.productVariant.findMany({
+              where: { id: { in: varIds } },
+              select: { id: true },
+            })
+          : Promise.resolve([] as { id: string }[]),
+      ]);
       const existingProdIds = new Set(existingProds.map((p) => p.id));
       const badProd = orderItems.find((it: any) => !existingProdIds.has(String(it.productId)));
       if (badProd) {
@@ -207,14 +220,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const varIds = [
-        ...new Set(orderItems.map((it: any) => it.variantId).filter(Boolean).map(String)),
-      ];
       if (varIds.length > 0) {
-        const existingVars = await prisma.productVariant.findMany({
-          where: { id: { in: varIds } },
-          select: { id: true },
-        });
         const existingVarIds = new Set(existingVars.map((v) => v.id));
         const badVar = orderItems.find(
           (it: any) => it.variantId && !existingVarIds.has(String(it.variantId))
@@ -231,22 +237,20 @@ export async function POST(req: NextRequest) {
     // Kho mac dinh: uu tien warehouseId gui len (map id legacy wh_default /
     // wh_kinh_mon ve kho mac dinh), roi moi den kho mac dinh, kho dau tien.
     const LEGACY_WH = new Set(["wh_default", "wh_kinh_mon"]);
-    let finalWarehouseId = "";
-    if (warehouseId && !LEGACY_WH.has(warehouseId)) {
-      const wh = await prisma.warehouse.findUnique({ where: { id: warehouseId } });
-      if (wh) finalWarehouseId = wh.id;
-    }
-    if (!finalWarehouseId) {
+    // 4 nhom doc doc lap (kho / kenh / khach / ma don) chay song song
+    // trong 1 Promise.all thay cho ~7 await noi tiep. Chuoi fallback
+    // ben trong kho va kenh giu nguyen thu tu; thu tu kiem tra loi
+    // (kho -> kenh -> khach -> ma don) cung giu nguyen ben duoi.
+    const resolveWarehouse = (async (): Promise<string> => {
+      if (warehouseId && !LEGACY_WH.has(warehouseId)) {
+        const wh = await prisma.warehouse.findUnique({ where: { id: warehouseId } });
+        if (wh) return wh.id;
+      }
       const defWh = await prisma.warehouse.findFirst({ where: { isDefault: true } });
-      if (defWh) finalWarehouseId = defWh.id;
-    }
-    if (!finalWarehouseId) {
+      if (defWh) return defWh.id;
       const firstWh = await prisma.warehouse.findFirst();
-      if (firstWh) finalWarehouseId = firstWh.id;
-    }
-    if (!finalWarehouseId) {
-      return NextResponse.json({ error: "Chưa có kho hàng nào." }, { status: 400 });
-    }
+      return firstWh ? firstWh.id : "";
+    })();
     // Kênh: KHÔNG tự tạo kênh placeholder (trước đây fallback
     // "fb_connected_page" + upsert đã sinh kênh ảo "Fanpage Facebook").
     // Chỉ dùng kênh đã có trong Neon: ưu tiên kênh được gửi lên (phải còn
@@ -255,15 +259,30 @@ export async function POST(req: NextRequest) {
     // Trang nào đang kết nối thì báo lỗi thay vì tạo kênh ảo.
     const requestedChannelId =
       channelId || (rawPageId ? `fb_${rawPageId}` : "");
-    let channelRow = requestedChannelId
-      ? await prisma.channel.findUnique({ where: { id: requestedChannelId } })
-      : null;
-    if (channelRow && !channelRow.isConnected) channelRow = null;
-    if (!channelRow) {
-      channelRow = await prisma.channel.findFirst({
-        where: { type: "FACEBOOK_PAGE", isConnected: true },
-        orderBy: [{ isCombined: "desc" }, { createdAt: "asc" }],
-      });
+    const resolveChannel = (async () => {
+      let channelRow = requestedChannelId
+        ? await prisma.channel.findUnique({ where: { id: requestedChannelId } })
+        : null;
+      if (channelRow && !channelRow.isConnected) channelRow = null;
+      if (!channelRow) {
+        channelRow = await prisma.channel.findFirst({
+          where: { type: "FACEBOOK_PAGE", isConnected: true },
+          orderBy: [{ isCombined: "desc" }, { createdAt: "asc" }],
+        });
+      }
+      return channelRow;
+    })();
+    // Khach: dung khach co san neu co, khong thi tao placeholder (de don
+    // khong tro toi customerId khong ton tai — FK Order.customerId).
+    const finalCustomerId = customerId || `cust_${Date.now()}`;
+    const [finalWarehouseId, channelRow, existingCustomer, allCodes] = await Promise.all([
+      resolveWarehouse,
+      resolveChannel,
+      prisma.customer.findUnique({ where: { id: finalCustomerId } }),
+      prisma.order.findMany({ select: { code: true } }),
+    ]);
+    if (!finalWarehouseId) {
+      return NextResponse.json({ error: "Chưa có kho hàng nào." }, { status: 400 });
     }
     if (!channelRow) {
       return NextResponse.json(
@@ -273,12 +292,6 @@ export async function POST(req: NextRequest) {
     }
     const finalChannelId = channelRow.id;
 
-    // Khach: dung khach co san neu co, khong thi tao placeholder (de don
-    // khong tro toi customerId khong ton tai — FK Order.customerId).
-    let finalCustomerId = customerId || `cust_${Date.now()}`;
-    const existingCustomer = await prisma.customer.findUnique({
-      where: { id: finalCustomerId },
-    });
     if (!existingCustomer) {
       await prisma.customer.create({
         data: {
@@ -300,9 +313,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Ma don chay tu 0001: lay so lon nhat hien co trong DB.
-    // Postgres khong so sanh chuoi so dung thu tu so hoc — dem bang max
-    // tren tat ca code so (don it nen doc het code la duoc).
-    const allCodes = await prisma.order.findMany({ select: { code: true } });
+    // Giu nguyen quet het code (khong doi sang findFirst orderBy code
+    // desc): code co the khong phai so (code cu xu ly ve 0 o duoi) va
+    // code vuot 9999 thanh 5 ky tu thi max theo thu tu chuoi se sai
+    // ("9999" > "10000" theo chuoi) — chi chuyen doc nay vao Promise.all
+    // o tren thay vi await rieng.
     let maxNum = 0;
     for (const r of allCodes) {
       const n = /^\d+$/.test(r.code || "") ? parseInt(r.code, 10) : 0;
@@ -386,7 +401,18 @@ export async function PATCH(req: NextRequest) {
     }
 
     const prisma = getPrisma();
-    const currentOrders = await getOrders();
+    // Chi doc cac don can sua (kem items) thay cho getOrders() doc TOAN BO
+    // don kem full relations — PATCH chay sau moi lan day don / sua trang
+    // thai nen chi phi cu tang tuyen tinh theo tong so don. Map qua toOrder
+    // de giu dung shape cu (province/district/ward/detailAddress,
+    // customerPhone fallback) ma validateOrderForCarrier va logic duoi day
+    // van dung; thu tu createdAt desc giu nhu getOrders() cu.
+    const targetRows = await prisma.order.findMany({
+      where: { id: { in: targetIds } },
+      include: { items: true },
+      orderBy: { createdAt: "desc" },
+    });
+    const currentOrders = targetRows.map((r: any) => toOrder(r));
     const isPush = !!body.carrier;
     const pushed: Array<{ orderId: string; code: string }> = [];
     const blocked: Array<{
@@ -463,11 +489,12 @@ export async function PATCH(req: NextRequest) {
         if (patch.warehouseId !== undefined) data.warehouseId = patch.warehouseId;
         if (patch.isPaid !== undefined) data.isPaid = !!patch.isPaid;
         // items: thay toan bo chi tiet don (chi khi body gui items).
+        // 1 createMany thay cho 1 create / dong.
         if (Array.isArray(patch.items)) {
           await tx.orderItem.deleteMany({ where: { orderId: o.id } });
-          for (const it of patch.items) {
-            await tx.orderItem.create({
-              data: {
+          if (patch.items.length > 0) {
+            await tx.orderItem.createMany({
+              data: patch.items.map((it: any) => ({
                 orderId: o.id,
                 productId: it.productId,
                 variantId: it.variantId || null,
@@ -479,7 +506,7 @@ export async function PATCH(req: NextRequest) {
                 totalPrice:
                   (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
                 weightGrams: Number(it.weightGrams) || 0,
-              },
+              })),
             });
           }
           // Tinh lai subtotal/totalAmount khi doi items (giu shippingFee/discount hien tai).
