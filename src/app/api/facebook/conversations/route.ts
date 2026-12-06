@@ -5,6 +5,7 @@ import {
   getConversationMessages,
   getInitialConversations,
   getOlderConversations,
+  searchConversations,
   syncCommentsFromMeta,
   syncConversationsFromMeta,
 } from "@/lib/realConversationsStore";
@@ -49,6 +50,29 @@ export async function GET(req: NextRequest) {
         serverTime: Date.now(),
         conversationId,
         messages: { [conversationId]: messages },
+      });
+    }
+
+    // Tim kiem hoi thoai tren server (?search=<chuoi>): tim theo ten/SDT
+    // khach, doan tin cuoi, hoac SDT trong tin nhan — dung khi o tim
+    // kiem o Hop thu khong thay vi hoi thoai chua duoc tai (initial load
+    // chi top 100). Chi doc, khong kich hoat dong bo.
+    const searchParam = (searchParams.get("search") || "").trim();
+    if (searchParam) {
+      const found = await searchConversations(searchParam, 50);
+      return NextResponse.json({
+        success: true,
+        serverTime: found.serverTime,
+        conversations: found.conversations,
+        messages: found.messages,
+        customers: found.customers,
+        deletedConversationIds: [],
+        hasMore: false,
+        data: {
+          conversations: found.conversations,
+          customers: found.customers,
+          messages: found.messages,
+        },
       });
     }
 
@@ -254,4 +278,5 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
 
