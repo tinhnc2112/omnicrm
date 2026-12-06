@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getOrders, saveOrder, getProducts } from "@/lib/dataStorage";
+import { saveOrder, getProducts } from "@/lib/dataStorage";
+import { getPrisma } from "@/lib/prisma";
+import { toOrder } from "@/lib/mappers";
 import { getSpxConfig, saveSpxConfig, publicSpxConfig } from "@/lib/spxConfig";
 import {
   spxCreateOrder,
@@ -74,9 +76,8 @@ function resolveItemWeightGrams(products: any[], it: any): number {
   return 0;
 }
 
-async function resolveWeightGrams(order: any): Promise<number> {
+async function resolveWeightGrams(order: any, products: any[]): Promise<number> {
   if (typeof order.weightGrams === "number" && order.weightGrams > 0) return order.weightGrams;
-  const products = await getProducts();
   let total = 0;
   let known = false;
   for (const it of order.items || []) {
@@ -97,8 +98,7 @@ async function resolveWeightGrams(order: any): Promise<number> {
  * chua luu weightGrams, vi du don 0001) van co item_list day du, khong chi
  * don moi tao sau khi them cot weightGrams.
  */
-async function resolveOrderItemsWithWeight(order: any) {
-  const products = await getProducts();
+async function resolveOrderItemsWithWeight(order: any, products: any[]) {
   return (order.items || []).map((it: any) => ({
     name: it.productName || it.sku || "Hàng hóa",
     weightGrams: resolveItemWeightGrams(products, it),
@@ -116,6 +116,18 @@ async function senderOrThrow() {
   return s;
 }
 
+// Chi lay 1 don theo id (kem items + customer/channel/warehouse nhu
+// getOrders) roi map qua toOrder — giong het 1 phan tu cua getOrders()
+// nhung khong tai toan bo bang don. Dung cho moi action SPX can don.
+async function getSingleOrder(orderId: string) {
+  const prisma = getPrisma();
+  const row = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { items: true, customer: true, channel: true, warehouse: true },
+  });
+  return row ? toOrder(row) : null;
+}
+
 // ---------- ĐƯỜNG COOKIE TẠM THỜI (xem src/lib/spxCookieClient.ts) ----------
 // Chỉ chạy khi CHƯA có app-id/app-secret chính thức NHƯNG đã cấu hình SPX_COOKIE.
 // Khi API chính thức đã sẵn, nhánh này không bao giờ chạy. Luồng tạo/tra/hủy
@@ -125,7 +137,6 @@ async function senderOrThrow() {
 async function handleSpxCookieAction(
   action: string,
   body: any,
-  orders: any[],
   order: any | null
 ) {
   const cfg = getSpxCookieConfig();
@@ -156,10 +167,11 @@ async function handleSpxCookieAction(
     // 15000). Trước đây action này rơi xuống lỗi SPX_COOKIE_LIMITED.
     const s = await senderOrThrow();
     const d = resolveDeliverAddress(order);
-    const grams = await resolveWeightGrams(order);
+    const products = await getProducts();
+    const grams = await resolveWeightGrams(order, products);
     const pickupTime = nextPickupTimestamp();
     const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
-    const items = await resolveOrderItemsWithWeight(order);
+    const items = await resolveOrderItemsWithWeight(order, products);
     const checked = await spxCookieCheckFee(
       {
         orderCode: order.orderCode || order.code || order.id,
@@ -215,10 +227,11 @@ async function handleSpxCookieAction(
     }
     const s = await senderOrThrow();
     const d = resolveDeliverAddress(order);
-    const grams = await resolveWeightGrams(order);
+    const products = await getProducts();
+    const grams = await resolveWeightGrams(order, products);
     const pickupTime = nextPickupTimestamp();
     const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
-    const items = await resolveOrderItemsWithWeight(order);
+    const items = await resolveOrderItemsWithWeight(order, products);
     const created = await spxCookieCreateOrder(
       {
         orderCode: order.orderCode || order.code || order.id,
@@ -392,8 +405,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, data: { spx: await publicSpxConfig() } });
     }
 
-    const orders = await getOrders();
-    const order = body.orderId ? orders.find((o: any) => o.id === body.orderId) : null;
+    // Chi tai 1 don theo body.orderId (khong tai toan bo bang don nhu
+    // truoc). Action khong can don (status/save-config/test) da tra ve
+    // o tren; action can don ma thieu orderId thi order = null -> 404.
+    const order = body.orderId ? await getSingleOrder(body.orderId) : null;
 
     // Đường cookie tạm thời: chỉ khi đã cấu hình SPX_COOKIE mà chưa có API
     // chính thức. Khi không có cookie thì nhánh này không tốn gì (đọc env).
@@ -402,7 +417,7 @@ export async function POST(req: NextRequest) {
       const officialReady = !!(officialCfg?.appId && officialCfg?.appSecret);
       if (!officialReady) {
         try {
-          return await handleSpxCookieAction(action, body, orders, order);
+          return await handleSpxCookieAction(action, body, order);
         } catch (e: any) {
           if (e instanceof SpxCookieSessionExpiredError) {
             return NextResponse.json(
@@ -445,7 +460,7 @@ export async function POST(req: NextRequest) {
     if (action === "fee") {
       const s = await senderOrThrow();
       const d = resolveDeliverAddress(order);
-      const grams = await resolveWeightGrams(order);
+      const grams = await resolveWeightGrams(order, await getProducts());
       const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
       const data = await spxCheckFee({
         pickupState: s.state,
@@ -485,10 +500,11 @@ export async function POST(req: NextRequest) {
       }
       const config = await getSpxConfig();
       const d = resolveDeliverAddress(order);
-      const grams = await resolveWeightGrams(order);
+      const products = await getProducts();
+      const grams = await resolveWeightGrams(order, products);
       const pickupTime = nextPickupTimestamp();
       const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
-      const items = await resolveOrderItemsWithWeight(order);
+      const items = await resolveOrderItemsWithWeight(order, products);
       const created = await spxCreateOrder({
         orderCode: order.orderCode || order.code || order.id,
         customerName: order.customerName || "Khách Facebook",
@@ -577,8 +593,9 @@ export async function POST(req: NextRequest) {
       const config = await getSpxConfig();
       const s = await senderOrThrow();
       const d = resolveDeliverAddress(order);
-      const grams = await resolveWeightGrams(order);
-      const items = await resolveOrderItemsWithWeight(order);
+      const products = await getProducts();
+      const grams = await resolveWeightGrams(order, products);
+      const items = await resolveOrderItemsWithWeight(order, products);
       const itemNames = items.map((it: any) => `${it.name} x${it.quantity}`).join(", ");
       const newCod = body.codAmount !== undefined ? Number(body.codAmount) : Number(order.codAmount || 0);
       const newIsCod =
