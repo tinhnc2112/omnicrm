@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getOrders, saveOrders, getProducts } from "@/lib/dataStorage";
+import { getOrders, saveOrder, getProducts } from "@/lib/dataStorage";
 import { getSpxConfig, saveSpxConfig, publicSpxConfig } from "@/lib/spxConfig";
 import {
   spxCreateOrder,
@@ -245,7 +245,7 @@ async function handleSpxCookieAction(
     (order as any).spxStatus = 3;
     (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[3];
     (order as any).updatedAt = new Date().toISOString();
-    await saveOrders(orders);
+    await saveOrder(order);
     // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend.
     const { raw: _rawCreated, ...createdPublic } = created as any;
     // Trả cả 2 kiểu tên trường (trackingNo/tracking_no, fee/
@@ -289,7 +289,7 @@ async function handleSpxCookieAction(
         (order as any).spxStatusText = info.statusText;
       }
       (order as any).updatedAt = new Date().toISOString();
-      await saveOrders(orders);
+      await saveOrder(order);
     }
     // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend — raw chua
     // SDT/dia chi khach. Chi tra cac truong da map o tren.
@@ -329,7 +329,7 @@ async function handleSpxCookieAction(
     (order as any).spxStatus = 8;
     (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[8];
     (order as any).updatedAt = new Date().toISOString();
-    await saveOrders(orders);
+    await saveOrder(order);
     return NextResponse.json({ success: true, via: "cookie", data: cancelPublic });
   }
 
@@ -503,7 +503,7 @@ export async function POST(req: NextRequest) {
       (order as any).spxStatus = 3;
       (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[3];
       (order as any).updatedAt = new Date().toISOString();
-      await saveOrders(orders);
+      await saveOrder(order);
       return NextResponse.json({ success: true, data: created });
     }
 
@@ -522,7 +522,7 @@ export async function POST(req: NextRequest) {
         (order as any).spxStatusText =
           SPX_ORDER_STATUS_TEXT[info.order_status] || `Trạng thái ${info.order_status}`;
         (order as any).updatedAt = new Date().toISOString();
-        await saveOrders(orders);
+        await saveOrder(order);
       }
       return NextResponse.json({ success: true, data: info });
     }
@@ -536,7 +536,7 @@ export async function POST(req: NextRequest) {
       (order as any).spxStatus = 8;
       (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[8];
       (order as any).updatedAt = new Date().toISOString();
-      await saveOrders(orders);
+      await saveOrder(order);
       return NextResponse.json({ success: true, data: result });
     }
 
@@ -600,7 +600,7 @@ export async function POST(req: NextRequest) {
       if (body.codAmount !== undefined) {
         (order as any).codAmount = newCod;
         (order as any).updatedAt = new Date().toISOString();
-        await saveOrders(orders);
+        await saveOrder(order);
       }
       return NextResponse.json({ success: true, data: result, needReprintAwb: true });
     }
