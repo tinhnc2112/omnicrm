@@ -741,6 +741,23 @@ export async function markConversationRead(opts: {
 // ---------------------------------------------------------------------------
 // Dong bo tu Meta Graph API (giu nguyen cach goi Meta, chi doi cho merge)
 // ---------------------------------------------------------------------------
+// Tach text that tu template attachment (vd thong bao SPX dang button
+// template: Graph tra truong message rong, text that nam trong
+// payload.text; generic template thi text nam trong elements).
+function extractTemplateText(att: any): string {
+  const p = att?.payload;
+  if (!p) return "";
+  if (typeof p.text === "string" && p.text.trim()) return p.text.trim();
+  if (Array.isArray(p.elements)) {
+    const parts = p.elements
+      .map((el: any) => [el?.title, el?.subtitle].filter(Boolean).join(" — "))
+      .filter(Boolean);
+    if (parts.length > 0) return parts.join("\n");
+  }
+  if (typeof p.title === "string" && p.title.trim()) return p.title.trim();
+  return "";
+}
+
 async function mergeRawConversation(
   prisma: any,
   page: { pageId: string; pageName: string },
@@ -862,6 +879,8 @@ async function mergeRawConversation(
     const msgId = m.id;
 
     const attachments: MessageAttachment[] = [];
+    // Text that cua tin template (vd thong bao SPX): nam trong payload.
+    let templateText = "";
     if (m.sticker) {
       attachments.push({ id: `sticker_${msgId}`, type: "STICKER", url: m.sticker });
     }
@@ -891,11 +910,18 @@ async function mergeRawConversation(
             name: att.name || "Tệp đính kèm",
             size: att.size,
           });
+        } else if (att.type === "template" || att.payload) {
+          // Tin template (vd thong bao SPX dang button template): Graph tra
+          // message rong, text that nam trong payload.text.
+          const t = extractTemplateText(att);
+          if (t) templateText = templateText ? `${templateText}\n${t}` : t;
         }
       }
     }
 
     let msgText = m.message || "";
+    // Uu tien text that trong template truoc nhan dan dinh kem.
+    if (!msgText && templateText) msgText = templateText;
     if (!msgText && attachments.length > 0) {
       const firstType = attachments[0].type;
       if (firstType === "STICKER") msgText = "[Nhãn dán]";
@@ -1540,7 +1566,24 @@ async function isConversationAlreadyMerged(
       const dbTime = conv.lastMessageAt ? new Date(conv.lastMessageAt).getTime() : 0;
       if (rawTime && dbTime === rawTime) {
         const dbMsgCount = await prisma.message.count({ where: { conversationId: convId } });
-        if (dbMsgCount >= rawMsgCount) return true;
+        if (dbMsgCount >= rawMsgCount) {
+          // Neu lo tin vua lay co tin dang luu dang placeholder ("Tin nhắn
+          // Facebook") thi KHONG bo qua: hop nhat lai de sua text that
+          // (vd thong bao template SPX truoc day chi luu placeholder).
+          const embeddedIds = (raw.messages?.data || []).map((mm: any) => mm.id).filter(Boolean);
+          if (embeddedIds.length > 0) {
+            const placeholders = await prisma.message.findMany({
+              where: {
+                id: { in: embeddedIds },
+                content: { in: ["Tin nhắn Facebook", "(Tệp hoặc hình ảnh đính kèm)"] },
+              },
+              select: { id: true },
+              take: 1,
+            });
+            if (placeholders.length > 0) return false;
+          }
+          return true;
+        }
       }
       // Tim thay hoi thoai nhung chua cap nhat -> can merge day du.
       return false;
