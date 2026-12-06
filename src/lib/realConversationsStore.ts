@@ -789,7 +789,7 @@ export function shortenShippingStatus(text: string): string {
 
 async function mergeRawConversation(
   prisma: any,
-  page: { pageId: string; pageName: string },
+  page: { pageId: string; pageName: string; pageAccessToken?: string },
   raw: any
 ): Promise<void> {
   const participants = raw.participants?.data || [];
@@ -948,17 +948,6 @@ async function mergeRawConversation(
       }
     }
 
-    // TAM CHAN DOAN (se go sau khi tim ra ly do): ghi cau truc dinh
-    // kem cua tin khong co text thuong — chi ghi key/type, khong ghi
-    // noi dung tin.
-    if (!m.message && m.attachments?.data?.length) {
-      try {
-        console.log(
-          `[template-debug2] msg ${msgId} raw atts: ` +
-            JSON.stringify(m.attachments.data).slice(0, 600)
-        );
-      } catch {}
-    }
     let msgText = m.message || "";
     // Uu tien text that trong template truoc nhan dan dinh kem;
     // thong bao van chuyen chi giu trang thai ngan de xem nhanh
@@ -972,6 +961,39 @@ async function mergeRawConversation(
       else msgText = "[Tệp đính kèm]";
     } else if (!msgText) {
       msgText = "Tin nhắn Facebook";
+    }
+
+    // Tin khong co text thuong va khong co dinh kem trong embed (vd thong
+    // bao template SPX: edge conversations khong tra payload) — doc lai
+    // tin theo ID de lay text that tu attachment.payload.
+    if (!m.message && !templateText && attachments.length === 0 && page.pageAccessToken) {
+      try {
+        const full = await metaClient.getMessageById(msgId, page.pageAccessToken);
+        console.log(
+          `[template-debug3] msg ${msgId} single-fetch: ` +
+            JSON.stringify({
+              hasMessage: typeof full?.message === "string" && full.message.length > 0,
+              atts: (full?.attachments?.data || []).map((a: any) => ({
+                type: a.type,
+                hasPayload: !!a.payload,
+                templateType: a.payload?.template_type,
+                hasText: typeof a.payload?.text === "string",
+              })),
+            })
+        );
+        const fetchedText = typeof full?.message === "string" ? full.message : "";
+        let fetchedTemplate = "";
+        if (Array.isArray(full?.attachments?.data)) {
+          for (const att of full.attachments.data) {
+            const t = extractTemplateText(att);
+            if (t) fetchedTemplate = fetchedTemplate ? `${fetchedTemplate}\n${t}` : t;
+          }
+        }
+        const realText = fetchedText || fetchedTemplate;
+        if (realText) msgText = shortenShippingStatus(realText);
+      } catch (e: any) {
+        console.log(`[template-debug3] msg ${msgId} single-fetch loi:`, e?.message);
+      }
     }
 
     const createdAt = m.created_time ? new Date(m.created_time) : new Date();
