@@ -2744,28 +2744,33 @@ export default function OrdersPage() {
                 </label>
               </div>
 
-              {/* Kiem tra du thong tin: chi don du SDT + dia chi + san pham moi day duoc */}
+              {/* Kiem tra du thong tin: chi don du SDT + dia chi + san pham moi day duoc.
+                  Chi hien don thieu thong tin; don du dieu kien chi hien so luong. */}
               <div className="space-y-1.5">
                 <Label className="block text-xs">
                   Kiểm tra thông tin ({pushableCount}/{selectedOrderIds.length} đơn đủ điều kiện)
                 </Label>
-                {pushChecks.map(({ order, check }) => (
-                  <div
-                    key={order.id}
-                    className="flex items-start justify-between gap-2 p-2 bg-card border border-border rounded-lg"
-                  >
-                    <span className="font-medium text-foreground">
-                      {order.code || order.orderCode || order.id}
-                    </span>
-                    {check.ok ? (
-                      <span className="text-emerald-700 text-right">Đủ SĐT, địa chỉ, sản phẩm</span>
-                    ) : (
-                      <span className="text-destructive text-right">
-                        Thiếu: {check.missingLabels.join(", ")}
-                      </span>
-                    )}
-                  </div>
-                ))}
+                {pushChecks.filter(({ check }) => !check.ok).length === 0 ? (
+                  <p className="text-emerald-700 text-xs">
+                    Tất cả đơn đã đủ SĐT, địa chỉ và sản phẩm.
+                  </p>
+                ) : (
+                  pushChecks
+                    .filter(({ check }) => !check.ok)
+                    .map(({ order, check }) => (
+                      <div
+                        key={order.id}
+                        className="flex items-start justify-between gap-2 p-2 bg-card border border-border rounded-lg"
+                      >
+                        <span className="font-medium text-foreground">
+                          {order.code || order.orderCode || order.id}
+                        </span>
+                        <span className="text-destructive text-right">
+                          Thiếu: {check.missingLabels.join(", ")}
+                        </span>
+                      </div>
+                    ))
+                )}
               </div>
             </div>
 
