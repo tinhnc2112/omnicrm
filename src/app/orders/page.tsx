@@ -428,6 +428,9 @@ export default function OrdersPage() {
   } | null>(null);
   // Hop thong bao ket qua day don (so don thanh cong / that bai).
   const [isPushResultOpen, setIsPushResultOpen] = useState(false);
+  // Don day thanh cong dang cho mo modal in nhan sau khi dong hop ket qua
+  // (day xong la in luon, khong can bam them nut In don).
+  const pendingLabelPrintIdsRef = useRef<string[] | null>(null);
 
   // Modal chỉnh sửa toàn diện thông tin đơn hàng chuẩn Pancake
   const [selectedOrderToEdit, setSelectedOrderToEdit] = useState<Order | null>(null);
@@ -515,8 +518,6 @@ export default function OrdersPage() {
   const [journeyLoadingIds, setJourneyLoadingIds] = useState<Record<string, boolean>>({});
   // Sao chep ma van don: id don vua copy (hien tick xanh trong 2 giay).
   const [copiedTrackingId, setCopiedTrackingId] = useState<string | null>(null);
-  // Sao chep SDT: id don vua copy (hien tick xanh trong 2 giay).
-  const [copiedPhoneId, setCopiedPhoneId] = useState<string | null>(null);
   const journeyFetchingRef = useRef<Set<string>>(new Set());
   const journeyFetchedIdsRef = useRef<Set<string>>(new Set());
   // Mốc tra lỗi gần nhất theo đơn (để tự thử lại sau JOURNEY_RETRY_AFTER_MS).
@@ -862,7 +863,34 @@ export default function OrdersPage() {
     setPushResult(result);
     setSelectedOrderIds(result.blocked.map((b) => b.orderId));
     setIsCarrierModalOpen(false);
+    // Co don day thanh cong thi sau khi dong hop ket qua se tu mo modal in
+    // nhan SPX cho cac don do; day that bai het thi khong mo (khong co gi in).
+    pendingLabelPrintIdsRef.current =
+      result.pushed.length > 0 ? result.pushed.map((p) => p.orderId) : null;
     setIsPushResultOpen(true);
+  };
+
+  // Dong hop ket qua day don: neu co don day thanh cong thi mo ngay modal
+  // in nhan SPX cho cac don do (lay don moi nhat tu store — da co ma van
+  // don sau khi day). Don that bai da hien trong hop ket qua truoc khi dong.
+  const handlePushResultOpenChange = (open: boolean) => {
+    setIsPushResultOpen(open);
+    if (open) return;
+    const ids = pendingLabelPrintIdsRef.current;
+    pendingLabelPrintIdsRef.current = null;
+    if (!ids || ids.length === 0) return;
+    const fresh = useCrmStore.getState().orders as Order[];
+    const targets = fresh.filter(
+      (o) =>
+        ids.includes(o.id) &&
+        (o.carrierTrackingCode || "").trim().toUpperCase().startsWith("SPX") &&
+        o.status !== "CANCELLED" &&
+        o.status !== "RETURNED"
+    );
+    if (targets.length === 0) return;
+    // Cho hop ket qua dong han roi moi mo modal in (tranh 2 dialog chong
+    // nhau giu focus).
+    window.setTimeout(() => setLabelPrintOrders(targets), 100);
   };
 
   // Bấm mã đơn thì sao chép mã (như Poscake), bấm tên khách mới mở chi tiết.
@@ -898,27 +926,6 @@ export default function OrdersPage() {
     setCopiedTrackingId(orderId);
     setTimeout(() => setCopiedTrackingId((cur) => (cur === orderId ? null : cur)), 2000);
     showToast(`Đã sao chép mã vận đơn ${code}`);
-  };
-
-  // Bấm SĐT ở cột SĐT thì sao chép số (như sao chép mã vận đơn): clipboard
-  // API + fallback textarea; copy số gốc (chỉ chữ số) để dán thẳng vào
-  // trình quay số/tin nhắn; báo toast + hiện tick xanh 2 giây.
-  const handleCopyPhone = async (orderId: string, phone: string) => {
-    const digits = (phone || "").replace(/[^0-9+]/g, "").trim();
-    if (!digits) return;
-    try {
-      await navigator.clipboard.writeText(digits);
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = digits;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-    }
-    setCopiedPhoneId(orderId);
-    setTimeout(() => setCopiedPhoneId((cur) => (cur === orderId ? null : cur)), 2000);
-    showToast(`Đã sao chép số điện thoại ${digits}`);
   };
 
   // Xóa đơn vĩnh viễn (từ menu trạng thái): server DELETE đã tự hoàn kho
@@ -2381,28 +2388,12 @@ export default function OrdersPage() {
                       )}
                     </TableCell>
 
-                    {/* SDT + huy hieu nha mang mau theo nha mang; bam SDT thi
-                        sao chep so (nhu bam ma don / ma van don). */}
+                    {/* SDT + huy hieu nha mang mau theo nha mang */}
                     <TableCell className="px-3 py-1.5">
                       <div className="flex items-center gap-1.5 whitespace-nowrap">
-                        {o.customerPhone ? (
-                          <button
-                            type="button"
-                            title="Bấm để sao chép số điện thoại"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleCopyPhone(o.id, o.customerPhone);
-                            }}
-                            className="flex items-center gap-1 font-medium text-primary tabular-nums cursor-pointer hover:underline"
-                          >
-                            {copiedPhoneId === o.id ? (
-                              <Check className="h-3.5 w-3.5 text-green-600" />
-                            ) : null}
-                            {o.customerPhone}
-                          </button>
-                        ) : (
-                          <span className="font-medium text-primary tabular-nums">-</span>
-                        )}
+                        <span className="font-medium text-primary tabular-nums">
+                          {o.customerPhone || "-"}
+                        </span>
                         {o.customerPhone && renderSimCarrierBadge(o.customerPhone)}
                       </div>
                     </TableCell>
@@ -2833,7 +2824,7 @@ export default function OrdersPage() {
       {/* Hop thong bao ket qua day don: so don thanh cong / that bai; chi don
           that bai moi hien loi chi tiet. Don thanh cong chi hien so luong. */}
       {isPushResultOpen && pushResult && (
-        <Dialog open={isPushResultOpen} onOpenChange={setIsPushResultOpen}>
+        <Dialog open={isPushResultOpen} onOpenChange={handlePushResultOpenChange}>
           <DialogContent className="max-w-md gap-4 p-5">
             <DialogHeader className="border-b pb-3 text-left">
               <DialogTitle className="text-sm font-medium">
@@ -2864,7 +2855,7 @@ export default function OrdersPage() {
               )}
             </div>
             <DialogFooter className="border-t border-border pt-3">
-              <Button onClick={() => setIsPushResultOpen(false)}>Đóng</Button>
+              <Button onClick={() => handlePushResultOpenChange(false)}>Đóng</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
