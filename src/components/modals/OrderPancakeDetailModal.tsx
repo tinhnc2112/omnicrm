@@ -339,6 +339,7 @@ export function OrderPancakeDetailModal({
   const [isPrinted, setIsPrinted] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
 
@@ -866,6 +867,24 @@ export function OrderPancakeDetailModal({
     }
     setCopiedTracking(true);
     setTimeout(() => setCopiedTracking(false), 2000);
+  };
+
+  // Bấm SĐT ở thẻ khách hàng thì sao chép số (như sao chép mã vận đơn).
+  const handleCopyPhone = async () => {
+    const digits = (customerPhone || "").replace(/[^0-9+]/g, "").trim();
+    if (!digits) return;
+    try {
+      await navigator.clipboard.writeText(digits);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = digits;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopiedPhone(true);
+    setTimeout(() => setCopiedPhone(false), 2000);
   };
 
   const carrierSimBadge = customerPhone ? detectCarrier(customerPhone) : "";
@@ -2528,9 +2547,23 @@ export function OrderPancakeDetailModal({
                       <h5 className="text-xs font-medium leading-tight text-foreground">
                         {customerName}
                       </h5>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {customerPhone || "(Chưa có SĐT)"}
-                      </span>
+                      {customerPhone ? (
+                        <button
+                          type="button"
+                          title="Bấm để sao chép số điện thoại"
+                          onClick={handleCopyPhone}
+                          className="flex items-center gap-1 font-mono text-xs text-muted-foreground cursor-pointer hover:text-foreground"
+                        >
+                          {copiedPhone ? (
+                            <Check className="h-3 w-3 text-green-600" />
+                          ) : null}
+                          {customerPhone}
+                        </button>
+                      ) : (
+                        <span className="font-mono text-xs text-muted-foreground">
+                          (Chưa có SĐT)
+                        </span>
+                      )}
                     </div>
                   </div>
 
