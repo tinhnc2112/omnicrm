@@ -758,6 +758,35 @@ function extractTemplateText(att: any): string {
   return "";
 }
 
+// Bo dau tieng Viet de nhan tu khoa trang thai van chuyen (phong SPX gui
+// text khong dau).
+function stripAccents(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
+}
+
+// Rut gon text thong bao van chuyen thanh trang thai ngan de xem nhanh
+// (vd "Da giao thanh cong (SPXVN...)"). Chi rut gon khi nhan ra tu khoa
+// giao hang; template khac giu nguyen text day du.
+export function shortenShippingStatus(text: string): string {
+  const t = stripAccents(text);
+  let status = "";
+  if (/giao (hang )?khong thanh cong|giao that bai|khong giao duoc/.test(t)) status = "Giao hàng không thành công";
+  else if (/giao thanh cong|da giao hang/.test(t)) status = "Đã giao thành công";
+  else if (/\bhuy\b/.test(t)) status = "Đơn đã hủy";
+  else if (/hoan hang|tra hang/.test(t)) status = "Đang hoàn hàng";
+  else if (/da lay hang|shipper da lay|da nhan hang/.test(t)) status = "Đã lấy hàng";
+  else if (/chuan bi giao|chuyen toi buu cuc|da toi buu cuc|dang giao hang/.test(t)) status = "Đang giao hàng";
+  else if (/dang van chuyen|dang tren duong/.test(t)) status = "Đang vận chuyển";
+  if (!status) return text;
+  const code = text.match(/SPXVN[0-9A-Z]+/i)?.[0];
+  return code ? `${status} (${code.toUpperCase()})` : status;
+}
+
 async function mergeRawConversation(
   prisma: any,
   page: { pageId: string; pageName: string },
@@ -920,8 +949,10 @@ async function mergeRawConversation(
     }
 
     let msgText = m.message || "";
-    // Uu tien text that trong template truoc nhan dan dinh kem.
-    if (!msgText && templateText) msgText = templateText;
+    // Uu tien text that trong template truoc nhan dan dinh kem;
+    // thong bao van chuyen chi giu trang thai ngan de xem nhanh
+    // (vd "Da giao thanh cong (SPXVN...)").
+    if (!msgText && templateText) msgText = shortenShippingStatus(templateText);
     if (!msgText && attachments.length > 0) {
       const firstType = attachments[0].type;
       if (firstType === "STICKER") msgText = "[Nhãn dán]";
