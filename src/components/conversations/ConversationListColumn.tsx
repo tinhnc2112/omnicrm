@@ -41,6 +41,11 @@ export function ConversationListColumn({
     markAllConversationsAsRead,
     searchQuery,
     setSearchQuery,
+    searchResults,
+    searchResultsQuery,
+    isSearchingConversations,
+    searchConversationsRemote,
+    clearConversationSearch,
     filterType,
     setFilterType,
     filterKind,
@@ -126,12 +131,32 @@ export function ConversationListColumn({
     setDisplayCount(35);
   }, [searchQuery, filterType, filterKind, filterTagId, selectedChannelId]);
 
+  // Tim kiem tren server khi go chu (debounce 500ms): tim ca hoi thoai
+  // chua tai (vd don ngay 04-05/12 nam sau top 100) va hoi thoai binh
+  // luan theo SDT trong tin nhan. Xoa chu thi tro ve danh sach thuong.
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+      clearConversationSearch();
+      return;
+    }
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = setTimeout(() => {
+      void searchConversationsRemote(q);
+    }, 500);
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, [searchQuery, searchConversationsRemote, clearConversationSearch]);
+
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const target = e.currentTarget;
     if (target.scrollTop + target.clientHeight >= target.scrollHeight - 300) {
       if (displayCount < filteredConversations.length) {
         setDisplayCount((prev) => Math.min(prev + 35, filteredConversations.length));
-      } else if (hasMoreConversations && !isLoadingMoreConversations) {
+      } else if (!searchQuery.trim() && hasMoreConversations && !isLoadingMoreConversations) {
         // Da hien het so da tai -> tai them hoi thoai cu hon tu server.
         loadMoreConversations();
       }
@@ -150,7 +175,13 @@ export function ConversationListColumn({
   };
 
   const filteredConversations = useMemo(() => {
-    const list = conversations.filter((conv) => {
+    // Tim kiem tren server: khi o tim co chu va ket qua server da ve
+    // cho dung chu do thi dung ket qua server (tim ca hoi thoai chua
+    // tai); chua ve thi dung loc client nhu cu de khong trong danh sach.
+    const q = searchQuery.trim();
+    const useRemote = q !== "" && searchResultsQuery === q;
+    const base = useRemote ? searchResults : conversations;
+    const list = base.filter((conv) => {
       if (selectedChannelId !== "ALL" && conv.channelId !== selectedChannelId) {
         return false;
       }
@@ -161,11 +192,13 @@ export function ConversationListColumn({
       if (filterKind === "COMMENT" && conv.kind !== "comment") return false;
       if (filterTagId && !conv.tagIds.includes(filterTagId)) return false;
 
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchName = conv.customerName.toLowerCase().includes(q);
-        const matchSnippet = conv.snippet.toLowerCase().includes(q);
-        const matchPhone = conv.customerPhone?.includes(q);
+      // Ket qua server da khop chuoi tim roi nen khong loc lai bang chu;
+      // chi loc client khi chua co ket qua server.
+      if (!useRemote && q) {
+        const ql = q.toLowerCase();
+        const matchName = conv.customerName.toLowerCase().includes(ql);
+        const matchSnippet = conv.snippet.toLowerCase().includes(ql);
+        const matchPhone = conv.customerPhone?.includes(ql);
         return matchName || matchSnippet || matchPhone;
       }
 
@@ -189,7 +222,7 @@ export function ConversationListColumn({
           : 0;
       return timeB - timeA;
     });
-  }, [conversations, selectedChannelId, filterType, filterKind, filterTagId, searchQuery]);
+  }, [conversations, searchResults, searchResultsQuery, selectedChannelId, filterType, filterKind, filterTagId, searchQuery]);
 
   const tagMap = useMemo(() => {
     const map = new Map<string, Tag>();
@@ -726,3 +759,4 @@ export function ConversationListColumn({
     </div>
   );
 }
+
