@@ -2082,66 +2082,26 @@ export default function OrdersPage() {
           })}
         </HoverDropdownMenu>
       </div>
-      {/* 3. Table Toolbar (Khi có đơn được chọn) */}
+      {/* 3. Thanh tac vu khi co don duoc chon: chi 2 nut Day don + In don.
+          Dong tieu de bang (thead) cung an khi co don duoc chon (xem muc 4). */}
       {selectedOrderIds.length > 0 && (
-        <div className="bg-sky-50 border-b border-border px-4 py-1.5 hidden md:flex items-center justify-between shrink-0">
-          <div className="flex items-center space-x-3">
-            {/* Checkbox Master */}
-            <Checkbox
-              checked={selectedOrderIds.length === filteredOrders.length}
-              onCheckedChange={(v) => handleSelectAll(v === true)}
-            />
-
-            {/* Pill "Đã chọn: X [x]" */}
-            <Badge variant="outline" className="gap-1.5 bg-background px-2.5 py-1 text-xs font-normal">
-              <span>Đã chọn: <strong>{selectedOrderIds.length}</strong></span>
-              <button
-                onClick={() => setSelectedOrderIds([])}
-                className="text-muted-foreground hover:text-foreground ml-1 text-sm leading-none"
-              >
-                ×
-              </button>
-            </Badge>
-
-            {/* Nút bulk có nhãn: Đẩy ĐVVC, In đơn (nhãn vận đơn SPX) */}
-            <div className="flex items-center space-x-1.5">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setPushResult(null);
-                  setIsCarrierModalOpen(true);
-                }}
-                className="text-xs"
-              >
-                <Truck />
-                <span>Đẩy ĐVVC</span>
-              </Button>
-              <Button variant="outline" size="sm" onClick={handlePrintLabelForSelected} className="text-xs">
-                <Printer />
-                <span>In đơn</span>
-              </Button>
-            </div>
-
-            {/* Nút Cập nhật nhanh */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                bulkUpdateOrdersStatus(selectedOrderIds, "CONFIRMED");
-                showToast(`Đã xác nhận ${selectedOrderIds.length} đơn hàng`);
-                setSelectedOrderIds([]);
-              }}
-              className="text-xs"
-            >
-              <Zap className="text-amber-500 fill-amber-500" />
-              <span>Cập nhật nhanh</span>
-            </Button>
-          </div>
-
-          <div className="text-xs text-muted-foreground">
-            Chọn các đơn và bấm biểu tượng Xe tải để đẩy sang đơn vị vận chuyển
-          </div>
+        <div className="bg-sky-50 border-b border-border px-4 py-1.5 hidden md:flex items-center gap-1.5 shrink-0">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setPushResult(null);
+              setIsCarrierModalOpen(true);
+            }}
+            className="text-xs"
+          >
+            <Truck />
+            <span>Đẩy đơn</span>
+          </Button>
+          <Button variant="outline" size="sm" onClick={handlePrintLabelForSelected} className="text-xs">
+            <Printer />
+            <span>In đơn</span>
+          </Button>
         </div>
       )}
 
@@ -2151,23 +2111,24 @@ export default function OrdersPage() {
           ben duoi. */}
       <div className="flex-1 overflow-auto hidden md:block">
         <table className="w-full border-collapse text-[13px] text-left table-fixed">
-          {/* Do rong cot can theo noi dung that (do screenshot 06/12):
-              pill trang thai dai nhat "Cho chuyen hang" can ~175px nut,
-              SDT + huy hieu nha mang dai nhat "Vietnamobile" can ~200px;
-              tong co dinh giu 1393px, cot Dia chi (flex) hap thu chenh lech. */}
+          {/* Do rong cot (sua theo phan hoi 06/12 ~23:11): SDT 190px du cho
+              so + huy hieu "Vietnamobile"; San pham 140px; Dia chi co dinh
+              120px (khoang 1 nua truoc day); Trang thai 164px chua pill
+              140px co dinh. Tong co dinh 1322px. */}
           <colgroup>
             <col className="w-9" />
-            <col className="w-[80px]" />
-            <col className="w-[72px]" />
-            <col className="w-[154px]" />
-            <col className="w-[224px]" />
-            <col className="w-[134px]" />
-            <col />
+            <col className="w-[92px]" />
+            <col className="w-[64px]" />
+            <col className="w-[168px]" />
+            <col className="w-[190px]" />
             <col className="w-[140px]" />
-            <col className="w-[104px]" />
+            <col className="w-[120px]" />
+            <col className="w-[150px]" />
+            <col className="w-[88px]" />
             <col className="w-[110px]" />
-            <col className="w-[204px]" />
+            <col className="w-[164px]" />
           </colgroup>
+          {selectedOrderIds.length === 0 && (
           <TableHeader className="bg-muted sticky top-0 z-10 whitespace-nowrap">
             <TableRow className="border-b hover:bg-muted">
               <TableHead className="h-10 w-9 px-3 py-0 text-center text-xs font-medium text-muted-foreground">
@@ -2179,18 +2140,19 @@ export default function OrdersPage() {
                   onCheckedChange={(v) => handleSelectAll(v === true)}
                 />
               </TableHead>
-              <TableHead className="h-10 w-[80px] px-3 py-0 text-xs font-medium text-muted-foreground">ID</TableHead>
-              <TableHead className="h-10 w-[72px] px-1 py-0 text-xs font-medium text-muted-foreground">VC</TableHead>
-              <TableHead className="h-10 w-[154px] px-3 py-0 text-xs font-medium text-muted-foreground">Khách hàng</TableHead>
-              <TableHead className="h-10 w-[224px] px-3 py-0 text-xs font-medium text-muted-foreground">SĐT</TableHead>
-              <TableHead className="h-10 w-[134px] px-2 py-0 text-xs font-medium text-muted-foreground">Sản phẩm</TableHead>
-              <TableHead className="h-10 px-3 py-0 text-xs font-medium text-muted-foreground">Địa chỉ</TableHead>
-              <TableHead className="h-10 w-[140px] px-2 py-0 text-xs font-medium text-muted-foreground">Hành trình</TableHead>
-              <TableHead className="h-10 w-[104px] px-2 py-0 text-xs font-medium text-muted-foreground">Thời gian</TableHead>
+              <TableHead className="h-10 w-[92px] px-3 py-0 text-xs font-medium text-muted-foreground">ID</TableHead>
+              <TableHead className="h-10 w-[64px] px-1 py-0 text-xs font-medium text-muted-foreground">VC</TableHead>
+              <TableHead className="h-10 w-[168px] px-3 py-0 text-xs font-medium text-muted-foreground">Khách hàng</TableHead>
+              <TableHead className="h-10 w-[190px] px-2 py-0 text-xs font-medium text-muted-foreground">SĐT</TableHead>
+              <TableHead className="h-10 w-[140px] px-2 py-0 text-xs font-medium text-muted-foreground">Sản phẩm</TableHead>
+              <TableHead className="h-10 w-[120px] px-2 py-0 text-xs font-medium text-muted-foreground">Địa chỉ</TableHead>
+              <TableHead className="h-10 w-[150px] px-2 py-0 text-xs font-medium text-muted-foreground">Hành trình</TableHead>
+              <TableHead className="h-10 w-[88px] px-2 py-0 text-xs font-medium text-muted-foreground">Thời gian</TableHead>
               <TableHead className="h-10 w-[110px] px-2 py-0 text-xs font-medium text-muted-foreground">Thẻ/Ghi chú</TableHead>
-              <TableHead className="h-10 w-[204px] px-3 py-0 text-xs font-medium text-muted-foreground">Trạng thái</TableHead>
+              <TableHead className="h-10 w-[164px] px-2 py-0 text-xs font-medium text-muted-foreground">Trạng thái</TableHead>
             </TableRow>
           </TableHeader>
+          )}
 
           <TableBody className="divide-y divide-border text-foreground">
             {filteredOrders.length === 0 ? (
@@ -2323,8 +2285,8 @@ export default function OrdersPage() {
 
                     {/* SDT + huy hieu nha mang mau theo nha mang; bam SDT thi
                         sao chep so (nhu bam ma don / ma van don). */}
-                    <TableCell className="px-3 py-0">
-                      <div className="flex items-center gap-1.5 whitespace-nowrap">
+                    <TableCell className="overflow-hidden px-2 py-0">
+                      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap">
                         {o.customerPhone ? (
                           <button
                             type="button"
@@ -2333,7 +2295,7 @@ export default function OrdersPage() {
                               e.stopPropagation();
                               handleCopyPhone(o.id, o.customerPhone);
                             }}
-                            className="flex items-center gap-1 font-medium text-primary tabular-nums cursor-pointer hover:underline"
+                            className="flex shrink-0 items-center gap-1 font-medium text-primary tabular-nums cursor-pointer hover:underline"
                           >
                             {copiedPhoneId === o.id ? (
                               <Check className="h-3.5 w-3.5 text-green-600" />
@@ -2353,7 +2315,7 @@ export default function OrdersPage() {
                         pretty cho moi span, lam khoang trang truoc '+n' thanh diem
                         ngat dong -> o cao 2 dong, dong cao 53px. Flex thi '+n' la
                         muc rieng, khong con diem ngat; ten SP van truncate. */}
-                    <TableCell className="px-2 py-0">
+                    <TableCell className="overflow-hidden px-2 py-0">
                       {orderItems.length > 0 && firstItem ? (
                         <div className="min-w-0">
                           <span
@@ -2379,7 +2341,7 @@ export default function OrdersPage() {
                     </TableCell>
 
                     {/* Dia chi: cat ngan 1 dong + tooltip toan van */}
-                    <TableCell className="px-3 py-0 text-muted-foreground">
+                    <TableCell className="overflow-hidden px-2 py-0 text-muted-foreground">
                       <span
                         className="block truncate"
                         title={o.customerAddress || o.fullAddress || ""}
@@ -2465,12 +2427,13 @@ export default function OrdersPage() {
                       </div>
                     </TableCell>
                     {/* Trang thai: pill NHAT (Badge variant trang thai moi) — giu
-                        hinh dang cu (tran cot, cao 24px, bo rounded-md), chu can
-                        trai, mui ten xuong ben phai. Hover mo menu, bam de ghim
+                        hinh dang cu (cao 24px, bo rounded-md) nhung RONG CO DINH
+                        140px, chu can giua, khong cat chu (sua 06/12 ~23:11).
+                        Hover mo menu, bam de ghim
                         (HoverDropdownMenu): chuyen trang thai + Huy don + Xoa
                         don + Tao trung lap. Don da huy chi con Xoa don +
                         Tao trung lap. */}
-                    <TableCell className="px-3 py-0">
+                    <TableCell className="overflow-hidden px-2 py-0">
                       <HoverDropdownMenu
                         trigger={
                           <button
@@ -2479,16 +2442,16 @@ export default function OrdersPage() {
                               badgeVariants({
                                 variant: STATUS_BADGE_VARIANT[o.status] || "statusReceived",
                               }),
-                              "h-6 inline-flex w-auto max-w-full cursor-pointer justify-between rounded-md px-2.5 text-[13px] font-normal"
+                              "h-6 inline-flex w-[140px] shrink-0 cursor-pointer justify-center gap-1 rounded-md px-2 text-[13px] font-normal"
                             )}
                           >
-                            <span className="truncate">
+                            <span className="whitespace-nowrap">
                               {ORDER_STATUS_LABELS[o.status] || o.status}
                             </span>
                             <ChevronDown className="h-3 w-3 shrink-0" />
                           </button>
                         }
-                        triggerClassName="w-auto max-w-full"
+                        triggerClassName="w-[140px] shrink-0"
                         align="end"
                         contentClassName="w-52"
                       >
