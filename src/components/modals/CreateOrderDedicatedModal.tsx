@@ -23,7 +23,7 @@ import {
   Store,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
-import { CarrierProvider, Customer, Order, OrderItem } from "@/types";
+import { CarrierProvider, Customer, Order, OrderItem, ProductVariant } from "@/types";
 import { HoverDropdownMenu } from "@/components/ui/hover-dropdown-menu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
@@ -342,22 +342,32 @@ export function CreateOrderDedicatedModal({
                   <div className="flex flex-wrap gap-1.5">
                     {products
                       .filter((p) => p.status !== "INACTIVE")
-                      .filter((p) =>
-                        searchProduct.trim()
-                          ? p.name.toLowerCase().includes(searchProduct.trim().toLowerCase())
-                          : true
+                      .flatMap((p) =>
+                        p.variants && p.variants.length > 0
+                          ? p.variants.map((v) => ({ product: p, variant: v as ProductVariant }))
+                          : [{ product: p, variant: undefined as ProductVariant | undefined }]
                       )
-                      .slice(0, 12)
-                      .map((p) => (
+                      .filter(({ product: p, variant: v }) => {
+                        if (!searchProduct.trim()) return true;
+                        const q = searchProduct.trim().toLowerCase();
+                        return (
+                          p.name.toLowerCase().includes(q) ||
+                          (v?.name || "").toLowerCase().includes(q) ||
+                          (v?.sku || "").toLowerCase().includes(q) ||
+                          (p.sku || "").toLowerCase().includes(q)
+                        );
+                      })
+                      .slice(0, 24)
+                      .map(({ product: p, variant: v }) => (
                         <button
-                          key={p.id}
+                          key={v ? `${p.id}_${v.id}` : p.id}
                           type="button"
-                          onClick={() => addOrderItem(p, 1)}
+                          onClick={() => addOrderItem(p, 1, v)}
                           className="flex h-10 items-center gap-1 whitespace-nowrap rounded-lg border border-[#D2D2D7] bg-[#F5F5F7] px-3 text-[13px] font-medium text-[#1D1D1F]"
                         >
                           <Plus className="h-4 w-4 text-[#424245]" />
                           <span>
-                            {p.name} ({p.basePrice / 1000}k)
+                            {v ? `${p.name} ${v.name}` : p.name} ({((v?.price ?? p.basePrice) || 0) / 1000}k)
                           </span>
                         </button>
                       ))}
@@ -819,16 +829,23 @@ export function CreateOrderDedicatedModal({
 
               {/* Quick Product Chips */}
               <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
-                {products.filter((p) => p.status !== "INACTIVE").map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => addOrderItem(p, 1)}
-                    className="h-11 md:h-9 px-3.5 rounded-lg bg-[#F5F5F7] text-[#1D1D1F] border border-[#D2D2D7] text-[13px] font-medium hover:bg-[#F5F5F7] whitespace-nowrap flex items-center space-x-1 shrink-0"
-                  >
-                    <Plus className="w-4 h-4 text-[#424245]" />
-                    <span>{p.name} ({p.basePrice / 1000}k)</span>
-                  </button>
-                ))}
+                {products
+                  .filter((p) => p.status !== "INACTIVE")
+                  .flatMap((p) =>
+                    p.variants && p.variants.length > 0
+                      ? p.variants.map((v) => ({ product: p, variant: v as ProductVariant }))
+                      : [{ product: p, variant: undefined as ProductVariant | undefined }]
+                  )
+                  .map(({ product: p, variant: v }) => (
+                    <button
+                      key={v ? `${p.id}_${v.id}` : p.id}
+                      onClick={() => addOrderItem(p, 1, v)}
+                      className="h-11 md:h-9 px-3.5 rounded-lg bg-[#F5F5F7] text-[#1D1D1F] border border-[#D2D2D7] text-[13px] font-medium hover:bg-[#F5F5F7] whitespace-nowrap flex items-center space-x-1 shrink-0"
+                    >
+                      <Plus className="w-4 h-4 text-[#424245]" />
+                      <span>{v ? `${p.name} ${v.name}` : p.name} ({((v?.price ?? p.basePrice) || 0) / 1000}k)</span>
+                    </button>
+                  ))}
               </div>
 
               {/* Items Table */}
