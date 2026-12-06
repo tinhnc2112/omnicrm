@@ -8,6 +8,12 @@ import { CarrierProvider, Order, Product, ProductVariant } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { getFacebookProfileOrSearchUrl } from "@/lib/facebookUrlHelper";
 import { parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
+import {
+  AddressPicker,
+  buildFullAddress,
+  type AddressEra,
+  type AddressPickerValue,
+} from "@/components/orders/AddressPicker";
 import { baseProductName } from "@/lib/utils";
 import { OrderPancakeDetailModal } from "../modals/OrderPancakeDetailModal";
 import { SpxLabelPrintModal } from "../modals/SpxLabelPrintModal";
@@ -343,6 +349,29 @@ export function PosOrderRightColumn() {
     notesSavedTimerRef.current = setTimeout(() => setNotesSavedTick(false), 2000);
   };
 
+  // Picker dia chi o tab Tao don POS: gia tri suy tu ho so khach
+  // (store), che do dia gioi (cu/moi) giu o local. Moi thay doi deu goi
+  // updateCustomer de luu xuong server nhu cac o ten/SDT ben tren.
+  const [addrEra, setAddrEra] = useState<AddressEra>("old");
+  const posAddress: AddressPickerValue = {
+    era: addrEra,
+    province: customer?.province || "",
+    district: customer?.district || "",
+    ward: customer?.ward || "",
+    detail: customer?.detailAddress || "",
+  };
+  const handlePosAddressChange = (v: AddressPickerValue) => {
+    if (!customer) return;
+    setAddrEra(v.era);
+    updateCustomer(customer.id, {
+      province: v.province,
+      district: v.district,
+      ward: v.ward,
+      detailAddress: v.detail,
+      fullAddress: buildFullAddress(v),
+    });
+  };
+
   // Dia chi khach da gui trong tin nhan (kieu Pancake): bam vao o dia chi
   // khi tao don se hien danh sach nay, bam 1 dong la tu dien day du.
   const detectedAddresses = useMemo(() => {
@@ -550,6 +579,12 @@ export function PosOrderRightColumn() {
         if (draftOrder.warehouseId) patch.warehouseId = draftOrder.warehouseId;
         const addr = (customer.fullAddress || customer.detailAddress || "").trim();
         if (addr) patch.customerAddress = addr;
+        // Dia chi co cau truc (picker): PATCH cho phep 4 truong nay —
+        // don NEW co san se luu luon tinh/huyen/xa/chi tiet.
+        if (customer.province) patch.province = customer.province;
+        if (customer.district) patch.district = customer.district;
+        if (customer.ward) patch.ward = customer.ward;
+        if (customer.detailAddress) patch.detailAddress = customer.detailAddress;
         if (draftOrder.internalNote) patch.internalNote = draftOrder.internalNote;
         if (draftOrder.printNote) patch.printNote = draftOrder.printNote;
         if (draftOrder.paymentMethod) patch.paymentMethod = draftOrder.paymentMethod;
@@ -922,18 +957,10 @@ export function PosOrderRightColumn() {
                       </span>
                     )}
                   </label>
-                  <textarea
-                    rows={2}
-                    value={customer.fullAddress !== undefined ? customer.fullAddress : (customer.detailAddress || "")}
-                    onChange={(e) =>
-                      updateCustomer(customer.id, {
-                        fullAddress: e.target.value,
-                        detailAddress: e.target.value,
-                      })
-                    }
-                    onFocus={() => setShowAddressSuggest(true)}
-                    placeholder="Số nhà, đường, phường xã, quận huyện, tỉnh..."
-                    className="w-full px-3 py-2 bg-white border border-[#D2D2D7] rounded-md text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 resize-none leading-relaxed"
+                  <AddressPicker
+                    value={posAddress}
+                    onChange={handlePosAddressChange}
+                    onPasteFocus={() => setShowAddressSuggest(true)}
                   />
                   {showAddressSuggest && (
                     <>
