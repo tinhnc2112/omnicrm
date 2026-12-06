@@ -7,6 +7,14 @@ import { Channel, Order, Product, Warehouse } from "@/types";
 import { getPrisma } from "./prisma";
 import { toChannel, toOrder, toProduct, toWarehouse } from "./mappers";
 
+// Giao dich ghi lai TOAN BO danh sach (upsert + deleteMany + tao lai tung
+// dong) co the vuot qua timeout mac dinh 5s cua Prisma khi danh sach lon
+// (don ~40+ thi saveOrders vuot 5s) — chet giua chung voi loi
+// "Transaction not found" (gap khi day don SPX: saveOrders chay sau khi
+// tao van don that, van don da co tren SPX nhung ma khong luu duoc vao
+// DB). Cung gia tri nhu ORDER_TX_OPTS trong src/app/api/orders/route.ts.
+const DATA_TX_OPTS = { maxWait: 15000, timeout: 60000 };
+
 function platformToChannelType(p: string): "FACEBOOK_PAGE" | "ZALO_PERSONAL" {
   return p === "ZALO" ? "ZALO_PERSONAL" : "FACEBOOK_PAGE";
 }
@@ -85,7 +93,7 @@ export async function saveWarehouses(warehouses: Warehouse[]): Promise<void> {
         await tx.warehouse.delete({ where: { id: row.id } });
       }
     }
-  });
+  }, DATA_TX_OPTS);
 }
 
 // ---------------------------------------------------------------------------
@@ -261,7 +269,7 @@ export async function saveProducts(products: Product[]): Promise<void> {
         await tx.product.delete({ where: { id: row.id } });
       }
     }
-  });
+  }, DATA_TX_OPTS);
 }
 
 // Xoa truc tiep 1 san pham (khong qua saveProducts): bien the + ton kho
@@ -383,7 +391,7 @@ export async function saveOrders(orders: Order[]): Promise<void> {
         await tx.order.delete({ where: { id: row.id } });
       }
     }
-  });
+  }, DATA_TX_OPTS);
 }
 
 // ---------------------------------------------------------------------------
@@ -448,5 +456,5 @@ export async function saveChannels(channels: Channel[]): Promise<void> {
         }
       }
     }
-  });
+  }, DATA_TX_OPTS);
 }
