@@ -37,12 +37,12 @@ export async function GET(req: NextRequest) {
   const cfg = await getFbWebhookConfig().catch(() => null);
   const pullSecret = cfg?.fbWorkerPullSecret || "";
   const pullOk = !!pullSecret && pullHeader === pullSecret;
-  if ((secret || pullSecret) && !bearerOk && !isVercelCron && !pullOk) {
+  if (secret && !bearerOk && !isVercelCron && !pullOk) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
-  if (!secret && !pullSecret) {
+  if (!secret) {
     console.warn(
-      "[cron reconcile-auto-orders] chua co CRON_SECRET/pull secret — chap nhan request."
+      "[cron reconcile-auto-orders] CRON_SECRET chua cau hinh — chap nhan request; Worker pull secret duoc chap nhan khi co."
     );
   }
 
