@@ -331,6 +331,28 @@ export async function getConversationsDelta(
       const list = messages[m.conversationId] || (messages[m.conversationId] = []);
       if (list.length < 100) list.push(toMessage(m));
     }
+    // Su kien van chuyen SPX co createdAt la moc SPX that, co the nam
+    // xa truoc cua so delta (backfill don da giao) nen truy van theo
+    // createdAt o tren se bo sot vinh vien. Lay rieng su kien he thong
+    // cua cac hoi thoai vua doi; client dedupe theo id xac dinh.
+    const systemRows = await prisma.message.findMany({
+      where: {
+        conversationId: { in: convs.map((c: any) => c.id) },
+        senderType: "SYSTEM",
+        id: { startsWith: "spx_event_" },
+      },
+      orderBy: MSG_ORDER,
+      take: 200,
+    });
+    for (const m of systemRows as any[]) {
+      const list = messages[m.conversationId] || (messages[m.conversationId] = []);
+      if (!list.some((x) => x.id === m.id)) list.push(toMessage(m));
+      list.sort(
+        (a, b) =>
+          new Date(a.createdAt || 0).getTime() -
+          new Date(b.createdAt || 0).getTime()
+      );
+    }
   }
   return {
     serverTime: Date.now(),
