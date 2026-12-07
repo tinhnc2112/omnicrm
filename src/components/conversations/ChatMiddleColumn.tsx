@@ -18,6 +18,7 @@ import {
   ChevronUp,
   ChevronDown,
   MessageSquare,
+  Truck,
   Search,
   Tag,
   Menu,
@@ -193,6 +194,22 @@ export function ChatMiddleColumn({
       }
     : null;
   const conversationMessages = activeConv ? messages[activeConv.id] || [] : [];
+  // Tin template SPX ma Meta khong tra noi dung chi con chu chung
+  // "Tin nhắn Facebook". Khi da co su kien he thong SPX cung moc
+  // (lech toi da 30 phut) thi an ban generic trong timeline de tranh
+  // trung/lam roi; ban ghi goc van giu nguyen trong kho.
+  const spxEventTimes = conversationMessages
+    .filter(
+      (m) => m.senderType === "SYSTEM" && String(m.id).startsWith("spx_event_")
+    )
+    .map((m) => new Date(m.createdAt || 0).getTime())
+    .filter((t) => Number.isFinite(t) && t > 0);
+  const visibleConversationMessages = conversationMessages.filter((m) => {
+    if (m.senderType !== "AGENT" || m.content !== "Tin nhắn Facebook") return true;
+    const t = new Date(m.createdAt || 0).getTime();
+    if (!Number.isFinite(t) || t <= 0) return true;
+    return !spxEventTimes.some((eventTime) => Math.abs(eventTime - t) <= 30 * 60 * 1000);
+  });
 
   // Dau "Da xem" (read receipt): chi hien duoi tin Trang gui cuoi cung khi
   // moc khach doc >= moc tin Trang gui moi nhat.
@@ -774,14 +791,14 @@ export function ChatMiddleColumn({
       {/* 3. Messages Stream — nen xam nhat + bong bong khach trang tren
           mobile kieu Pancake; desktop giu nguyen. */}
       <div className="flex-1 min-h-0 p-4 overflow-y-auto space-y-3 bg-white max-md:bg-[#EFEFEF]">
-        {conversationMessages.length === 0 ? (
+        {visibleConversationMessages.length === 0 ? (
           <div className="h-full flex items-center justify-center text-sm text-[#86868B]">
             Chưa có tin nhắn trong cuộc trò chuyện này
           </div>
         ) : (
-          conversationMessages.map((msg, msgIdx) => {
+          visibleConversationMessages.map((msg, msgIdx) => {
             const isAgent = msg.senderType === "AGENT";
-            const isLastMessage = msgIdx === conversationMessages.length - 1;
+            const isLastMessage = msgIdx === visibleConversationMessages.length - 1;
             // Tooltip ngay gio khi di chuot toi tin: uu tien createdAt that,
             // neu chua co thi ghep gio "HH:MM" voi ngay cua TIN CUOI
             // (lastMessageAt) — khong dung updatedAt vi updatedAt bi day
@@ -791,6 +808,38 @@ export function ChatMiddleColumn({
             // Tin he thong Meta bao Trang dang tra loi binh luan: hien
             // dang the he thong o giua (khong phai bong bong chat), kem
             // link "Xem bình luận" bam duoc toi binh luan goc.
+            const isSpxSystemEvent =
+              msg.senderType === "SYSTEM" &&
+              String(msg.id).startsWith("spx_event_");
+            if (isSpxSystemEvent) {
+              return (
+                <div
+                  key={msg.id}
+                  data-msg-bubble="true"
+                  data-spx-system-event="true"
+                  title={msgTimeTip}
+                  className="flex justify-center my-1"
+                >
+                  <div className="max-w-[85%] rounded-[18px] bg-[#F5F5F7] border border-[#D2D2D7] px-3.5 py-2.5 text-center">
+                    <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-[#6E6E73]">
+                      <Truck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Cập nhật vận chuyển</span>
+                    </div>
+                    <div className="mt-1 text-sm text-[#1D1D1F]">
+                      {String(msg.content || "").replace(
+                        /^Cập nhật vận chuyển:\s*/,
+                        ""
+                      )}
+                    </div>
+                    {msgDate && (
+                      <div className="mt-1 text-[10px] text-[#86868B] tabular-nums">
+                        {formatMessageTooltip(msgDate)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            }
             const commentNoticeUrl = parseCommentReplyNotice(msg.content || "");
             if (commentNoticeUrl) {
               return (
