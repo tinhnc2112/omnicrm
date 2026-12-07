@@ -184,7 +184,7 @@ export function CreateOrderDedicatedModal({
             </span>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-base font-medium text-[#1D1D1F]">
+                <h2 className="text-[15px] font-semibold text-[#1D1D1F]">
                   TẠO ĐƠN HÀNG MỚI (POSCAKE MODAL)
                 </h2>
                 <span className="text-xs bg-[#F5F5F7] text-[#1D1D1F] font-medium px-2 py-0.5 rounded border border-[#D2D2D7]">
@@ -227,7 +227,7 @@ export function CreateOrderDedicatedModal({
             >
               <ChevronLeft className="h-5 w-5" />
             </button>
-            <span className="text-[20px] font-semibold text-[#1D1D1F]">Tạo đơn</span>
+            <span className="text-[17px] font-semibold text-[#1D1D1F]">Tạo đơn</span>
             <div className="ml-auto">
               <HoverDropdownMenu
                 trigger={
@@ -254,17 +254,17 @@ export function CreateOrderDedicatedModal({
             {/* The San pham */}
             <div className="rounded-2xl bg-white p-4">
               <div className="flex items-center">
-                <span className="text-[16px] font-semibold text-[#1D1D1F]">Sản phẩm</span>
+                <span className="text-[14px] font-semibold text-[#1D1D1F]">Sản phẩm</span>
                 <button
                   type="button"
                   onClick={() => setMobileProductPickerOpen((v) => !v)}
-                  className="ml-auto flex items-center gap-0.5 text-[14px] text-[#6E6E73]"
+                  className="ml-auto flex items-center gap-0.5 text-[13px] text-[#6E6E73]"
                 >
                   Chỉnh sửa
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
-              <div className="mt-3 flex items-center justify-between gap-2 text-[15px]">
+              <div className="mt-3 flex items-center justify-between gap-2 text-[13px]">
                 <span className="flex min-w-0 items-center gap-2 text-[#1D1D1F]">
                   {(() => {
                     const ch =
@@ -287,7 +287,7 @@ export function CreateOrderDedicatedModal({
                   <span className="font-medium text-[#1D1D1F]">{draftOrder.items.length}</span>
                 </span>
               </div>
-              <div className="mt-2.5 flex items-center justify-between gap-2 text-[15px]">
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-[13px]">
                 <span className="flex min-w-0 items-center gap-2 text-[#1D1D1F]">
                   <Warehouse className="h-4 w-4 shrink-0 text-[#6E6E73]" />
                   <span className="truncate">
@@ -305,7 +305,7 @@ export function CreateOrderDedicatedModal({
               {draftOrder.items.map((item, idx) => (
                 <div key={item.id} className="mt-3 flex items-center gap-2 border-t border-[#D2D2D7] pt-3">
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[15px] font-medium text-[#1D1D1F]">
+                    <div className="truncate text-[13px] font-medium text-[#1D1D1F]">
                       {item.productName}
                     </div>
                     <div className="text-[13px] tabular-nums text-[#6E6E73]">
@@ -321,7 +321,7 @@ export function CreateOrderDedicatedModal({
                     >
                       <Minus className="h-4 w-4" />
                     </button>
-                    <span className="w-7 text-center text-[15px] font-medium tabular-nums">
+                    <span className="w-7 text-center text-[13px] font-medium tabular-nums">
                       {item.quantity}
                     </span>
                     <button
@@ -333,7 +333,7 @@ export function CreateOrderDedicatedModal({
                       <Plus className="h-4 w-4" />
                     </button>
                   </div>
-                  <span className="w-[74px] shrink-0 text-right text-[15px] font-medium tabular-nums text-[#1D1D1F]">
+                  <span className="w-[74px] shrink-0 text-right text-[13px] font-medium tabular-nums text-[#1D1D1F]">
                     {(item.totalPrice || 0).toLocaleString("vi-VN")} đ
                   </span>
                   <button
@@ -353,7 +353,7 @@ export function CreateOrderDedicatedModal({
                     value={searchProduct}
                     onChange={(e) => setSearchProduct(e.target.value)}
                     placeholder="Tìm sản phẩm..."
-                    className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px] outline-hidden"
+                    className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[14px] outline-hidden"
                   />
                   <div className="flex flex-wrap gap-1.5">
                     {products
@@ -393,7 +393,7 @@ export function CreateOrderDedicatedModal({
               <button
                 type="button"
                 onClick={() => setMobileProductPickerOpen((v) => !v)}
-                className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D2D2D7] text-[15px] font-medium text-[#1D1D1F]"
+                className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D2D2D7] text-[13px] font-medium text-[#1D1D1F]"
               >
                 <Plus className="h-5 w-5" />
                 Thêm sản phẩm
@@ -402,17 +402,17 @@ export function CreateOrderDedicatedModal({
             {/* The Thanh toan */}
             <div className="rounded-2xl bg-white p-4">
               <div className="flex items-center">
-                <span className="text-[16px] font-semibold text-[#1D1D1F]">Thanh toán</span>
+                <span className="text-[14px] font-semibold text-[#1D1D1F]">Thanh toán</span>
                 <button
                   type="button"
                   onClick={() => setMobilePayEditOpen((v) => !v)}
-                  className="ml-auto flex items-center gap-0.5 text-[14px] text-[#6E6E73]"
+                  className="ml-auto flex items-center gap-0.5 text-[13px] text-[#6E6E73]"
                 >
                   Chỉnh sửa
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
-              <div className="mt-3 space-y-2.5 text-[15px]">
+              <div className="mt-3 space-y-2.5 text-[13px]">
                 <div className="flex justify-between">
                   <span className="text-[#1D1D1F]">Tổng số tiền</span>
                   <span className="font-medium tabular-nums text-[#1D1D1F]">
@@ -467,7 +467,7 @@ export function CreateOrderDedicatedModal({
                         min="0"
                         value={draftOrder.discount || ""}
                         onChange={(e) => setDraftField("discount", Number(e.target.value) || 0)}
-                        className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[15px] text-[#1D1D1F]"
+                        className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-[#1D1D1F]"
                       />
                     </label>
                     <label className="text-xs text-[#6E6E73]">
@@ -477,11 +477,11 @@ export function CreateOrderDedicatedModal({
                         min="0"
                         value={draftOrder.shippingFee || ""}
                         onChange={(e) => setDraftField("shippingFee", Number(e.target.value) || 0)}
-                        className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[15px] text-[#1D1D1F]"
+                        className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-[#1D1D1F]"
                       />
                     </label>
                   </div>
-                  <label className="flex items-center gap-2 text-[14px] text-[#1D1D1F]">
+                  <label className="flex items-center gap-2 text-[13px] text-[#1D1D1F]">
                     <input
                       type="checkbox"
                       checked={draftOrder.isFreeShipping}
@@ -490,7 +490,7 @@ export function CreateOrderDedicatedModal({
                     />
                     Miễn phí giao hàng
                   </label>
-                  <label className="flex items-center gap-2 text-[14px] text-[#1D1D1F]">
+                  <label className="flex items-center gap-2 text-[13px] text-[#1D1D1F]">
                     <input
                       type="checkbox"
                       checked={draftOrder.isPaid}
@@ -507,13 +507,13 @@ export function CreateOrderDedicatedModal({
             </div>
             {/* The Ghi chu */}
             <div className="rounded-2xl bg-white p-4">
-              <div className="text-[16px] font-semibold text-[#1D1D1F]">Ghi chú</div>
+              <div className="text-[14px] font-semibold text-[#1D1D1F]">Ghi chú</div>
               {draftOrder.printNote ? (
                 <textarea
                   value={draftOrder.printNote}
                   onChange={(e) => setDraftField("printNote", e.target.value)}
                   rows={2}
-                  className="mt-3 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[15px]"
+                  className="mt-3 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[13px]"
                 />
               ) : mobileNoteOpen ? (
                 <textarea
@@ -522,13 +522,13 @@ export function CreateOrderDedicatedModal({
                   placeholder="Ghi chú in trên phiếu gửi..."
                   rows={2}
                   autoFocus
-                  className="mt-3 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[15px]"
+                  className="mt-3 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[13px]"
                 />
               ) : (
                 <button
                   type="button"
                   onClick={() => setMobileNoteOpen(true)}
-                  className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D2D2D7] text-[15px] font-medium text-[#1D1D1F]"
+                  className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D2D2D7] text-[13px] font-medium text-[#1D1D1F]"
                 >
                   <Plus className="h-5 w-5" />
                   Thêm ghi chú
@@ -538,11 +538,11 @@ export function CreateOrderDedicatedModal({
             {/* The Thong tin van chuyen */}
             <div className="rounded-2xl bg-white p-4">
               <div className="flex items-center">
-                <span className="text-[16px] font-semibold text-[#1D1D1F]">Thông tin vận chuyển</span>
+                <span className="text-[14px] font-semibold text-[#1D1D1F]">Thông tin vận chuyển</span>
                 <button
                   type="button"
                   onClick={() => setMobileShipEditOpen((v) => !v)}
-                  className="ml-auto flex items-center gap-0.5 text-[14px] text-[#6E6E73]"
+                  className="ml-auto flex items-center gap-0.5 text-[13px] text-[#6E6E73]"
                 >
                   Chỉnh sửa
                   <ChevronRight className="h-4 w-4" />
@@ -556,7 +556,7 @@ export function CreateOrderDedicatedModal({
                   <input
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                    className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[14px]"
                   />
                 </div>
                 <div>
@@ -566,7 +566,7 @@ export function CreateOrderDedicatedModal({
                   <input
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
-                    className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                    className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[14px]"
                   />
                 </div>
               </div>
@@ -618,7 +618,7 @@ export function CreateOrderDedicatedModal({
             <button
               type="button"
               onClick={handleCreate}
-              className="h-12 w-full rounded-xl bg-[#2563EB] text-[16px] font-medium text-white"
+              className="h-12 w-full rounded-xl bg-[#2563EB] text-[14px] font-semibold text-white"
             >
               Lưu
             </button>
@@ -824,7 +824,7 @@ export function CreateOrderDedicatedModal({
                               step="1000"
                               value={item.unitPrice}
                               onChange={(e) => updateOrderItemPrice(idx, Number(e.target.value) || 0)}
-                              className="w-20 px-1 py-0.5 border border-gray-300 rounded text-xs font-medium text-gray-900 bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500"
+                              className="h-8 w-20 px-1.5 border border-gray-300 rounded text-[13px] font-medium text-gray-900 bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500"
                               title="Chỉnh sửa đơn giá"
                             />
                             <span className="text-xs text-gray-500 font-medium">₫</span>
@@ -845,7 +845,7 @@ export function CreateOrderDedicatedModal({
                             min="1"
                             value={item.quantity}
                             onChange={(e) => updateOrderItemQty(idx, Math.max(1, Number(e.target.value) || 1))}
-                            className="w-10 text-center font-medium text-xs outline-hidden tabular-nums"
+                            className="w-10 text-center font-medium text-[13px] outline-hidden tabular-nums"
                           />
                           <button
                             onClick={() => updateOrderItemQty(idx, item.quantity + 1)}
@@ -902,7 +902,7 @@ export function CreateOrderDedicatedModal({
               <div className="space-y-1.5 pt-2 border-t border-[#D2D2D7]">
                 <div className="flex justify-between text-gray-600">
                   <span>Tiền hàng:</span>
-                  <span className="font-medium">{subtotal.toLocaleString("vi-VN")}₫</span>
+                  <span className="font-medium tabular-nums">{subtotal.toLocaleString("vi-VN")}₫</span>
                 </div>
                 <div className="flex justify-between text-gray-600">
                   <span>Phí ship báo khách:</span>
@@ -922,7 +922,7 @@ export function CreateOrderDedicatedModal({
                       type="number"
                       value={draftOrder.discount || 0}
                       onChange={(e) => setDraftField("discount", Number(e.target.value))}
-                      className="w-20 px-2 py-0.5 bg-white border border-[#D2D2D7] rounded text-right font-medium text-xs"
+                      className="h-8 w-20 px-2 bg-white border border-[#D2D2D7] rounded text-right font-normal text-[13px] tabular-nums"
                     />
                     <span>₫</span>
                   </div>
@@ -932,7 +932,7 @@ export function CreateOrderDedicatedModal({
                   <span className="font-medium text-gray-900">
                     {draftOrder.isPaid ? "Tổng tiền thanh toán:" : "Tổng tiền thu hộ (COD):"}
                   </span>
-                  <span className="text-xl font-black text-rose-600">
+                  <span className="text-[15px] font-semibold tabular-nums text-rose-600">
                     {codAmount.toLocaleString("vi-VN")}₫
                   </span>
                 </div>
