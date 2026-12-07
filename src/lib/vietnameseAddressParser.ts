@@ -107,7 +107,7 @@ function stripAccents(s: string): string {
 }
 
 // Tien to don vi hamlet (xom/thon/ap...) dung dau dia chi nong thon.
-const HAMLET_PREFIXES = "xóm|thôn|ấp|khu phố|tổ|khu dân cư|bản|làng";
+const HAMLET_PREFIXES = "xóm|thôn|ấp|khu phố|khu dân cư|khu|tổ|bản|làng";
 const HAMLET_PREFIX_RE = new RegExp(`^(${HAMLET_PREFIXES})\\b`, "i");
 
 // Doan chi gom hamlet, khong chua don vi hanh chinh khac — de khong
@@ -271,7 +271,7 @@ function findProvince(text: string): { name: string; start: number; end: number 
 // ra khoi cau chuyen dat hang, ten nguoi, so dien thoai...).
 function hasAddressMarker(segment: string): boolean {
   if (
-    /(ấp|xã|phường|phuong|quận|quan|huyện|huyen|tỉnh|tinh|thành phố|đường|duong|hẻm|thôn|xóm|bản|làng|khu dân cư|tổ|khu phố|thị trấn|thị xã|q\.?\s*\d|f\.?\s*\d|p\.?\s*\d)/i.test(
+    /(ấp|xã|phường|phuong|quận|quan|huyện|huyen|tỉnh|tinh|thành phố|đường|duong|đg\.?|hẻm|ngõ|ngo|ngách|ngach|số nhà|so nha|thôn|xóm|bản|làng|khu dân cư|khu phố|khu|tổ|thị trấn|thị xã|q\.?\s*\d|f\.?\s*\d|p\.?\s*\d)/i.test(
       segment
     )
   ) {
@@ -308,12 +308,17 @@ function extractAddressPortion(text: string): string {
   }
   if (start === -1) return text;
 
-  // Giu lai doan hamlet / so nha dung TRUOC doan co dau hieu dia chi
-  // dau tien ("Xom 7, Thon 6, xa..." hay "So A148B, duong..."): cac
-  // doan nay khong co dau hieu rieng nen vong lap tren bo qua, nhung
-  // chung la mot phan cua dia chi, khong phai chuyen dat hang.
+  // Giu lai cac doan chi tiet dung TRUOC doan hanh chinh dau tien:
+  // so nha, ngach/ngo/hem, duong/dg, khu/thon/xom. Vi du tin nhieu dong
+  // "Ten khach / So nha 206 / Dg Tran Hung Dao 2 / Khu La Xuyen /
+  // Xa Nam Sach / Thanh pho Hai Phong / SDT" phai giu tu "So nha",
+  // chi bo ten khach o dong dau.
+  const isDetailSegment = (segment: string) =>
+    isHamletSegment(segment) ||
+    isHouseNumberSegment(segment) ||
+    /^(ngách|ngach|ngõ|ngo|hẻm|hem|đường|duong|đg\.?|khu|tổ|to)\b/i.test(segment.trim());
   for (let i = start - 1; i >= 0; i--) {
-    if (isHamletSegment(segments[i]) || isHouseNumberSegment(segments[i])) {
+    if (isDetailSegment(segments[i])) {
       start = i;
     } else {
       break;
@@ -620,6 +625,7 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
     .replace(/[.]+$/g, "")
     .trim();
   detail = detail
+    .replace(/\bđg\.?\b/gi, "đường")
     .replace(/\bduong\b/gi, "đường")
     .replace(/\bnha do\b/gi, "Nhà đỏ")
     .replace(/\bcao lo\b/gi, "Cao Lỗ")

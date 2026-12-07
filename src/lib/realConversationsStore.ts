@@ -597,13 +597,9 @@ export async function handleIncomingWebhookMessage(event: {
     customerPatch.phone = phones[0];
     customerPatch.carrier = detectCarrier(phones[0]) as TelecomCarrier;
   }
-  if (parsedAddress && !customer.province) {
-    customerPatch.province = parsedAddress.province;
-    customerPatch.district = parsedAddress.district;
-    customerPatch.ward = parsedAddress.ward;
-    customerPatch.detailAddress = parsedAddress.detail;
-    customerPatch.fullAddress = parsedAddress.fullText;
-  }
+  // Địa chỉ khách gửi chỉ lưu trên tin nhắn (detectedAddress) làm ứng
+  // viên cho form tạo/sửa đơn. Không ghi vào hồ sơ khách: tránh địa chỉ
+  // đầu tiên thắng mãi và tránh tự thay địa chỉ mặc định đã xác nhận.
   if (Object.keys(customerPatch).length > 0) {
     customer = await prisma.customer.update({
       where: { id: customerId },
@@ -1133,13 +1129,8 @@ async function mergeRawConversation(
         custPatch.phone = phones[0];
         custPatch.carrier = detectCarrier(phones[0]) as TelecomCarrier;
       }
-      if (addr && !customer.province) {
-        custPatch.province = addr.province;
-        custPatch.district = addr.district;
-        custPatch.ward = addr.ward;
-        custPatch.detailAddress = addr.detail;
-        custPatch.fullAddress = addr.fullText;
-      }
+      // Như đường webhook: địa chỉ nằm trên tin nhắn làm ứng viên,
+      // không ghi vào hồ sơ khách.
       if (Object.keys(custPatch).length > 0) {
         customer = await prisma.customer.update({ where: { id: customerId }, data: custPatch });
       }

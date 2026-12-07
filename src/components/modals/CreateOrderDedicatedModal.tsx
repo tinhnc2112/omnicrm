@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   X,
   ShoppingBag,
@@ -25,10 +25,19 @@ import {
 import { useCrmStore } from "@/stores/useCrmStore";
 import {
   AddressPicker,
+  AddressCandidateList,
+  addressPickerValueFromParsed,
+  addressPickerValueFromParts,
   buildFullAddress,
   EMPTY_ADDRESS,
+  hasAddressPickerValue,
   type AddressPickerValue,
 } from "@/components/orders/AddressPicker";
+import {
+  extractAddressCandidates,
+  formatAddressCandidateTime,
+  type AddressCandidate,
+} from "@/lib/addressCandidates";
 import { CarrierProvider, Customer, Order, OrderItem, ProductVariant } from "@/types";
 import { HoverDropdownMenu } from "@/components/ui/hover-dropdown-menu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -41,6 +50,9 @@ interface CreateOrderDedicatedModalProps {
   // khung chat tren dien thoai). Khong truyen thi de trong, khong dung
   // ten/SDT gia mac dinh.
   customer?: Partial<Customer> | null;
+  // Hội thoại đang mở để nhận diện địa chỉ khách đã gửi. Không truyền
+  // thì modal tự lấy hội thoại đang chọn nếu khớp khách.
+  conversationId?: string;
 }
 
 export function CreateOrderDedicatedModal({
@@ -48,6 +60,7 @@ export function CreateOrderDedicatedModal({
   onClose,
   onOrderCreated,
   customer,
+  conversationId,
 }: CreateOrderDedicatedModalProps) {
   const {
     products,
@@ -61,6 +74,12 @@ export function CreateOrderDedicatedModal({
     updateOrderItemPrice,
     removeOrderItem,
     customers,
+    conversations,
+    selectedConversationId,
+    messages,
+    orders,
+    fetchConversationMessages,
+    fetchOrders,
     fetchProducts,
     fetchWarehouses,
   } = useCrmStore();
@@ -70,6 +89,12 @@ export function CreateOrderDedicatedModal({
   // Dia chi giao hang: 1 gia tri picker (che do dia gioi + tinh/
   // huyen/xa + so nha/duong/thon xom), thay cho 4 o nhap tay roi rac.
   const [addr, setAddr] = useState<AddressPickerValue>(EMPTY_ADDRESS);
+  const [addrSource, setAddrSource] = useState<
+    "empty" | "message" | "profile" | "order" | "manual"
+  >("empty");
+  const [addrCandidateId, setAddrCandidateId] = useState("");
+  const [showAddressCandidates, setShowAddressCandidates] = useState(false);
+  const addrTouchedRef = useRef(false);
   const [searchProduct, setSearchProduct] = useState("");
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -83,6 +108,103 @@ export function CreateOrderDedicatedModal({
   const [mobileShipEditOpen, setMobileShipEditOpen] = useState(false);
   const [mobileNoteOpen, setMobileNoteOpen] = useState(false);
 
+  const activeConversation = useMemo(() => {
+    if (conversationId) {
+      return conversations.find((c) => c.id === conversationId) || null;
+    }
+    const selected = conversations.find((c) => c.id === selectedConversationId);
+    if (selected && (!customer?.id || selected.customerId === customer.id)) return selected;
+    return customer?.id
+      ? conversations.find((c) => c.customerId === customer.id) || null
+      : null;
+  }, [conversationId, conversations, selectedConversationId, customer?.id]);
+  const addressCandidates = useMemo(
+    () =>
+      extractAddressCandidates(
+        activeConversation ? messages[activeConversation.id] || [] : [],
+        5
+      ),
+    [activeConversation?.id, messages]
+  );
+  const openNewOrder = useMemo(() => {
+    const phone = (customer?.phone || "").replace(/\D/g, "").slice(-9);
+    return (
+      (orders || [])
+        .filter((o) => {
+          if (o.status !== "NEW") return false;
+          if (customer?.id && o.customerId === customer.id) return true;
+          return !!phone && (o.customerPhone || "").replace(/\D/g, "").slice(-9) === phone;
+        })
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+        )[0] || null
+    );
+  }, [orders, customer?.id, customer?.phone]);
+  const savedOrderAddress = useMemo(() => {
+    if (!openNewOrder) return EMPTY_ADDRESS;
+    const value = addressPickerValueFromParts({
+      province: openNewOrder.province,
+      district: openNewOrder.district,
+      ward: openNewOrder.ward,
+      detail: openNewOrder.detailAddress,
+    });
+    if (hasAddressPickerValue(value)) return value;
+    const full = (openNewOrder.customerAddress || openNewOrder.fullAddress || "").trim();
+    return full ? { ...EMPTY_ADDRESS, detail: full } : EMPTY_ADDRESS;
+  }, [openNewOrder]);
+  const profileAddress = useMemo(
+    () =>
+      addressPickerValueFromParts({
+        province: customer?.province,
+        district: customer?.district,
+        ward: customer?.ward,
+        detail: customer?.detailAddress,
+      }),
+    [customer?.province, customer?.district, customer?.ward, customer?.detailAddress]
+  );
+  const selectedAddressCandidate =
+    addressCandidates.find((c) => c.id === addrCandidateId) ||
+    (addrSource === "message" ? addressCandidates[0] : undefined);
+
+  const handleAddrChange = (value: AddressPickerValue) => {
+    addrTouchedRef.current = true;
+    setAddr(value);
+    setAddrSource("manual");
+    setAddrCandidateId("");
+  };
+  const applyAddressCandidate = (candidate: AddressCandidate) => {
+    addrTouchedRef.current = true;
+    setAddr(addressPickerValueFromParsed(candidate));
+    setAddrSource("message");
+    setAddrCandidateId(candidate.id);
+    setShowAddressCandidates(false);
+  };
+  const renderAddressSource = () => (
+    <div className="mb-1.5 text-xs text-[#6E6E73]">
+      {addrSource === "message" && selectedAddressCandidate
+        ? `Đã tự nhận địa chỉ khách gửi${selectedAddressCandidate.sentAt ? ` · ${formatAddressCandidateTime(selectedAddressCandidate.sentAt)}` : ""}. Bấm vào địa chỉ để chọn địa chỉ khác.`
+        : addrSource === "order"
+          ? "Đang giữ địa chỉ đã lưu trên đơn NEW. Bấm vào địa chỉ để xem/chọn địa chỉ khách gửi."
+          : addrSource === "profile"
+            ? "Chưa nhận diện được địa chỉ trong tin nhắn — đang dùng địa chỉ hồ sơ."
+            : addrSource === "manual"
+              ? "Đã sửa tay địa chỉ của đơn này."
+              : "Bấm vào địa chỉ để nhận diện địa chỉ khách đã gửi."}
+    </div>
+  );
+  const renderAddressCandidates = () =>
+    showAddressCandidates ? (
+      <div className="mt-2">
+        <AddressCandidateList
+          candidates={addressCandidates}
+          selectedFullText={buildFullAddress(addr)}
+          selectedCandidateId={addrCandidateId}
+          onSelect={applyAddressCandidate}
+        />
+      </div>
+    ) : null;
+
   // Dien san khach moi khi mo modal (khong de lai ten/SDT cua khach
   // truoc, khong dung du lieu gia). Chi dong bo khi mo modal hoac doi
   // khach (customer.id) de khong ghi de phan nguoi dung dang sua.
@@ -90,14 +212,59 @@ export function CreateOrderDedicatedModal({
     if (!isOpen) return;
     setCustomerName(customer?.name || "");
     setCustomerPhone(customer?.phone || "");
-    setAddr({
-      era: "old",
-      province: customer?.province || "",
-      district: customer?.district || "",
-      ward: customer?.ward || "",
-      detail: customer?.detailAddress || "",
-    });
-  }, [isOpen, customer?.id]);
+    addrTouchedRef.current = false;
+    setShowAddressCandidates(false);
+    if (hasAddressPickerValue(savedOrderAddress)) {
+      setAddr(savedOrderAddress);
+      setAddrSource("order");
+      setAddrCandidateId("");
+    } else if (addressCandidates[0]) {
+      setAddr(addressPickerValueFromParsed(addressCandidates[0]));
+      setAddrSource("message");
+      setAddrCandidateId(addressCandidates[0].id);
+    } else if (hasAddressPickerValue(profileAddress)) {
+      setAddr(profileAddress);
+      setAddrSource("profile");
+      setAddrCandidateId("");
+    } else {
+      setAddr(EMPTY_ADDRESS);
+      setAddrSource("empty");
+      setAddrCandidateId("");
+    }
+    if (activeConversation?.id) void fetchConversationMessages(activeConversation.id);
+    void fetchOrders();
+    // Chỉ khởi tạo khi mở modal/đổi khách-hội thoại; dữ liệu tải chậm
+    // được effect dưới bổ sung mà không ghi đè phần đã sửa tay.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, customer?.id, activeConversation?.id]);
+
+  useEffect(() => {
+    if (!isOpen || addrTouchedRef.current) return;
+    if (hasAddressPickerValue(savedOrderAddress) && addrSource !== "order") {
+      setAddr(savedOrderAddress);
+      setAddrSource("order");
+      setAddrCandidateId("");
+      return;
+    }
+    if (
+      !hasAddressPickerValue(savedOrderAddress) &&
+      addressCandidates[0] &&
+      (addrSource === "empty" || addrSource === "profile")
+    ) {
+      setAddr(addressPickerValueFromParsed(addressCandidates[0]));
+      setAddrSource("message");
+      setAddrCandidateId(addressCandidates[0].id);
+      return;
+    }
+    if (
+      !hasAddressPickerValue(savedOrderAddress) &&
+      addrSource === "empty" &&
+      hasAddressPickerValue(profileAddress)
+    ) {
+      setAddr(profileAddress);
+      setAddrSource("profile");
+    }
+  }, [isOpen, savedOrderAddress, addressCandidates, profileAddress, addrSource]);
 
   // Modal tu tai san pham + kho khi mo (trang Hoi thoai khong tai 2 thu
   // nay san nen khong tai thi modal se trong). Neu chua chon kho thi lay
@@ -146,24 +313,13 @@ export function CreateOrderDedicatedModal({
     if (n) override.name = n;
     const p = customerPhone.trim();
     if (p) override.phone = p;
-    // Dia chi co cau truc tu picker: gui ca 4 phan rieng (server luu
-    // vao cot province/district/ward/detailAddress) lan chuoi day du.
-    const da = addr.detail.trim();
-    if (da) override.detailAddress = da;
-    const pv = addr.province.trim();
-    if (pv) override.province = pv;
-    const dt = addr.district.trim();
-    if (dt) override.district = dt;
-    const w = addr.ward.trim();
-    if (w) override.ward = w;
-    const fa = buildFullAddress({
-      era: addr.era,
-      province: pv,
-      district: dt,
-      ward: w,
-      detail: da,
-    });
-    if (fa) override.fullAddress = fa;
+    // Draft địa chỉ của đơn luôn được gửi rõ ràng, kể cả khi trống,
+    // để server không lấy địa chỉ hồ sơ cũ thay vào.
+    override.detailAddress = addr.detail.trim();
+    override.province = addr.province.trim();
+    override.district = addr.district.trim();
+    override.ward = addr.ward.trim();
+    override.fullAddress = buildFullAddress(addr);
     setIsSubmitting(true);
     try {
       const res = await submitCreateOrder(override);
@@ -582,7 +738,14 @@ export function CreateOrderDedicatedModal({
                 </div>
               </div>
               <div className="mt-2">
-                <AddressPicker value={addr} onChange={setAddr} />
+                {renderAddressSource()}
+                <AddressPicker
+                  key={`${hasAddressPickerValue(savedOrderAddress) ? "edit" : "create"}-${activeConversation?.id || "no-conv"}-${customer?.id || "no-customer"}-${openNewOrder?.id || "new"}`}
+                  value={addr}
+                  onChange={handleAddrChange}
+                  onAddressFocus={() => setShowAddressCandidates(true)}
+                />
+                {renderAddressCandidates()}
               </div>
               {mobileShipEditOpen && (
                 <div className="mt-3 space-y-1.5 border-t border-[#D2D2D7] pt-3">
@@ -713,7 +876,14 @@ export function CreateOrderDedicatedModal({
               </div>
 
               {/* Dia chi giao hang (picker: dan dia chi / chon dia gioi cu-moi) */}
-              <AddressPicker value={addr} onChange={setAddr} />
+              {renderAddressSource()}
+              <AddressPicker
+                key={`${hasAddressPickerValue(savedOrderAddress) ? "edit" : "create"}-${activeConversation?.id || "no-conv"}-${customer?.id || "no-customer"}-${openNewOrder?.id || "new"}`}
+                value={addr}
+                onChange={handleAddrChange}
+                onAddressFocus={() => setShowAddressCandidates(true)}
+              />
+              {renderAddressCandidates()}
 
               <div>
                 <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Ghi chú in trên phiếu gửi</label>

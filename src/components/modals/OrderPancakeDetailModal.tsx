@@ -39,9 +39,16 @@ import { detectCarrier, parseVietnameseAddress } from "@/lib/vietnameseAddressPa
 import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
 import {
   AddressPicker,
+  AddressCandidateList,
+  addressPickerValueFromParsed,
+  buildFullAddress,
   EMPTY_ADDRESS,
   type AddressPickerValue,
 } from "@/components/orders/AddressPicker";
+import {
+  extractAddressCandidates,
+  type AddressCandidate,
+} from "@/lib/addressCandidates";
 import { CustomerAvatar } from "../conversations/CustomerAvatar";
 import { CancelOrderModal } from "../orders/CancelOrderModal";
 import { cn, baseProductName } from "@/lib/utils";
@@ -112,7 +119,17 @@ export function OrderPancakeDetailModal({
   onSave,
   onPrintSpxLabel,
 }: OrderPancakeDetailModalProps) {
-  const { products, channels, customers, updateOrderInfo, updateCustomer } = useCrmStore();
+  const {
+    products,
+    channels,
+    customers,
+    conversations,
+    messages,
+    selectedConversationId,
+    fetchConversationMessages,
+    updateOrderInfo,
+    updateCustomer,
+  } = useCrmStore();
 
   // In don = in NHAN VAN DON SPX theo mau Pancake (gom, kho 100mm).
   // Khi mo tu tab Don hang thi onPrintSpxLabel co san; khi mo tu POS
@@ -154,6 +171,11 @@ export function OrderPancakeDetailModal({
   const [receiverDifferent, setReceiverDifferent] = useState(false);
   const [addressPickerOpen, setAddressPickerOpen] = useState(false);
   const [addressValue, setAddressValue] = useState<AddressPickerValue>(EMPTY_ADDRESS);
+  const [addressCandidates, setAddressCandidates] = useState<AddressCandidate[]>([]);
+  const [addressCandidatesLoading, setAddressCandidatesLoading] = useState(false);
+  const [showAddressCandidates, setShowAddressCandidates] = useState(false);
+  const addressTouchedRef = useRef(false);
+  const addressCandidatesLoadedForRef = useRef("");
 
   // Carrier State
   // Hang VC de trong ("") khi don chua day — chi gan khi day don.
@@ -458,6 +480,91 @@ export function OrderPancakeDetailModal({
     setIsPrinted(!!order.isPrinted);
   }, [order]);
 
+  const orderConversation = useMemo(() => {
+    if (!order?.customerId) return null;
+    const selected = conversations.find((c) => c.id === selectedConversationId);
+    if (selected?.customerId === order.customerId) return selected;
+    return conversations.find((c) => c.customerId === order.customerId) || null;
+  }, [conversations, selectedConversationId, order?.customerId]);
+
+  // Hộp sửa đơn luôn bắt đầu từ địa chỉ snapshot của đơn. Địa chỉ khách
+  // gửi chỉ tải làm gợi ý; không tự áp khi mở hộp thoại.
+  useEffect(() => {
+    if (!isOpen || !order) return;
+    addressTouchedRef.current = false;
+    setShowAddressCandidates(false);
+    const localCandidates = orderConversation
+      ? extractAddressCandidates(messages[orderConversation.id] || [], 5)
+      : [];
+    setAddressCandidates(localCandidates);
+    addressCandidatesLoadedForRef.current = "";
+    if (orderConversation?.id) void fetchConversationMessages(orderConversation.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, order?.id]);
+
+  useEffect(() => {
+    if (!isOpen || !orderConversation) return;
+    const localCandidates = extractAddressCandidates(
+      messages[orderConversation.id] || [],
+      5
+    );
+    if (localCandidates.length > 0) {
+      setAddressCandidates((prev) => {
+        const byKey = new Map<string, AddressCandidate>();
+        for (const c of [...localCandidates, ...prev]) {
+          const key = c.fullText.toLowerCase().replace(/\s+/g, " ").trim();
+          const old = byKey.get(key);
+          if (!old || new Date(c.sentAt || 0).getTime() > new Date(old.sentAt || 0).getTime()) {
+            byKey.set(key, c);
+          }
+        }
+        return [...byKey.values()]
+          .sort((a, b) => new Date(b.sentAt || 0).getTime() - new Date(a.sentAt || 0).getTime())
+          .slice(0, 5);
+      });
+    }
+  }, [isOpen, orderConversation?.id, messages]);
+
+  const loadAddressCandidates = async () => {
+    if (!order) return;
+    const loadKey = `${order.id}|${order.customerId || ""}|${order.customerPhone || ""}`;
+    if (addressCandidatesLoadedForRef.current === loadKey) return;
+    addressCandidatesLoadedForRef.current = loadKey;
+    setAddressCandidatesLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (order.customerId) params.set("customerId", order.customerId);
+      if (order.customerPhone) params.set("phone", order.customerPhone);
+      const res = await fetch(`/api/customers/address-candidates?${params.toString()}`);
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success && Array.isArray(json.candidates)) {
+        setAddressCandidates((prev) => {
+          const byKey = new Map<string, AddressCandidate>();
+          for (const c of [...json.candidates, ...prev]) {
+            const key = c.fullText.toLowerCase().replace(/\s+/g, " ").trim();
+            const old = byKey.get(key);
+            if (!old || new Date(c.sentAt || 0).getTime() > new Date(old.sentAt || 0).getTime()) {
+              byKey.set(key, c);
+            }
+          }
+          return [...byKey.values()]
+            .sort((a, b) => new Date(b.sentAt || 0).getTime() - new Date(a.sentAt || 0).getTime())
+            .slice(0, 5);
+        });
+      }
+    } catch {
+      // Không tải được gợi ý thì giữ địa chỉ đơn nguyên trạng.
+      addressCandidatesLoadedForRef.current = "";
+    } finally {
+      setAddressCandidatesLoading(false);
+    }
+  };
+
+  const openAddressCandidates = () => {
+    setShowAddressCandidates(true);
+    void loadAddressCandidates();
+  };
+
   // Keyboard Shortcuts (F2: Save, F4: Print, Esc: Close)
   useEffect(() => {
     if (!isOpen) return;
@@ -719,7 +826,10 @@ export function OrderPancakeDetailModal({
         receiverPhone: receiverDifferent ? receiverPhone.trim() : customerPhone.trim(),
         customerAddress: fullAddr,
         fullAddress: fullAddr,
-        detailAddress: trimmedDetail,
+        province: addressValue.province,
+        district: addressValue.district,
+        ward: addressValue.ward,
+        detailAddress: addressValue.detail || trimmedDetail,
         assignedSale,
         packingStaff,
         careStaff: careStaffDisplay || careStaff,
@@ -747,11 +857,10 @@ export function OrderPancakeDetailModal({
       await updateOrderInfo(order.id, updates);
 
       if (order.customerId) {
+        // Địa chỉ là draft/snapshot của đơn, không ghi ngược hồ sơ khách.
         updateCustomer(order.customerId, {
           name: customerName.trim(),
           phone: customerPhone.trim(),
-          fullAddress: fullAddr,
-          detailAddress: detailAddress.trim(),
         });
       }
 
@@ -792,18 +901,43 @@ export function OrderPancakeDetailModal({
   // Picker dia chi dung chung desktop/mobile. Van ghi vao hai state cu
   // detailAddress + provinceDistrictWard de payload luu don khong doi.
   const handleAddressChange = (value: AddressPickerValue) => {
+    addressTouchedRef.current = true;
     setAddressValue(value);
     setDetailAddress(value.detail);
     setProvinceDistrictWard(
       [value.province, value.district, value.ward].filter(Boolean).join(", ")
     );
   };
+  const applyAddressCandidate = (candidate: AddressCandidate) => {
+    handleAddressChange(addressPickerValueFromParsed(candidate));
+    setShowAddressCandidates(false);
+  };
+  const applyMobileAddressCandidate = (candidate: AddressCandidate) => {
+    addressTouchedRef.current = true;
+    setMobileAddressValue(addressPickerValueFromParsed(candidate));
+    setShowAddressCandidates(false);
+  };
+  const renderAddressCandidates = (mobile = false) =>
+    showAddressCandidates ? (
+      <div className="mt-2">
+        <div className="mb-1.5 text-xs text-[#6E6E73]">
+          Địa chỉ khách đã gửi — chỉ thay địa chỉ đơn khi anh chọn.
+        </div>
+        <AddressCandidateList
+          candidates={addressCandidates}
+          selectedFullText={buildFullAddress(mobile ? mobileAddressValue : addressValue)}
+          onSelect={mobile ? applyMobileAddressCandidate : applyAddressCandidate}
+          loading={addressCandidatesLoading}
+        />
+      </div>
+    ) : null;
   const openMobileAddrForm = () => {
     setAddrName(receiverDifferent ? receiverName : customerName || "");
     setAddrPhone(receiverDifferent ? receiverPhone : customerPhone || "");
     setMobileReceiverDifferent(receiverDifferent);
     setMobileAddressValue(addressValue);
     setMobileAddrOpen(true);
+    openAddressCandidates();
   };
   // Bam "Xong" o form dia chi: ghi vao state don (luu that van qua nut Luu).
   const applyMobileAddrForm = () => {
@@ -1825,10 +1959,16 @@ export function OrderPancakeDetailModal({
                   </div>
                 )}
                 <AddressPicker
+                  key={`edit-${orderConversation?.id || "no-conv"}-${order.customerId}-${order.id}-mobile`}
                   compact
                   value={mobileAddressValue}
-                  onChange={setMobileAddressValue}
+                  onChange={(value) => {
+                    addressTouchedRef.current = true;
+                    setMobileAddressValue(value);
+                  }}
+                  onAddressFocus={openAddressCandidates}
                 />
+                {renderAddressCandidates(true)}
               </div>
               <div className="flex shrink-0 gap-3 px-4 pb-4 pt-3">
                 <button
@@ -2454,10 +2594,20 @@ export function OrderPancakeDetailModal({
                         Thu gọn
                       </button>
                     </div>
-                    <AddressPicker compact value={addressValue} onChange={handleAddressChange} />
+                    <AddressPicker
+                      key={`edit-${orderConversation?.id || "no-conv"}-${order.customerId}-${order.id}`}
+                      compact
+                      value={addressValue}
+                      onChange={handleAddressChange}
+                      onAddressFocus={openAddressCandidates}
+                    />
+                    {renderAddressCandidates(false)}
                   </div>
                 ) : (
-                  renderAddressSummary(() => setAddressPickerOpen(true), "Sửa")
+                  renderAddressSummary(() => {
+                    setAddressPickerOpen(true);
+                    openAddressCandidates();
+                  }, "Sửa")
                 )}
               </div>
 

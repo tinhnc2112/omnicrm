@@ -307,13 +307,8 @@ export async function POST(req: NextRequest) {
     }
     const finalChannelId = channelRow.id;
 
-    const custAddrData: any = {};
-    if (addrProvince) custAddrData.province = addrProvince;
-    if (addrDistrict) custAddrData.district = addrDistrict;
-    if (addrWard) custAddrData.ward = addrWard;
-    if (addrDetail) custAddrData.detailAddress = addrDetail;
-    if (customerAddress && customerAddress.trim()) custAddrData.fullAddress = customerAddress.trim();
-
+    // Địa chỉ trong payload là snapshot của đơn. Không ghi ngược thành
+    // địa chỉ mặc định của hồ sơ khách nếu không có xác nhận riêng.
     const orderItemCreateData = orderItems.map((it: any) => ({
       id: it.id || undefined,
       productId: it.productId,
@@ -349,17 +344,17 @@ export async function POST(req: NextRequest) {
           name: finalCustomerName,
           phone: customerPhone ? customerPhone.trim() : null,
           avatar: customerAvatar || "",
-          province: addrProvince,
-          district: addrDistrict,
-          ward: addrWard,
-          detailAddress: addrDetail,
-          fullAddress: customerAddress ? customerAddress.trim() : null,
+          province: "",
+          district: "",
+          ward: "",
+          detailAddress: "",
+          fullAddress: null,
           totalOrders: 0,
           totalSpent: 0,
           returnRate: 0,
           isBlacklisted: false,
         },
-        update: custAddrData,
+        update: {},
       });
 
       // Chi duong hoi thoai/POS/modal moi gui reuseOpenNewOrder. Server
@@ -593,7 +588,7 @@ export async function PATCH(req: NextRequest) {
           ]
             .filter(Boolean)
             .join(", ");
-          if (fa) data.fullAddress = fa;
+          data.fullAddress = fa;
         }
         if (patch.printNote !== undefined) data.printNote = patch.printNote;
         if (patch.internalNote !== undefined) data.internalNote = patch.internalNote;

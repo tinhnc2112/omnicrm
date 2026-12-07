@@ -1365,6 +1365,7 @@ export function ChatMiddleColumn({
         isOpen={isCreateOrderOpen}
         onClose={() => setIsCreateOrderOpen(false)}
         customer={activeCustomer}
+        conversationId={activeConv.id}
       />
       {/* Menu hanh dong truot tu phai kieu Pancake (man 2, chi mobile) */}
       <ChatActionDrawer

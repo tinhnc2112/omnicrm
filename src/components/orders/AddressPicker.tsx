@@ -32,6 +32,10 @@ import {
   findNewWard,
 } from "@/lib/vietnamAddressGazetteerNew";
 import { toNewProvince, OLD_PROVINCE_SPLIT } from "@/lib/vietnamAddressMerger2025";
+import {
+  formatAddressCandidateTime,
+  type AddressCandidate,
+} from "@/lib/addressCandidates";
 
 export type AddressEra = "old" | "new";
 
@@ -55,6 +59,40 @@ export const EMPTY_ADDRESS: AddressPickerValue = {
 // district, province) — dung lam fullAddress / customerAddress.
 export function buildFullAddress(v: AddressPickerValue): string {
   return [v.detail, v.ward, v.district, v.province].filter(Boolean).join(", ");
+}
+
+export function hasAddressPickerValue(v?: Partial<AddressPickerValue> | null): boolean {
+  return !!(v?.province || v?.district || v?.ward || v?.detail);
+}
+
+export function sameAddressPickerValue(
+  a?: Partial<AddressPickerValue> | null,
+  b?: Partial<AddressPickerValue> | null
+): boolean {
+  const norm = (x?: string) => (x || "").trim().toLowerCase();
+  return (
+    norm(a?.province) === norm(b?.province) &&
+    norm(a?.district) === norm(b?.district) &&
+    norm(a?.ward) === norm(b?.ward) &&
+    norm(a?.detail) === norm(b?.detail)
+  );
+}
+
+export function addressPickerValueFromParts(parts?: {
+  province?: string;
+  district?: string;
+  ward?: string;
+  detail?: string;
+  detailAddress?: string;
+  era?: AddressEra;
+} | null): AddressPickerValue {
+  return {
+    era: parts?.era || "old",
+    province: parts?.province || "",
+    district: parts?.district || "",
+    ward: parts?.ward || "",
+    detail: parts?.detail || parts?.detailAddress || "",
+  };
 }
 
 const TYPE_WORDS = ["thanh pho", "tinh", "quan", "huyen", "thi xa", "thi tran", "phuong", "xa"];
@@ -112,18 +150,193 @@ const KNOWN_WARD_SUCCESSORS: Record<string, string> = {
 
 const OTHER_VALUE = "__other__";
 
+
+function fillOldAddressValue(
+  parsed: { province: string; district: string; ward: string },
+  detail: string
+): { next: AddressPickerValue; note: string | null; wardOther: boolean } {
+  const provCode = parsed.province ? provinceCodeFromDisplay(parsed.province) : null;
+  if (parsed.province && !provCode) {
+    return {
+      next: { era: "old", province: "", district: "", ward: "", detail },
+      note: `Không tìm thấy tỉnh “${parsed.province}” trong địa giới cũ — kiểm tra lại tên tỉnh.`,
+      wardOther: false,
+    };
+  }
+  if (!provCode) {
+    const hasAny = parsed.district || parsed.ward;
+    return {
+      next: {
+        era: "old",
+        province: "",
+        district: parsed.district || "",
+        ward: parsed.ward || "",
+        detail,
+      },
+      note: hasAny
+        ? "Địa chỉ chưa có tỉnh/thành — bổ sung tỉnh để đủ điều kiện đẩy đơn."
+        : null,
+      wardOther: !!parsed.ward,
+    };
+  }
+  const province =
+    listProvinces().find((x) => x.code === provCode)?.name || parsed.province;
+  const dists = listDistrictsByProvince(provCode);
+  let district = "";
+  let ward = "";
+  let wardFreeText = false;
+  let noteText: string | null = null;
+  const distHit = parsed.district ? matchOption(dists, parsed.district) : null;
+  if (distHit) {
+    district = distHit.name;
+    const wardHit = parsed.ward
+      ? matchOption(listWardsByDistrict(distHit.code), parsed.ward)
+      : null;
+    if (wardHit) ward = wardHit.name;
+  }
+  if (parsed.ward && !ward) {
+    for (const d of dists) {
+      const hit = matchOption(listWardsByDistrict(d.code), parsed.ward);
+      if (hit) {
+        district = d.name;
+        ward = hit.name;
+        break;
+      }
+    }
+  }
+  if (parsed.ward && !ward) {
+    ward = parsed.ward;
+    wardFreeText = true;
+    noteText = `Không tìm thấy “${parsed.ward}” trong tỉnh ${province} (địa giới cũ) — đã giữ nguyên tên, kiểm tra lại trước khi lưu.`;
+  }
+  return {
+    next: { era: "old", province, district, ward, detail },
+    note: noteText,
+    wardOther: wardFreeText,
+  };
+}
+
+/**
+ * Chuyển địa chỉ khách gửi đã tách thành giá trị picker.
+ * - Có quận/huyện: giữ địa giới cũ.
+ * - Không có quận/huyện nhưng phường/xã khớp địa giới mới của tỉnh:
+ *   dùng địa giới mới (vd Xã Nam Sách, TP. Hải Phòng).
+ * - Còn lại dùng địa giới cũ và chuẩn hoá tên theo bảng địa giới.
+ */
+export function addressPickerValueFromParsed(parsed: {
+  province?: string;
+  district?: string;
+  ward?: string;
+  detail?: string;
+  hamlet?: string;
+}): AddressPickerValue {
+  const detail = [parsed.hamlet, parsed.detail].filter(Boolean).join(", ");
+  const province = parsed.province || "";
+  const district = parsed.district || "";
+  const ward = parsed.ward || "";
+  if (province && ward && !district) {
+    const newName = toNewProvince(displayToFullProvince(province));
+    const newDisplay = newName ? fullToDisplayProvince(newName) : province;
+    const newCode = newProvinceCodeFromDisplay(newDisplay);
+    const wardHit = newCode ? findNewWard(newCode, ward) : null;
+    if (wardHit) {
+      return {
+        era: "new",
+        province: newDisplay,
+        district: "",
+        ward: wardHit.name,
+        detail,
+      };
+    }
+  }
+  return fillOldAddressValue({ province, district, ward }, detail).next;
+}
+
+export function AddressCandidateList({
+  candidates,
+  selectedFullText,
+  selectedCandidateId,
+  onSelect,
+  loading = false,
+  emptyText = "Không phát hiện địa chỉ nào trong tin nhắn của khách",
+}: {
+  candidates: AddressCandidate[];
+  selectedFullText?: string;
+  selectedCandidateId?: string;
+  onSelect: (candidate: AddressCandidate) => void;
+  loading?: boolean;
+  emptyText?: string;
+}) {
+  if (loading) {
+    return (
+      <div className="rounded-lg border border-[#D2D2D7] bg-white p-3 text-xs text-[#6E6E73]">
+        Đang nhận diện địa chỉ khách đã gửi…
+      </div>
+    );
+  }
+  if (candidates.length === 0) {
+    return (
+      <div className="rounded-lg border border-[#D2D2D7] bg-white p-3 text-center text-xs text-[#86868B]">
+        {emptyText}
+      </div>
+    );
+  }
+  return (
+    <div className="max-h-64 overflow-y-auto rounded-lg border border-[#D2D2D7] bg-white shadow-lg divide-y divide-slate-100">
+      {candidates.map((c) => {
+        const selected =
+          (!!selectedCandidateId && selectedCandidateId === c.id) ||
+          (!!selectedFullText &&
+            selectedFullText.trim().toLowerCase() === c.fullText.trim().toLowerCase());
+        const sent = formatAddressCandidateTime(c.sentAt);
+        return (
+          <button
+            key={c.id}
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onSelect(c)}
+            className={`block w-full p-2.5 text-left hover:bg-[#F5F5F7] ${selected ? "bg-[#F5F5F7]" : ""}`}
+          >
+            <span className="block text-[13px] font-medium text-[#1D1D1F]">
+              {c.fullText}
+            </span>
+            <span className="mt-0.5 block text-xs text-[#6E6E73]">
+              {c.sourceLabel}
+              {sent ? ` · ${sent}` : ""}
+              {selected ? " · Đang dùng" : ""}
+            </span>
+            <span className="mt-1 flex flex-wrap gap-1">
+              {[c.ward, c.district, c.province].filter(Boolean).map((unit) => (
+                <span
+                  key={unit}
+                  className="rounded-full border border-[#D2D2D7] bg-white px-2 py-0.5 text-[11px] text-[#6E6E73]"
+                >
+                  {unit}
+                </span>
+              ))}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 interface AddressPickerProps {
   value: AddressPickerValue;
   onChange: (v: AddressPickerValue) => void;
   // Goi khi o dan dia chi duoc focus (POS dung de mo danh sach goi y
   // dia chi tu tin nhan).
   onPasteFocus?: () => void;
+  // Bấm/focus vào bất kỳ ô nào trong khu vực địa chỉ đều mở gợi ý
+  // địa chỉ khách đã gửi (hành vi kiểu Pancake).
+  onAddressFocus?: () => void;
   // Ban gon cho Chi tiet don hang: o dan 1 dong, cac cap dia gioi nam
   // tren cung mot hang de khong lap/chiem chieu cao nhu form tao don.
   compact?: boolean;
 }
 
-export function AddressPicker({ value, onChange, onPasteFocus, compact = false }: AddressPickerProps) {
+export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, compact = false }: AddressPickerProps) {
   const [pasteText, setPasteText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [wardOther, setWardOther] = useState(false);
@@ -167,66 +380,13 @@ export function AddressPicker({ value, onChange, onPasteFocus, compact = false }
 
   const set = (patch: Partial<AddressPickerValue>) => onChange({ ...value, ...patch });
 
-  // Dien cac truong tu ket qua bo tach, O CHE DO CU. Tra ve ghi chu
-  // (neu don vi nao khong khop bang cu thi giu ten goc o o nhap tay).
   function fillOld(
     parsed: { province: string; district: string; ward: string },
     detail: string
   ): { next: AddressPickerValue; note: string | null } {
-    const provCode = parsed.province ? provinceCodeFromDisplay(parsed.province) : null;
-    if (parsed.province && !provCode) {
-      return {
-        next: { era: "old", province: "", district: "", ward: "", detail },
-        note: `Không tìm thấy tỉnh “${parsed.province}” trong địa giới cũ — kiểm tra lại tên tỉnh.`,
-      };
-    }
-    if (!provCode) {
-      // Khong co tinh (bo tach khong mac dinh tinh): giu huyen/xa o
-      // dang nhap tay de nguoi dung bo sung tinh — gate se chan don
-      // nay khi day DVVC cho den khi du tinh.
-      const hasAny = parsed.district || parsed.ward;
-      setWardOther(!!parsed.ward);
-      return {
-        next: { era: "old", province: "", district: parsed.district || "", ward: parsed.ward || "", detail },
-        note: hasAny
-          ? "Địa chỉ chưa có tỉnh/thành — bổ sung tỉnh để đủ điều kiện đẩy đơn."
-          : null,
-      };
-    }
-    const province = provCode
-      ? oldProvinces.find((p) => p.code === provCode)?.name || parsed.province
-      : "";
-    const dists = provCode ? listDistrictsByProvince(provCode) : [];
-    let district = "";
-    let ward = "";
-    let wardFreeText = false;
-    let noteText: string | null = null;
-    const distHit = parsed.district ? matchOption(dists, parsed.district) : null;
-    if (distHit) {
-      district = distHit.name;
-      const wards = listWardsByDistrict(distHit.code);
-      const wardHit = parsed.ward ? matchOption(wards, parsed.ward) : null;
-      if (wardHit) ward = wardHit.name;
-    }
-    // Khong khop xa trong huyen bo tach tim duoc thi quet het cac huyen
-    // cua tinh (bo tach co the tim sai huyen khi khach viet tat).
-    if (parsed.ward && !ward && provCode) {
-      for (const d of dists) {
-        const hit = matchOption(listWardsByDistrict(d.code), parsed.ward);
-        if (hit) {
-          district = d.name;
-          ward = hit.name;
-          break;
-        }
-      }
-    }
-    if (parsed.ward && !ward) {
-      ward = parsed.ward;
-      wardFreeText = true;
-      noteText = `Không tìm thấy “${parsed.ward}” trong tỉnh ${province} (địa giới cũ) — đã giữ nguyên tên, kiểm tra lại trước khi lưu.`;
-    }
-    setWardOther(wardFreeText);
-    return { next: { era: "old", province, district, ward, detail }, note: noteText };
+    const filled = fillOldAddressValue(parsed, detail);
+    setWardOther(filled.wardOther);
+    return { next: filled.next, note: filled.note };
   }
 
   function applyPaste() {
@@ -407,7 +567,7 @@ export function AddressPicker({ value, onChange, onPasteFocus, compact = false }
   const wardOptions = withCurrent(value.era === "old" ? oldWards : newWards, value.ward);
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" onFocusCapture={onAddressFocus}>
       {/* Dan dia chi day du de tu dien */}
       <div>
         {!compact && <label className={labelCls}>Dán địa chỉ đầy đủ để tự điền</label>}

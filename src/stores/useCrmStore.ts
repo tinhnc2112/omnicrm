@@ -138,10 +138,6 @@ interface CrmStore {
   customers: Record<string, Customer>;
   updateCustomer: (id: string, updates: Partial<Customer>) => void;
   applyDetectedPhoneToCustomer: (customerId: string, phone: string) => void;
-  applyDetectedAddressToCustomer: (
-    customerId: string,
-    parsed: { detail: string; ward: string; district: string; province: string; fullText: string; hamlet?: string }
-  ) => void;
   resolveCustomerFacebookProfile: (params: {
     customerId: string;
     pageId?: string;
@@ -1373,47 +1369,6 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         },
       };
     });
-  },
-
-  applyDetectedAddressToCustomer: (customerId, parsed) => {
-    // Hamlet (thon/xom/ap) phai giu trong detailAddress: bo tach tach
-    // rieng hamlet khoi detail, nhung nhan van don + picker can no
-    // (fullText da gom hamlet san).
-    const detailWithHamlet = [parsed.hamlet, parsed.detail].filter(Boolean).join(", ");
-    set((state) => {
-      const customer = state.customers[customerId];
-      if (!customer) return state;
-      return {
-        customers: {
-          ...state.customers,
-          [customerId]: {
-            ...customer,
-            province: parsed.province,
-            district: parsed.district,
-            ward: parsed.ward,
-            detailAddress: detailWithHamlet,
-            fullAddress: parsed.fullText,
-          },
-        },
-      };
-    });
-
-    // Luu ben xuong server nhu updateCustomer (neu khong tai lai trang
-    // la mat dia chi vua chon).
-    fetch("/api/customers", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: customerId,
-        updates: {
-          province: parsed.province,
-          district: parsed.district,
-          ward: parsed.ward,
-          detailAddress: detailWithHamlet,
-          fullAddress: parsed.fullText,
-        },
-      }),
-    }).catch((err) => console.error("Lỗi lưu địa chỉ đã chọn:", err));
   },
 
   resolveCustomerFacebookProfile: async (params) => {

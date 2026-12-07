@@ -7,11 +7,16 @@ import { useCrmStore } from "@/stores/useCrmStore";
 import { CarrierProvider, Order, Product, ProductVariant } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { getFacebookProfileOrSearchUrl } from "@/lib/facebookUrlHelper";
-import { parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
+import { extractAddressCandidates, formatAddressCandidateTime, type AddressCandidate } from "@/lib/addressCandidates";
 import {
   AddressPicker,
+  AddressCandidateList,
+  addressPickerValueFromParsed,
+  addressPickerValueFromParts,
   buildFullAddress,
-  type AddressEra,
+  EMPTY_ADDRESS,
+  hasAddressPickerValue,
+  sameAddressPickerValue,
   type AddressPickerValue,
 } from "@/components/orders/AddressPicker";
 import { baseProductName } from "@/lib/utils";
@@ -137,7 +142,6 @@ export function PosOrderRightColumn() {
     selectedConversationId,
     customers,
     messages,
-    applyDetectedAddressToCustomer,
     updateCustomer,
     warehouses,
     products,
@@ -351,69 +355,193 @@ export function PosOrderRightColumn() {
     notesSavedTimerRef.current = setTimeout(() => setNotesSavedTick(false), 2000);
   };
 
-  // Picker dia chi o tab Tao don POS: gia tri suy tu ho so khach
-  // (store), che do dia gioi (cu/moi) giu o local. Moi thay doi deu goi
-  // updateCustomer de luu xuong server nhu cac o ten/SDT ben tren.
-  const [addrEra, setAddrEra] = useState<AddressEra>("old");
-  const posAddress: AddressPickerValue = {
-    era: addrEra,
-    province: customer?.province || "",
-    district: customer?.district || "",
-    ward: customer?.ward || "",
-    detail: customer?.detailAddress || "",
-  };
+  // Địa chỉ POS là DRAFT của đơn, tách khỏi hồ sơ khách:
+  // - Tạo mới (kể cả đơn NEW tự tạo còn trống địa chỉ): tự áp địa chỉ
+  //   khách gửi mới nhất trong hội thoại; không nhận diện được mới dùng
+  //   địa chỉ hồ sơ và ghi nhãn rõ.
+  // - Đơn NEW đã có địa chỉ lưu sẵn: coi như sửa đơn, giữ địa chỉ đơn;
+  //   địa chỉ khách gửi chỉ là gợi ý khi bấm vào khu vực địa chỉ.
+  // - Đã sửa tay thì poll/bấm lại không tự ghi đè.
+  const detectedAddresses = useMemo(
+    () => extractAddressCandidates(activeConv ? messages[activeConv.id] || [] : [], 5),
+    [messages, activeConv?.id]
+  );
+  const posOpenNewOrder = useMemo(() => {
+    if (!customer) return null;
+    const phone = normPhone(customer.phone);
+    return (
+      (orders || [])
+        .filter((o) => {
+          if (o.status !== "NEW") return false;
+          if (customer.id && o.customerId === customer.id) return true;
+          return !!phone && normPhone(o.customerPhone) === phone;
+        })
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+        )[0] || null
+    );
+  }, [orders, customer?.id, customer?.phone]);
+  const posSavedOrderAddress = useMemo(() => {
+    if (!posOpenNewOrder) return EMPTY_ADDRESS;
+    const value = addressPickerValueFromParts({
+      province: posOpenNewOrder.province,
+      district: posOpenNewOrder.district,
+      ward: posOpenNewOrder.ward,
+      detail: posOpenNewOrder.detailAddress,
+    });
+    if (hasAddressPickerValue(value)) return value;
+    const full = (posOpenNewOrder.customerAddress || posOpenNewOrder.fullAddress || "").trim();
+    return full ? { ...EMPTY_ADDRESS, detail: full } : EMPTY_ADDRESS;
+  }, [posOpenNewOrder]);
+  const posProfileAddress = useMemo(
+    () =>
+      addressPickerValueFromParts({
+        province: customer?.province,
+        district: customer?.district,
+        ward: customer?.ward,
+        detail: customer?.detailAddress,
+      }),
+    [customer?.province, customer?.district, customer?.ward, customer?.detailAddress]
+  );
+  const posAddressContextKey = `${activeConv?.id || ""}|${customer?.id || ""}`;
+  const [posAddressState, setPosAddressState] = useState<{
+    key: string;
+    value: AddressPickerValue;
+    source: "empty" | "message" | "profile" | "order" | "manual";
+    candidateId: string;
+    touched: boolean;
+  }>({ key: "", value: EMPTY_ADDRESS, source: "empty", candidateId: "", touched: false });
+
+  useEffect(() => {
+    const latest = detectedAddresses[0] || null;
+    setPosAddressState((prev) => {
+      if (prev.key !== posAddressContextKey) {
+        if (hasAddressPickerValue(posSavedOrderAddress)) {
+          return {
+            key: posAddressContextKey,
+            value: posSavedOrderAddress,
+            source: "order",
+            candidateId: "",
+            touched: false,
+          };
+        }
+        if (latest) {
+          return {
+            key: posAddressContextKey,
+            value: addressPickerValueFromParsed(latest),
+            source: "message",
+            candidateId: latest.id,
+            touched: false,
+          };
+        }
+        if (hasAddressPickerValue(posProfileAddress)) {
+          return {
+            key: posAddressContextKey,
+            value: posProfileAddress,
+            source: "profile",
+            candidateId: "",
+            touched: false,
+          };
+        }
+        return {
+          key: posAddressContextKey,
+          value: EMPTY_ADDRESS,
+          source: "empty",
+          candidateId: "",
+          touched: false,
+        };
+      }
+      if (prev.touched) return prev;
+      // Đơn NEW có địa chỉ lưu sẵn vừa tải xong: chuyển sang chế độ sửa,
+      // không để địa chỉ tự nhận diện ghi đè địa chỉ của đơn.
+      if (hasAddressPickerValue(posSavedOrderAddress) && prev.source !== "order") {
+        return {
+          ...prev,
+          value: posSavedOrderAddress,
+          source: "order",
+          candidateId: "",
+        };
+      }
+      // Tin nhắn tải chậm: khi nhận diện được địa chỉ khách gửi thì thay
+      // fallback hồ sơ/trống. Đã áp một địa chỉ từ tin nhắn rồi thì không
+      // tự đổi sang địa chỉ mới hơn trong lúc đang xem; chỉ hiện gợi ý.
+      if (
+        !hasAddressPickerValue(posSavedOrderAddress) &&
+        latest &&
+        (prev.source === "empty" || prev.source === "profile")
+      ) {
+        return {
+          ...prev,
+          value: addressPickerValueFromParsed(latest),
+          source: "message",
+          candidateId: latest.id,
+        };
+      }
+      if (
+        !hasAddressPickerValue(posSavedOrderAddress) &&
+        prev.source === "empty" &&
+        hasAddressPickerValue(posProfileAddress)
+      ) {
+        return { ...prev, value: posProfileAddress, source: "profile" };
+      }
+      return prev;
+    });
+  }, [
+    posAddressContextKey,
+    detectedAddresses,
+    posSavedOrderAddress,
+    posProfileAddress,
+  ]);
+
+  const posAddress =
+    posAddressState.key === posAddressContextKey
+      ? posAddressState.value
+      : hasAddressPickerValue(posSavedOrderAddress)
+        ? posSavedOrderAddress
+        : detectedAddresses[0]
+          ? addressPickerValueFromParsed(detectedAddresses[0])
+          : posProfileAddress;
+  const posAddressSource =
+    posAddressState.key === posAddressContextKey
+      ? posAddressState.source
+      : hasAddressPickerValue(posSavedOrderAddress)
+        ? "order"
+        : detectedAddresses[0]
+          ? "message"
+          : hasAddressPickerValue(posProfileAddress)
+            ? "profile"
+            : "empty";
+  const posSelectedCandidate =
+    detectedAddresses.find((c) => c.id === posAddressState.candidateId) ||
+    (posAddressSource === "message" ? detectedAddresses[0] : undefined);
+  const posHasNewerCandidate =
+    !!detectedAddresses[0] &&
+    posAddressSource !== "manual" &&
+    !sameAddressPickerValue(
+      posAddress,
+      addressPickerValueFromParsed(detectedAddresses[0])
+    );
+
   const handlePosAddressChange = (v: AddressPickerValue) => {
-    if (!customer) return;
-    setAddrEra(v.era);
-    updateCustomer(customer.id, {
-      province: v.province,
-      district: v.district,
-      ward: v.ward,
-      detailAddress: v.detail,
-      fullAddress: buildFullAddress(v),
+    setPosAddressState({
+      key: posAddressContextKey,
+      value: v,
+      source: "manual",
+      candidateId: "",
+      touched: true,
     });
   };
-
-  // Dia chi khach da gui trong tin nhan (kieu Pancake): bam vao o dia chi
-  // khi tao don se hien danh sach nay, bam 1 dong la tu dien day du.
-  const detectedAddresses = useMemo(() => {
-    if (!activeConv) return [];
-    const convMessages = messages[activeConv.id] || [];
-    const seen = new Set<string>();
-    const list: Array<{
-      detail: string;
-      ward: string;
-      district: string;
-      province: string;
-      fullText: string;
-      snippet: string;
-    }> = [];
-    for (let i = convMessages.length - 1; i >= 0; i--) {
-      const m: any = convMessages[i];
-      if (m.senderType !== "CUSTOMER") continue;
-      const d = m.detectedAddress;
-      let parsed: { detail: string; ward: string; district: string; province: string; fullText: string } | null = null;
-      // Luon tach lai tai cho bang bo tach hien tai: dia chi da luu tu truoc
-      // co the do bo tach cu (ban 1) tao ra, kem sach hon (lan ca cau dat
-      // hang, so dien thoai, tinh mac dinh sai). Chi dung ban da luu khi
-      // tach lai khong ra ket qua.
-      if (m.content) {
-        parsed = parseVietnameseAddress(m.content);
-      }
-      if (!parsed && d?.parsed) {
-        const parts = [d.parsed.detail, d.parsed.ward, d.parsed.district, d.parsed.province].filter(Boolean);
-        parsed = { ...d.parsed, fullText: d.fullText || parts.join(", ") };
-      } else if (!parsed && d?.fullText) {
-        parsed = d;
-      }
-      if (!parsed || !parsed.fullText) continue;
-      if (seen.has(parsed.fullText)) continue;
-      seen.add(parsed.fullText);
-      list.push({ ...parsed, snippet: m.content });
-      if (list.length >= 5) break;
-    }
-    return list;
-  }, [messages, activeConv]);
+  const applyPosAddressCandidate = (candidate: AddressCandidate) => {
+    setPosAddressState({
+      key: posAddressContextKey,
+      value: addressPickerValueFromParsed(candidate),
+      source: "message",
+      candidateId: candidate.id,
+      touched: true,
+    });
+    setShowAddressSuggest(false);
+  };
 
   useEffect(() => {
     setShowAddressSuggest(false);
@@ -594,14 +722,12 @@ export function PosOrderRightColumn() {
         };
         if (draftOrder.carrierProvider) patch.carrierProvider = draftOrder.carrierProvider;
         if (draftOrder.warehouseId) patch.warehouseId = draftOrder.warehouseId;
-        const addr = (customer.fullAddress || customer.detailAddress || "").trim();
-        if (addr) patch.customerAddress = addr;
-        // Dia chi co cau truc (picker): PATCH cho phep 4 truong nay —
-        // don NEW co san se luu luon tinh/huyen/xa/chi tiet.
-        if (customer.province) patch.province = customer.province;
-        if (customer.district) patch.district = customer.district;
-        if (customer.ward) patch.ward = customer.ward;
-        if (customer.detailAddress) patch.detailAddress = customer.detailAddress;
+        // Chỉ lưu draft địa chỉ của đơn; không lấy/ghi hồ sơ khách.
+        patch.customerAddress = buildFullAddress(posAddress);
+        patch.province = posAddress.province;
+        patch.district = posAddress.district;
+        patch.ward = posAddress.ward;
+        patch.detailAddress = posAddress.detail;
         if (draftOrder.internalNote) patch.internalNote = draftOrder.internalNote;
         if (draftOrder.printNote) patch.printNote = draftOrder.printNote;
         if (draftOrder.paymentMethod) patch.paymentMethod = draftOrder.paymentMethod;
@@ -612,7 +738,14 @@ export function PosOrderRightColumn() {
         // thi bam vao don o danh sach "Don hang cua khach" ben duoi.
         return;
       }
-      const order = await submitCreateOrder(customer);
+      const order = await submitCreateOrder({
+          ...customer,
+          province: posAddress.province,
+          district: posAddress.district,
+          ward: posAddress.ward,
+          detailAddress: posAddress.detail,
+          fullAddress: buildFullAddress(posAddress),
+        });
       if (order) {
         setCreatedOrder(order);
         setCreatedOrderReused(!!(order as any).reusedExistingOrder);
@@ -984,40 +1117,37 @@ export function PosOrderRightColumn() {
                       </span>
                     )}
                   </label>
+                  <div className="mb-1.5 text-xs text-[#6E6E73]">
+                    {posAddressSource === "message" && posSelectedCandidate
+                      ? `Đã tự nhận địa chỉ khách gửi${posSelectedCandidate.sentAt ? ` · ${formatAddressCandidateTime(posSelectedCandidate.sentAt)}` : ""}. Bấm vào địa chỉ để chọn địa chỉ khác.`
+                      : posAddressSource === "order"
+                        ? "Đang giữ địa chỉ đã lưu trên đơn NEW. Bấm vào địa chỉ để xem/chọn địa chỉ khách gửi."
+                        : posAddressSource === "profile"
+                          ? "Chưa nhận diện được địa chỉ trong tin nhắn — đang dùng địa chỉ hồ sơ."
+                          : posAddressSource === "manual"
+                            ? "Đã sửa tay địa chỉ của đơn này."
+                            : "Bấm vào địa chỉ để nhận diện địa chỉ khách đã gửi."}
+                    {posHasNewerCandidate && posAddressSource === "order"
+                      ? " Khách có địa chỉ gửi mới hơn trong gợi ý."
+                      : ""}
+                  </div>
                   <AddressPicker
+                    key={`${hasAddressPickerValue(posSavedOrderAddress) ? "edit" : "create"}-${activeConv.id}-${customer.id}-${posOpenNewOrder?.id || "new"}`}
                     value={posAddress}
                     onChange={handlePosAddressChange}
                     onPasteFocus={() => setShowAddressSuggest(true)}
+                    onAddressFocus={() => setShowAddressSuggest(true)}
                   />
                   {showAddressSuggest && (
                     <>
                       <div className="fixed inset-0 z-20" onClick={() => setShowAddressSuggest(false)} />
-                      <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#D2D2D7] rounded-lg shadow-lg z-30 max-h-56 overflow-y-auto divide-y divide-slate-100">
-                        {detectedAddresses.length === 0 ? (
-                          <div className="p-3 text-center text-[#86868B] text-xs">
-                            Không phát hiện địa chỉ nào trong tin nhắn của khách
-                          </div>
-                        ) : (
-                          detectedAddresses.map((a, idx) => (
-                            <div
-                              key={`${a.fullText}-${idx}`}
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                if (customer) applyDetectedAddressToCustomer(customer.id, a);
-                                setShowAddressSuggest(false);
-                              }}
-                              className="p-2.5 hover:bg-[#F5F5F7] cursor-pointer"
-                            >
-                              <div className="flex items-start space-x-1.5">
-                                <MapPin className="w-3.5 h-3.5 text-[#0071E3] shrink-0 mt-0.5" />
-                                <div className="min-w-0">
-                                  <span className="font-medium text-[#1D1D1F] text-[13px] block">{a.fullText}</span>
-                                  <span className="text-xs text-[#6E6E73] block truncate">Tin nhắn: {a.snippet}</span>
-                                </div>
-                              </div>
-                            </div>
-                          ))
-                        )}
+                      <div className="absolute left-0 right-0 top-full z-30 mt-1">
+                        <AddressCandidateList
+                          candidates={detectedAddresses}
+                          selectedFullText={buildFullAddress(posAddress)}
+                          selectedCandidateId={posAddressState.candidateId}
+                          onSelect={applyPosAddressCandidate}
+                        />
                       </div>
                     </>
                   )}
