@@ -549,7 +549,7 @@ export function PosOrderRightColumn() {
 
   if (!activeConv || !customer) {
     return (
-      <div className="hidden md:flex w-[30%] min-w-[320px] max-w-[380px] h-full bg-white items-center justify-center text-sm text-[#86868B]">
+      <div className="hidden md:flex w-[30%] min-w-[320px] max-w-[380px] h-full bg-white items-center justify-center text-[13px] text-[#86868B]">
         Chưa chọn khách hàng
       </div>
     );
@@ -613,7 +613,7 @@ export function PosOrderRightColumn() {
       <div className="h-16 border-b border-[#D2D2D7] flex items-center px-3 bg-white space-x-1 shrink-0">
         <button
           onClick={() => setActiveRightTab("INFO")}
-          className={`flex-1 h-9 text-sm rounded-lg active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer font-medium border ${
+          className={`flex-1 h-9 text-[13px] rounded-lg active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer font-medium border ${
             activeRightTab === "INFO"
               ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
               : "text-[#515154] hover:bg-white border-transparent"
@@ -623,7 +623,7 @@ export function PosOrderRightColumn() {
         </button>
         <button
           onClick={() => setActiveRightTab("ORDER")}
-          className={`flex-1 h-9 text-sm rounded-lg active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer font-medium border ${
+          className={`flex-1 h-9 text-[13px] rounded-lg active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer font-medium border ${
             activeRightTab === "ORDER"
               ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
               : "text-[#515154] hover:bg-white border-transparent"
@@ -636,7 +636,7 @@ export function PosOrderRightColumn() {
       {createdOrderCode && (
         <div
           onClick={() => setViewingOrder(viewingOrder)}
-          className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium text-center cursor-pointer flex items-center justify-center space-x-1.5 transition-colors"
+          className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-medium text-center cursor-pointer flex items-center justify-center space-x-1.5 transition-colors"
           title="Bấm để mở và sửa toàn bộ thông tin chi tiết đơn hàng chuẩn Pancake"
         >
           <span>Đã tạo thành công đơn: #{createdOrderCode} (Bấm xem chi tiết)</span>
@@ -648,7 +648,7 @@ export function PosOrderRightColumn() {
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {activeRightTab === "INFO" ? (
           /* TAB 1: THÔNG TIN KHÁCH */
-          <div className="space-y-3.5 text-sm">
+          <div className="space-y-3.5 text-[13px]">
             {/* Customer Avatar & Profile Link Card */}
             <div className="p-3 bg-[#F5F5F7] border border-[#D2D2D7]/80 rounded-[18px] flex items-center space-x-3">
               <CustomerAvatar
@@ -663,7 +663,7 @@ export function PosOrderRightColumn() {
                 clickable={true}
               />
               <div className="min-w-0 flex-1 leading-tight">
-                <h4 className="font-medium text-[#1D1D1F] truncate text-sm">
+                <h4 className="font-medium text-[#1D1D1F] truncate text-[13px]">
                   {customer.name}
                 </h4>
               </div>
@@ -782,7 +782,7 @@ export function PosOrderRightColumn() {
                         title="Bấm để mở chi tiết đơn hàng"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[#1D1D1F] text-sm">#{orderCode}</span>
+                          <span className="font-medium text-[#1D1D1F] text-[13px]">#{orderCode}</span>
                           <span className="text-xs px-2 py-0.5 rounded-full bg-white border border-[#D2D2D7] text-[#424245] shrink-0">
                             {ORDER_STATUS_LABELS[o.status] || o.status}
                           </span>
@@ -793,7 +793,7 @@ export function PosOrderRightColumn() {
                         </div>
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-[#6E6E73]">Tổng tiền</span>
-                          <span className="font-semibold text-[#1D1D1F] tabular-nums">
+                          <span className="font-medium text-[#1D1D1F] tabular-nums">
                             {(o.totalAmount ?? 0).toLocaleString("vi-VN")}₫
                           </span>
                         </div>
@@ -801,7 +801,7 @@ export function PosOrderRightColumn() {
                           <div className="pt-1 border-t border-[#D2D2D7]/60 space-y-1">
                             <div className="flex items-center gap-1.5 text-xs">
                               <Truck className="w-3.5 h-3.5 text-[#0071E3] shrink-0" />
-                              <span className="font-mono font-medium text-[#1D1D1F] truncate tabular-nums" title={tracking}>
+                              <span className="font-medium text-[#1D1D1F] truncate tabular-nums" title={tracking}>
                                 {tracking}
                               </span>
                               <button
@@ -880,16 +880,16 @@ export function PosOrderRightColumn() {
 
             <button
               onClick={() => setActiveRightTab("ORDER")}
-              className="w-full h-9 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white rounded-full text-sm font-medium cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              className="w-full h-9 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white rounded-full text-[13px] font-medium cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
             >
               Chuyển sang Tạo đơn hàng
             </button>
           </div>
         ) : (
           /* TAB 2: TẠO ĐƠN HÀNG */
-          <div className="space-y-4 text-sm">
+          <div className="space-y-4 text-[13px]">
             {/* Customer Box in POS: Direct editing + Click to open detailed modal */}
-            <div className="p-3 bg-[#F5F5F7] border border-[#D2D2D7] rounded-[18px] space-y-2.5 text-sm">
+            <div className="p-3 bg-[#F5F5F7] border border-[#D2D2D7] rounded-[18px] space-y-2.5 text-[13px]">
               <div className="flex items-center justify-between">
                 <div
                   onClick={openCustomerModal}
@@ -908,7 +908,7 @@ export function PosOrderRightColumn() {
                     clickable={false}
                   />
                   <div className="min-w-0">
-                    <span className="font-semibold text-[#1D1D1F] group-hover:text-[#424245] transition-colors truncate max-w-[150px] block">
+                    <span className="text-[13px] font-medium text-[#1D1D1F] group-hover:text-[#424245] transition-colors truncate max-w-[150px] block">
                       {customer.name}
                     </span>
                     <span className="text-xs text-[#6E6E73]">Bấm để mở chi tiết</span>
@@ -918,7 +918,7 @@ export function PosOrderRightColumn() {
                 <button
                   type="button"
                   onClick={openCustomerModal}
-                  className="h-9 px-3.5 bg-white hover:bg-white border border-[#D2D2D7] rounded-full text-sm font-medium text-[#424245] cursor-pointer transition-colors shadow-none"
+                  className="h-9 px-3.5 bg-white hover:bg-white border border-[#D2D2D7] rounded-full text-[13px] font-medium text-[#424245] cursor-pointer transition-colors shadow-none"
                 >
                   Chi tiết
                 </button>
@@ -934,7 +934,7 @@ export function PosOrderRightColumn() {
                       value={customer.name}
                       onChange={(e) => updateCustomer(customer.id, { name: e.target.value })}
                       placeholder="Tên khách hàng..."
-                      className="w-full px-3 h-10 bg-white border border-[#D2D2D7] rounded-md text-sm font-medium text-[#1D1D1F] focus:outline-hidden focus:border-blue-500"
+                      className="w-full px-3 h-10 bg-white border border-[#D2D2D7] rounded-md text-[13px] font-normal text-[#1D1D1F] focus:outline-hidden focus:border-blue-500"
                     />
                   </div>
                   <div>
@@ -944,7 +944,7 @@ export function PosOrderRightColumn() {
                       value={customer.phone}
                       onChange={(e) => updateCustomer(customer.id, { phone: e.target.value })}
                       placeholder="Số điện thoại..."
-                      className="w-full px-3 h-10 bg-white border border-[#D2D2D7] rounded-md text-xs font-medium text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-blue-500"
+                      className="w-full px-3 h-10 bg-white border border-[#D2D2D7] rounded-md text-[13px] font-normal text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-blue-500"
                     />
                   </div>
                 </div>
@@ -984,7 +984,7 @@ export function PosOrderRightColumn() {
                               <div className="flex items-start space-x-1.5">
                                 <MapPin className="w-3.5 h-3.5 text-[#0071E3] shrink-0 mt-0.5" />
                                 <div className="min-w-0">
-                                  <span className="font-medium text-[#1D1D1F] text-sm block">{a.fullText}</span>
+                                  <span className="font-medium text-[#1D1D1F] text-[13px] block">{a.fullText}</span>
                                   <span className="text-xs text-[#6E6E73] block truncate">Tin nhắn: {a.snippet}</span>
                                 </div>
                               </div>
@@ -1004,7 +1004,7 @@ export function PosOrderRightColumn() {
               <select
                 value={draftOrder.warehouseId}
                 onChange={(e) => setDraftField("warehouseId", e.target.value)}
-                className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg text-sm bg-white text-[#1D1D1F] outline-hidden"
+                className="w-full h-9 px-3 border border-[#D2D2D7] rounded-lg text-[13px] bg-white text-[#1D1D1F] outline-hidden"
               >
                 {warehouses.length === 0 ? (
                   <option value="">Kho mặc định</option>
@@ -1035,7 +1035,7 @@ export function PosOrderRightColumn() {
                   <p className="text-xs font-medium text-[#6E6E73]">Chưa có sản phẩm nào trong kho</p>
                   <Link
                     href="/products"
-                    className="inline-flex items-center h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] text-white rounded-lg text-sm font-medium"
+                    className="inline-flex items-center h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] text-white rounded-lg text-[13px] font-medium"
                   >
                     Tạo sản phẩm đầu tiên
                   </Link>
@@ -1048,7 +1048,7 @@ export function PosOrderRightColumn() {
                     onChange={(e) => setProductSearch(e.target.value)}
                     onKeyDown={handleSearchKeyDown}
                     placeholder="Nhập mã SKU (VD: BH-100G) rồi nhấn Enter..."
-                    className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] focus:bg-white focus:border-zinc-400 outline-hidden font-medium transition-colors"
+                    className="w-full h-9 px-3 border border-[#D2D2D7] rounded-lg text-[13px] bg-[#F5F5F7] focus:bg-white focus:border-zinc-400 outline-hidden font-normal transition-colors"
                   />
                   {productSearch && (
                     <div className="max-h-56 overflow-y-auto border border-[#D2D2D7] rounded-lg bg-white divide-y divide-[#E8E8ED] shadow-none">
@@ -1073,20 +1073,20 @@ export function PosOrderRightColumn() {
                                 {item.displayName}
                               </p>
                               <div className="flex items-center space-x-2 mt-0.5 text-xs text-[#6E6E73]">
-                                <span className="font-mono bg-[#F5F5F7] px-1 py-0.2 rounded text-[#424245]">
+                                <span className="bg-[#F5F5F7] px-1 py-0.2 rounded text-[#424245] tabular-nums">
                                   {item.sku}
                                 </span>
                                 {item.stock !== undefined && (
-                                  <span>Tồn: <strong className="text-[#424245]">{item.stock}</strong></span>
+                                  <span>Tồn: <span className="font-medium text-[#424245] tabular-nums">{item.stock}</span></span>
                                 )}
                               </div>
                             </div>
                             <div className="text-right shrink-0">
-                              <span className="font-semibold text-[#1D1D1F] text-xs tabular-nums block">
+                              <span className="font-medium text-[#1D1D1F] text-[13px] tabular-nums block">
                                 {Number(item.price).toLocaleString("vi-VN")}₫
                               </span>
                               {idx === 0 && (
-                                <span className="text-xs text-[#424245] bg-[#F5F5F7]/60 px-1.5 py-0.5 rounded font-medium">
+                                <span className="text-[11px] text-[#424245] bg-[#F5F5F7]/60 px-1.5 py-0.5 rounded font-normal">
                                   Enter để chọn
                                 </span>
                               )}
@@ -1102,23 +1102,23 @@ export function PosOrderRightColumn() {
 
             {/* Selected Items Table with Editable Unit Price & Qty */}
             {draftOrder.items.length > 0 && (
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 text-[13px] leading-5">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-medium text-[#1D1D1F]">
+                  <label className="text-[13px] font-medium text-[#1D1D1F]">
                     Sản phẩm trong đơn ({draftOrder.items.length})
                   </label>
-                  <span className="text-xs text-[#424245] font-medium">Bấm vào ô giá để sửa</span>
+                  <span className="text-xs text-[#424245] font-normal">Bấm vào ô giá để sửa</span>
                 </div>
                 <div className="border border-[#D2D2D7] rounded-[18px] divide-y divide-[#E8E8ED] overflow-hidden bg-white shadow-none">
                   {draftOrder.items.map((it, idx) => (
-                    <div key={it.id} className="p-2.5 space-y-2 hover:bg-[#F5F5F7]/50 transition-colors">
+                    <div key={it.id} className="p-2.5 space-y-1.5 hover:bg-[#F5F5F7]/50 transition-colors">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <p className="font-medium text-[#1D1D1F] truncate text-xs">
                             {it.productName}
                           </p>
                           {it.sku && (
-                            <span className="text-xs font-mono text-[#86868B] bg-[#F5F5F7] px-1 py-0.2 rounded mt-0.5 inline-block">
+                            <span className="text-xs text-[#86868B] bg-[#F5F5F7] px-1 py-0.2 rounded mt-0.5 inline-block tabular-nums">
                               Mã: {it.sku}
                             </span>
                           )}
@@ -1127,7 +1127,7 @@ export function PosOrderRightColumn() {
                         <button
                           type="button"
                           onClick={() => removeOrderItem(idx)}
-                          className="w-9 h-9 flex items-center justify-center text-[#86868B] hover:text-rose-600 cursor-pointer transition-colors"
+                          className="w-8 h-8 flex items-center justify-center text-[#86868B] hover:text-rose-600 cursor-pointer transition-colors"
                           title="Xóa khỏi đơn"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1138,7 +1138,7 @@ export function PosOrderRightColumn() {
                       <div className="flex items-center justify-between gap-1 pt-1 border-t border-zinc-100">
                         {/* Editable Unit Price */}
                         <div className="flex items-center space-x-1">
-                          <span className="text-xs text-[#86868B] font-medium">Giá:</span>
+                          <span className="text-xs text-[#86868B] font-normal">Giá:</span>
                           <div className="relative">
                             <input
                               type="number"
@@ -1146,11 +1146,11 @@ export function PosOrderRightColumn() {
                               step="1000"
                               value={it.unitPrice}
                               onChange={(e) => updateOrderItemPrice(idx, Number(e.target.value) || 0)}
-                              className="w-20 px-1.5 py-1 border border-zinc-300 rounded text-sm font-semibold text-[#1D1D1F] bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                              className="h-8 w-20 px-1.5 border border-zinc-300 rounded text-[13px] font-medium text-[#1D1D1F] bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                               title="Bấm vào để chỉnh sửa giá tiền sản phẩm này"
                             />
                           </div>
-                          <span className="text-xs text-[#6E6E73] font-semibold">₫</span>
+                          <span className="text-xs text-[#6E6E73] font-normal">₫</span>
                         </div>
 
                         {/* Quantity Controls */}
@@ -1167,7 +1167,7 @@ export function PosOrderRightColumn() {
                             min="1"
                             value={it.quantity}
                             onChange={(e) => updateOrderItemQty(idx, Math.max(1, Number(e.target.value) || 1))}
-                            className="w-9 h-6 border border-[#D2D2D7] rounded text-center text-sm font-semibold text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-blue-500"
+                            className="w-9 h-6 border border-[#D2D2D7] rounded text-center text-[13px] font-medium text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-blue-500"
                           />
                           <button
                             type="button"
@@ -1180,7 +1180,7 @@ export function PosOrderRightColumn() {
 
                         {/* Line Total */}
                         <div className="text-right pl-1">
-                          <span className="text-xs font-semibold text-[#1D1D1F] tabular-nums">
+                          <span className="text-[13px] font-medium text-[#1D1D1F] tabular-nums">
                             {(it.unitPrice * it.quantity).toLocaleString("vi-VN")}₫
                           </span>
                         </div>
@@ -1192,7 +1192,7 @@ export function PosOrderRightColumn() {
             )}
 
             {/* Payment & Calculation */}
-            <div className="space-y-2 pt-2 border-t border-[#D2D2D7] text-sm">
+            <div className="space-y-1.5 pt-2 border-t border-[#D2D2D7] text-[13px] leading-5">
               <div className="flex justify-between text-[#6E6E73]">
                 <span>Tiền hàng:</span>
                 <span className="font-medium text-[#1D1D1F] tabular-nums">
@@ -1206,7 +1206,7 @@ export function PosOrderRightColumn() {
                   type="number"
                   value={draftOrder.shippingFee}
                   onChange={(e) => setDraftField("shippingFee", Number(e.target.value) || 0)}
-                  className="w-28 h-10 px-3 text-right border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] tabular-nums font-medium"
+                  className="w-28 h-9 px-3 text-right border border-[#D2D2D7] rounded-lg text-[13px] bg-[#F5F5F7] tabular-nums font-normal"
                 />
               </div>
 
@@ -1216,13 +1216,13 @@ export function PosOrderRightColumn() {
                   type="number"
                   value={draftOrder.discount}
                   onChange={(e) => setDraftField("discount", Number(e.target.value) || 0)}
-                  className="w-28 h-10 px-3 text-right border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] tabular-nums font-medium"
+                  className="w-28 h-9 px-3 text-right border border-[#D2D2D7] rounded-lg text-[13px] bg-[#F5F5F7] tabular-nums font-normal"
                 />
               </div>
 
               <div className="flex justify-between items-center pt-2 border-t border-[#D2D2D7] font-medium">
                 <span className="text-[#1D1D1F] font-medium">Tổng thu hộ (COD):</span>
-                <span className="text-sm font-semibold text-[#1D1D1F] tabular-nums">
+                <span className="text-[14px] font-semibold text-[#1D1D1F] tabular-nums">
                   {codAmount.toLocaleString("vi-VN")}₫
                 </span>
               </div>
@@ -1232,7 +1232,7 @@ export function PosOrderRightColumn() {
             <button
               onClick={handleCreateOrder}
               disabled={isSubmitting || draftOrder.items.length === 0}
-              className={`w-full h-10 rounded-lg text-sm font-medium active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-none ${
+              className={`w-full h-10 rounded-lg text-[13px] font-semibold active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-none ${
                 draftOrder.items.length > 0 && !isSubmitting
                   ? "bg-[#0071E3] hover:bg-[#0077ED] text-white"
                   : "bg-[#F5F5F7] text-[#86868B] cursor-not-allowed"
@@ -1252,7 +1252,7 @@ export function PosOrderRightColumn() {
             <div className="px-5 py-4 border-b border-zinc-100 flex items-center justify-between bg-[#F5F5F7]/70">
               <div className="flex items-center space-x-2">
                 <User className="w-4 h-4 text-[#424245]" />
-                <h3 className="font-semibold text-sm text-[#1D1D1F]">
+                <h3 className="font-medium text-[13px] text-[#1D1D1F]">
                   Chỉnh sửa thông tin khách hàng
                 </h3>
               </div>
@@ -1280,7 +1280,7 @@ export function PosOrderRightColumn() {
                     value={modalCustomerName}
                     onChange={(e) => setModalCustomerName(e.target.value)}
                     placeholder="Nhập họ và tên..."
-                    className="w-full pl-8 pr-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm font-medium text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    className="w-full pl-8 pr-3 h-10 bg-white border border-zinc-300 rounded-lg text-[13px] font-normal text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
               </div>
@@ -1297,7 +1297,7 @@ export function PosOrderRightColumn() {
                     value={modalCustomerPhone}
                     onChange={(e) => setModalCustomerPhone(e.target.value)}
                     placeholder="Ví dụ: 0987654321..."
-                    className="w-full pl-8 pr-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm font-medium text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    className="w-full pl-8 pr-3 h-10 bg-white border border-zinc-300 rounded-lg text-[13px] font-medium text-[#1D1D1F] tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
               </div>
@@ -1311,7 +1311,7 @@ export function PosOrderRightColumn() {
                   value={modalCustomerEmail}
                   onChange={(e) => setModalCustomerEmail(e.target.value)}
                   placeholder="vd: khach@email.com"
-                  className="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  className="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-[13px] text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 />
               </div>
 
@@ -1324,7 +1324,7 @@ export function PosOrderRightColumn() {
                     type="date"
                     value={modalCustomerDob}
                     onChange={(e) => setModalCustomerDob(e.target.value)}
-                    className="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    className="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-[13px] text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   />
                 </div>
                 <div>
@@ -1334,7 +1334,7 @@ export function PosOrderRightColumn() {
                   <select
                     value={modalCustomerGender}
                     onChange={(e) => setModalCustomerGender(e.target.value as "Nữ" | "Nam" | "Khác")}
-                    className="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    className="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-[13px] text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="Nữ">Nữ</option>
                     <option value="Nam">Nam</option>
@@ -1352,7 +1352,7 @@ export function PosOrderRightColumn() {
                   value={modalCustomerAddress}
                   onChange={(e) => setModalCustomerAddress(e.target.value)}
                   placeholder="Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố..."
-                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none leading-relaxed"
+                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-[13px] text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none leading-relaxed"
                 />
               </div>
 
@@ -1365,7 +1365,7 @@ export function PosOrderRightColumn() {
                   value={modalCustomerNotes}
                   onChange={(e) => setModalCustomerNotes(e.target.value)}
                   placeholder="Ghi chú về khách (giờ nhận hàng, dặn dò ship...)"
-                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-sm text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
+                  className="w-full p-2.5 bg-white border border-zinc-300 rounded-lg text-[13px] text-[#1D1D1F] focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
                 />
               </div>
 
@@ -1374,13 +1374,13 @@ export function PosOrderRightColumn() {
                 <button
                   type="button"
                   onClick={() => setIsCustomerModalOpen(false)}
-                  className="h-9 px-4 text-sm font-medium text-[#515154] hover:bg-[#F5F5F7] rounded-full cursor-pointer"
+                  className="h-9 px-4 text-[13px] font-medium text-[#515154] hover:bg-[#F5F5F7] rounded-full cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
-                  className="h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white text-sm font-medium rounded-full shadow-none cursor-pointer transition-all"
+                  className="h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white text-[13px] font-medium rounded-full shadow-none cursor-pointer transition-all"
                 >
                   Lưu thay đổi
                 </button>
