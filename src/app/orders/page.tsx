@@ -2110,11 +2110,12 @@ export default function OrdersPage() {
           Trang thai). Chi hien tren desktop (md+); mobile dung danh sach the
           ben duoi. */}
       <div className="flex-1 overflow-auto hidden md:block">
-        <table className="w-full border-collapse text-[13px] text-left table-fixed">
+        <table className="w-full min-w-[1322px] border-collapse text-[13px] text-left table-fixed">
           {/* Do rong cot (sua theo phan hoi 06/12 ~23:11): SDT 190px du cho
               so + huy hieu "Vietnamobile"; San pham 140px; Dia chi co dinh
-              120px (khoang 1 nua truoc day); Trang thai 164px chua pill
-              140px co dinh. Tong co dinh 1322px. */}
+              120px (khoang 1 nua truoc day); Hanh trinh 138px; Trang thai
+              176px chua pill 152px co dinh. Tong co dinh 1322px. min-w
+              giu cot khong bi nen khi khung hep, tranh pill bi cat. */}
           <colgroup>
             <col className="w-9" />
             <col className="w-[92px]" />
@@ -2123,10 +2124,10 @@ export default function OrdersPage() {
             <col className="w-[190px]" />
             <col className="w-[140px]" />
             <col className="w-[120px]" />
-            <col className="w-[150px]" />
+            <col className="w-[138px]" />
             <col className="w-[88px]" />
             <col className="w-[110px]" />
-            <col className="w-[164px]" />
+            <col className="w-[176px]" />
           </colgroup>
           {selectedOrderIds.length === 0 && (
           <TableHeader className="bg-muted sticky top-0 z-10 whitespace-nowrap">
@@ -2146,10 +2147,10 @@ export default function OrdersPage() {
               <TableHead className="h-10 w-[190px] px-2 py-0 text-xs font-medium text-muted-foreground">SĐT</TableHead>
               <TableHead className="h-10 w-[140px] px-2 py-0 text-xs font-medium text-muted-foreground">Sản phẩm</TableHead>
               <TableHead className="h-10 w-[120px] px-2 py-0 text-xs font-medium text-muted-foreground">Địa chỉ</TableHead>
-              <TableHead className="h-10 w-[150px] px-2 py-0 text-xs font-medium text-muted-foreground">Hành trình</TableHead>
+              <TableHead className="h-10 w-[138px] px-2 py-0 text-xs font-medium text-muted-foreground">Hành trình</TableHead>
               <TableHead className="h-10 w-[88px] px-2 py-0 text-xs font-medium text-muted-foreground">Thời gian</TableHead>
               <TableHead className="h-10 w-[110px] px-2 py-0 text-xs font-medium text-muted-foreground">Thẻ/Ghi chú</TableHead>
-              <TableHead className="h-10 w-[164px] px-2 py-0 text-xs font-medium text-muted-foreground">Trạng thái</TableHead>
+              <TableHead className="h-10 w-[176px] px-2 py-0 text-xs font-medium text-muted-foreground">Trạng thái</TableHead>
             </TableRow>
           </TableHeader>
           )}
@@ -2428,7 +2429,9 @@ export default function OrdersPage() {
                     </TableCell>
                     {/* Trang thai: pill NHAT (Badge variant trang thai moi) — giu
                         hinh dang cu (cao 24px, bo rounded-md) nhung RONG CO DINH
-                        140px, chu can giua, khong cat chu (sua 06/12 ~23:11).
+                        152px, chu can giua, khong cat chu. font-sans bat buoc:
+                        CSS global ep td dung JetBrains Mono, lam nhan dai
+                        "Cho chuyen hang" tran khoi pill 140px (sua 07/12).
                         Hover mo menu, bam de ghim
                         (HoverDropdownMenu): chuyen trang thai + Huy don + Xoa
                         don + Tao trung lap. Don da huy chi con Xoa don +
@@ -2442,7 +2445,7 @@ export default function OrdersPage() {
                               badgeVariants({
                                 variant: STATUS_BADGE_VARIANT[o.status] || "statusReceived",
                               }),
-                              "h-6 inline-flex w-[140px] shrink-0 cursor-pointer justify-center gap-1 rounded-md px-2 text-[13px] font-normal"
+                              "h-6 inline-flex w-[152px] shrink-0 cursor-pointer justify-center gap-1 rounded-md px-2 font-sans text-[13px] font-normal"
                             )}
                           >
                             <span className="whitespace-nowrap">
@@ -2451,7 +2454,7 @@ export default function OrdersPage() {
                             <ChevronDown className="h-3 w-3 shrink-0" />
                           </button>
                         }
-                        triggerClassName="w-[140px] shrink-0"
+                        triggerClassName="w-[152px] shrink-0"
                         align="end"
                         contentClassName="w-52"
                       >
@@ -2574,7 +2577,7 @@ export default function OrdersPage() {
                       <button
                         type="button"
                         style={{ backgroundColor: STATUS_PILL_SOLID[o.status] || "#8C8C8C" }}
-                        className="h-8 px-3.5 rounded-md text-white text-[13px] font-medium flex items-center gap-1.5"
+                        className="h-8 w-[152px] shrink-0 justify-center rounded-md px-2 font-sans text-[13px] font-medium text-white flex items-center gap-1"
                       >
                         <span>{ORDER_STATUS_LABELS[o.status] || o.status}</span>
                         <ChevronDown className="h-3.5 w-3.5" />
