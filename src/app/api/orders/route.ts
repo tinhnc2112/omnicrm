@@ -3,6 +3,7 @@ import { getOrders } from "@/lib/dataStorage";
 import { getPrisma } from "@/lib/prisma";
 import { toOrder } from "@/lib/mappers";
 import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
+import { chooseReusableNewOrder, normalizePhoneKey } from "@/lib/orderReuse";
 import { OrderStatus } from "@/types";
 
 // Danh sach truong hop le duoc phep sua qua PATCH (Chong Mass Assignment)
@@ -169,6 +170,8 @@ export async function POST(req: NextRequest) {
       pageId,
       pageName,
       tags,
+      reuseOpenNewOrder,
+      orderSource,
     } = body;
 
     // Dia chi co cau truc tu picker (submitCreateOrder gui kem chuoi
@@ -289,11 +292,9 @@ export async function POST(req: NextRequest) {
     // Khach: dung khach co san neu co, khong thi tao placeholder (de don
     // khong tro toi customerId khong ton tai — FK Order.customerId).
     const finalCustomerId = customerId || `cust_${Date.now()}`;
-    const [finalWarehouseId, channelRow, existingCustomer, allCodes] = await Promise.all([
+    const [finalWarehouseId, channelRow] = await Promise.all([
       resolveWarehouse,
       resolveChannel,
-      prisma.customer.findUnique({ where: { id: finalCustomerId } }),
-      prisma.order.findMany({ select: { code: true } }),
     ]);
     if (!finalWarehouseId) {
       return NextResponse.json({ error: "Chưa có kho hàng nào." }, { status: 400 });
@@ -306,9 +307,44 @@ export async function POST(req: NextRequest) {
     }
     const finalChannelId = channelRow.id;
 
-    if (!existingCustomer) {
-      await prisma.customer.create({
-        data: {
+    const custAddrData: any = {};
+    if (addrProvince) custAddrData.province = addrProvince;
+    if (addrDistrict) custAddrData.district = addrDistrict;
+    if (addrWard) custAddrData.ward = addrWard;
+    if (addrDetail) custAddrData.detailAddress = addrDetail;
+    if (customerAddress && customerAddress.trim()) custAddrData.fullAddress = customerAddress.trim();
+
+    const orderItemCreateData = orderItems.map((it: any) => ({
+      id: it.id || undefined,
+      productId: it.productId,
+      variantId: it.variantId || null,
+      productName: it.productName || "",
+      sku: it.sku || "",
+      quantity: Math.max(1, Number(it.quantity) || 1),
+      unitPrice: Number(it.unitPrice ?? it.price ?? 0) || 0,
+      discount: Number(it.discount) || 0,
+      totalPrice:
+        (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
+      weightGrams: Number(it.weightGrams) || 0,
+    }));
+    const shouldReuseOpenNewOrder = reuseOpenNewOrder === true;
+    const safeOrderSource =
+      typeof orderSource === "string" && /^[a-z0-9_-]{1,40}$/i.test(orderSource)
+        ? orderSource
+        : "api";
+
+    // Tao/cap nhat don + tru kho trong 1 transaction. Khoa tu van theo
+    // khach/SDT de 2 request dong thoi tu hoi thoai khong cung tao trung;
+    // khoa rieng cho ma don de 2 don moi khac khach khong trung code.
+    const result = await prisma.$transaction(async (tx: any) => {
+      const reuseLockKey = shouldReuseOpenNewOrder
+        ? `omnicrm:order-reuse:${normalizePhoneKey(customerPhone) || finalCustomerId}`
+        : `omnicrm:order-create:${finalCustomerId}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${reuseLockKey}))`;
+
+      await tx.customer.upsert({
+        where: { id: finalCustomerId },
+        create: {
           id: finalCustomerId,
           name: finalCustomerName,
           phone: customerPhone ? customerPhone.trim() : null,
@@ -323,38 +359,79 @@ export async function POST(req: NextRequest) {
           returnRate: 0,
           isBlacklisted: false,
         },
+        update: custAddrData,
       });
-    } else {
-      // Khach da co: chi cap nhat cac phan dia chi gui len khac rong.
-      const custAddrData: any = {};
-      if (addrProvince) custAddrData.province = addrProvince;
-      if (addrDistrict) custAddrData.district = addrDistrict;
-      if (addrWard) custAddrData.ward = addrWard;
-      if (addrDetail) custAddrData.detailAddress = addrDetail;
-      if (customerAddress && customerAddress.trim()) custAddrData.fullAddress = customerAddress.trim();
-      if (Object.keys(custAddrData).length > 0) {
-        await prisma.customer.update({ where: { id: finalCustomerId }, data: custAddrData });
+
+      // Chi duong hoi thoai/POS/modal moi gui reuseOpenNewOrder. Server
+      // tu tim don NEW trong DB nen frontend stale/chua tai orders cung
+      // khong sinh don trung. Tao tay o tab Don hang va nhan ban don
+      // khong gui co nay nen van tao don moi nhu truoc.
+      if (shouldReuseOpenNewOrder) {
+        const candidates = await tx.order.findMany({
+          where: { status: "NEW" },
+          include: { items: true },
+          orderBy: { createdAt: "desc" },
+        });
+        const target = chooseReusableNewOrder(candidates, finalCustomerId, customerPhone);
+        if (target) {
+          if (target.items.length > 0) {
+            await restoreInventoryTx(tx, target.items, target.warehouseId);
+          }
+          await tx.orderItem.deleteMany({ where: { orderId: target.id } });
+          const mergedTags = Array.from(
+            new Set([
+              ...(Array.isArray(target.tags) ? target.tags : []),
+              ...(Array.isArray(tags)
+                ? tags.map((t: any) => String(t).trim()).filter(Boolean)
+                : []),
+            ])
+          );
+          const updated = await tx.order.update({
+            where: { id: target.id },
+            data: {
+              warehouseId: finalWarehouseId,
+              paymentMethod: paymentMethod === "BANK_TRANSFER" ? "BANK_TRANSFER" : "COD",
+              subtotal: totalAmount,
+              shippingFee: ship,
+              discount: disc,
+              totalAmount,
+              codAmount,
+              customerName: finalCustomerName,
+              customerPhone: customerPhone ? customerPhone.trim() : target.customerPhone,
+              shippingProvince: addrProvince || target.shippingProvince,
+              shippingDistrict: addrDistrict || target.shippingDistrict,
+              shippingWard: addrWard || target.shippingWard,
+              shippingAddress: addrDetail || target.shippingAddress,
+              fullAddress: customerAddress?.trim() ? customerAddress.trim() : target.fullAddress,
+              internalNote: internalNote?.trim() ? internalNote : target.internalNote,
+              printNote: printNote?.trim() ? printNote : target.printNote,
+              carrierProvider: carrierProvider || target.carrierProvider,
+              tags: mergedTags,
+              pageId: rawPageId || target.pageId,
+              pageName: rawPageId ? finalPageName : target.pageName,
+              customerAddress: customerAddress?.trim()
+                ? customerAddress.trim()
+                : target.customerAddress,
+              items: { create: orderItemCreateData },
+            },
+            include: { items: true, customer: true, channel: true, warehouse: true },
+          });
+          await deductInventoryTx(tx, orderItems, finalWarehouseId);
+          return { order: updated, reusedExistingOrder: true };
+        }
       }
-    }
 
-    // Ma don chay tu 0001: lay so lon nhat hien co trong DB.
-    // Giu nguyen quet het code (khong doi sang findFirst orderBy code
-    // desc): code co the khong phai so (code cu xu ly ve 0 o duoi) va
-    // code vuot 9999 thanh 5 ky tu thi max theo thu tu chuoi se sai
-    // ("9999" > "10000" theo chuoi) — chi chuyen doc nay vao Promise.all
-    // o tren thay vi await rieng.
-    let maxNum = 0;
-    for (const r of allCodes) {
-      const n = /^\d+$/.test(r.code || "") ? parseInt(r.code, 10) : 0;
-      if (n > maxNum) maxNum = n;
-    }
-    const orderCode = String(maxNum + 1).padStart(4, "0");
-
-    // Tao don + tru kho trong 1 transaction.
-    const created = await prisma.$transaction(async (tx: any) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"omnicrm:order-code"}))`;
+      const allCodes = await tx.order.findMany({ select: { code: true } });
+      let maxNum = 0;
+      for (const r of allCodes) {
+        const n = /^\d+$/.test(r.code || "") ? parseInt(r.code, 10) : 0;
+        if (n > maxNum) maxNum = n;
+      }
+      const orderCode = String(maxNum + 1).padStart(4, "0");
       const order = await tx.order.create({
         data: {
-          id: `order_${Date.now()}`,
+          id: `order_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           code: orderCode,
           customerId: finalCustomerId,
           channelId: finalChannelId,
@@ -378,37 +455,28 @@ export async function POST(req: NextRequest) {
           fullAddress: customerAddress ? customerAddress.trim() : "",
           internalNote: internalNote || null,
           printNote: printNote || null,
-          // Don moi chua day DVVC thi KHONG gan hang mac dinh nua (truoc
-          // day mac dinh GHN nen moi lan luu don deu hien GHN). Hang VC
-          // chi duoc gan khi day don (bulkPushToCarrier / tao van don SPX).
           carrierProvider: carrierProvider || null,
           tags: Array.isArray(tags) ? tags.map((t: any) => String(t).trim()).filter(Boolean) : [],
           pageId: rawPageId || null,
           pageName: finalPageName,
           customerAddress: customerAddress ? customerAddress.trim() : null,
-          items: {
-            create: orderItems.map((it: any) => ({
-              id: it.id || undefined,
-              productId: it.productId,
-              variantId: it.variantId || null,
-              productName: it.productName || "",
-              sku: it.sku || "",
-              quantity: Math.max(1, Number(it.quantity) || 1),
-              unitPrice: Number(it.unitPrice ?? it.price ?? 0) || 0,
-              discount: Number(it.discount) || 0,
-              totalPrice:
-                (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
-              weightGrams: Number(it.weightGrams) || 0,
-            })),
-          },
+          items: { create: orderItemCreateData },
         },
         include: { items: true, customer: true, channel: true, warehouse: true },
       });
       await deductInventoryTx(tx, orderItems, finalWarehouseId);
-      return order;
+      return { order, reusedExistingOrder: false };
     }, ORDER_TX_OPTS);
 
-    return NextResponse.json({ success: true, data: toOrder(created) });
+    console.log(
+      `[orders] ${result.reusedExistingOrder ? "reuse-open-new" : "create-new"} code=${result.order.code} source=${safeOrderSource}`
+    );
+    return NextResponse.json({
+      success: true,
+      data: toOrder(result.order),
+      created: !result.reusedExistingOrder,
+      reusedExistingOrder: result.reusedExistingOrder,
+    });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
@@ -540,6 +608,16 @@ export async function PATCH(req: NextRequest) {
         // items: thay toan bo chi tiet don (chi khi body gui items).
         // 1 createMany thay cho 1 create / dong.
         if (Array.isArray(patch.items)) {
+          // Thay mon phai hoan kho mon cu + tru kho mon moi. Truoc day
+          // PATCH chi thay order_items nen don tu tao trong (chua tru
+          // kho) khi POS ghi mon len thi ton kho khong giam. Neu trang
+          // thai cuoi la huy/hoan thi nhanh doi trang thai o tren da
+          // hoan kho, khong dieu chinh them de tranh hoan 2 lan.
+          const finalStatus = newStatus || oldStatus;
+          const shouldAdjustItemInventory = !CANCELLED_OR_RETURNED.has(finalStatus);
+          if (shouldAdjustItemInventory && o.items.length > 0) {
+            await restoreInventoryTx(tx, o.items, o.warehouseId);
+          }
           await tx.orderItem.deleteMany({ where: { orderId: o.id } });
           if (patch.items.length > 0) {
             await tx.orderItem.createMany({
@@ -569,6 +647,9 @@ export async function PATCH(req: NextRequest) {
           const disc = patch.discount !== undefined ? Number(patch.discount) || 0 : Number(o.discount) || 0;
           data.totalAmount = Math.max(0, itemsTotal + shipFee - disc);
           data.codAmount = data.totalAmount;
+          if (shouldAdjustItemInventory && patch.items.length > 0) {
+            await deductInventoryTx(tx, patch.items, patch.warehouseId || o.warehouseId);
+          }
         }
         if (Object.keys(data).length > 0) {
           await tx.order.update({ where: { id: o.id }, data });

@@ -255,8 +255,21 @@ export function ChatMiddleColumn({
   // he thong tu tao khi khach gui SDT, chua co mon) thi mo don do ra de
   // them mon — khong tao don moi gay trung don o tab Don hang. Chi don
   // NEW moi tinh; don da day van chuyen thi tao moi nhu cu.
-  const handleCreateOrderFromConversation = () => {
-    const openOrder = (customerOrders || []).find((o) => o.status === "NEW");
+  const handleCreateOrderFromConversation = async () => {
+    // Tai lai orders ngay truoc khi mo modal: don tu tao co the vua sinh
+    // phia server sau khi danh sach tren may da cu. Neu van sot, server
+    // tu cap nhat don NEW khi modal luu thay vi tao trung.
+    await fetchOrders();
+    const freshCustomerOrders = (useCrmStore.getState().orders || [])
+      .filter((o) => {
+        if (activeCustomer?.id && o.customerId === activeCustomer.id) return true;
+        const phone = normPhone(activeCustomer?.phone);
+        return !!phone && normPhone(o.customerPhone) === phone;
+      })
+      .sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+    const openOrder = freshCustomerOrders.find((o) => o.status === "NEW");
     if (openOrder) {
       setViewingOrder(openOrder);
       return;
@@ -264,18 +277,14 @@ export function ChatMiddleColumn({
     setIsCreateOrderOpen(true);
   };
 
-  // Chi tai don khi mo menu hanh dong (khong tai them moi lan mo chat).
+  // Mo menu hanh dong thi tai lai don moi nhat; khong dung danh sach cu
+  // tu dau phien de tranh bo sot don tu tao vua sinh phia server.
   useEffect(() => {
     if (!isActionDrawerOpen) return;
-    if (ordersFetchedRef.current) return;
-    if ((orders || []).length > 0) {
-      ordersFetchedRef.current = true;
-      return;
-    }
     ordersFetchedRef.current = true;
     setOrdersLoading(true);
     fetchOrders().finally(() => setOrdersLoading(false));
-  }, [isActionDrawerOpen, orders, fetchOrders]);
+  }, [isActionDrawerOpen, fetchOrders]);
 
   // Tim kiem trong hoi thoai (menu hanh dong > Tim kiem): loc tin chua
   // tu khoa, nut len/xuong nhay toi tung ket qua + to sang bong bong.

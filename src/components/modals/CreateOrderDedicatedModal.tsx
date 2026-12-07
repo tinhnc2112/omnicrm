@@ -72,6 +72,7 @@ export function CreateOrderDedicatedModal({
   const [addr, setAddr] = useState<AddressPickerValue>(EMPTY_ADDRESS);
   const [searchProduct, setSearchProduct] = useState("");
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // ---------- Trang thai rieng cho giao dien mobile kieu Pancake ----------
   // Picker san pham mo san khi mo modal (03/12: mac dinh dong lam user
@@ -130,6 +131,7 @@ export function CreateOrderDedicatedModal({
   ];
 
   const handleCreate = async () => {
+    if (isSubmitting) return;
     if (!customerName.trim() && !customerPhone.trim()) {
       alert("Vui lòng nhập tên khách hàng hoặc số điện thoại");
       return;
@@ -162,14 +164,19 @@ export function CreateOrderDedicatedModal({
       detail: da,
     });
     if (fa) override.fullAddress = fa;
-    const res = await submitCreateOrder(override);
-    if (res) {
-      setCreatedOrder(res);
-      if (onOrderCreated) onOrderCreated(res);
-      setTimeout(() => {
-        setCreatedOrder(null);
-        onClose();
-      }, 1500);
+    setIsSubmitting(true);
+    try {
+      const res = await submitCreateOrder(override);
+      if (res) {
+        setCreatedOrder(res);
+        if (onOrderCreated) onOrderCreated(res);
+        setTimeout(() => {
+          setCreatedOrder(null);
+          onClose();
+        }, 1500);
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -210,7 +217,11 @@ export function CreateOrderDedicatedModal({
         {createdOrder && (
           <div className="bg-emerald-600 text-white px-4 py-2 text-[13px] font-medium flex items-center space-x-2 animate-in slide-in-from-top">
             <CheckCircle2 className="w-4 h-4 text-emerald-200" />
-            <span>Tạo thành công đơn {createdOrder.code}!</span>
+            <span>
+              {(createdOrder as any).reusedExistingOrder
+                ? `Đã cập nhật đơn có sẵn ${createdOrder.code}!`
+                : `Tạo thành công đơn ${createdOrder.code}!`}
+            </span>
           </div>
         )}
 
@@ -618,9 +629,10 @@ export function CreateOrderDedicatedModal({
             <button
               type="button"
               onClick={handleCreate}
-              className="h-12 w-full rounded-xl bg-[#2563EB] text-[14px] font-semibold text-white"
+              disabled={isSubmitting}
+              className="h-12 w-full rounded-xl bg-[#2563EB] text-[14px] font-semibold text-white disabled:opacity-60"
             >
-              Lưu
+              {isSubmitting ? "Đang lưu..." : "Lưu"}
             </button>
           </div>
         </div>
@@ -953,10 +965,11 @@ export function CreateOrderDedicatedModal({
           <div className="flex items-center space-x-2.5">
             <button
               onClick={handleCreate}
-              className="h-11 md:h-9 px-4 text-[13px] font-medium text-white bg-[#0071E3] hover:bg-[#0077ED] rounded-full shadow-none flex items-center space-x-2 cursor-pointer"
+              disabled={isSubmitting}
+              className="h-11 md:h-9 px-4 text-[13px] font-medium text-white bg-[#0071E3] hover:bg-[#0077ED] rounded-full shadow-none flex items-center space-x-2 cursor-pointer disabled:opacity-60"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>TẠO ĐƠN</span>
+              <span>{isSubmitting ? "ĐANG LƯU" : "TẠO ĐƠN"}</span>
             </button>
           </div>
         </div>

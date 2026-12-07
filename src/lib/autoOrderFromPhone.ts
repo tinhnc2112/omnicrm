@@ -80,115 +80,143 @@ export async function maybeCreateOrderFromPhone(
     if (!phone) return { created: false, reason: "invalid-phone" };
 
     const prisma = getPrisma();
-
-    // 2. Chong trung: khach (hoac SDT) da co don mo thi thoi.
-    const openOrders = await prisma.order.findMany({
-      where: { status: { notIn: [...AUTO_ORDER_CLOSED_STATUSES] } },
-      select: { id: true, code: true, customerId: true, customerPhone: true },
-    });
-    const clash = openOrders.find(
-      (o) =>
-        o.customerId === input.customerId ||
-        (o.customerPhone ? normalizeVietnamesePhone(o.customerPhone) === phone : false)
-    );
-    if (clash) {
-      return { created: false, reason: "has-open-order", existingOrderCode: clash.code };
-    }
-
-    // 3. Kenh: chi dung kenh da co trong Neon (giong POST /api/orders ban
-    // moi — khong tu tao kenh placeholder). Facebook: uu tien fb_<pageId>,
-    // roi Trang dang ket noi (isCombined truoc). Zalo: "zalo-personal".
-    let channelRow = null as any;
-    const requestedChannelId =
-      input.channelId || (input.pageId ? `fb_${input.pageId}` : "");
-    if (requestedChannelId) {
-      channelRow = await prisma.channel.findUnique({ where: { id: requestedChannelId } });
-      if (channelRow && !channelRow.isConnected) channelRow = null;
-    }
-    if (!channelRow) {
-      if (input.source === "zalo") {
-        channelRow = await prisma.channel.findFirst({
-          where: { type: "ZALO_PERSONAL", isConnected: true },
-          orderBy: { createdAt: "asc" },
-        });
-      } else {
-        channelRow = await prisma.channel.findFirst({
-          where: { type: "FACEBOOK_PAGE", isConnected: true },
-          orderBy: [{ isCombined: "desc" }, { createdAt: "asc" }],
-        });
-      }
-    }
-    if (!channelRow) return { created: false, reason: "no-channel" };
-
-    // 4. Kho mac dinh (don khong co san pham nen khong tru ton kho).
-    let warehouse = await prisma.warehouse.findFirst({ where: { isDefault: true } });
-    if (!warehouse) warehouse = await prisma.warehouse.findFirst();
-    if (!warehouse) return { created: false, reason: "no-warehouse" };
-
-    // 5. Ma don chay tu 0001 (giong POST /api/orders).
-    const allCodes = await prisma.order.findMany({ select: { code: true } });
-    let maxNum = 0;
-    for (const r of allCodes) {
-      const n = /^\d+$/.test(r.code || "") ? parseInt(r.code, 10) : 0;
-      if (n > maxNum) maxNum = n;
-    }
-    const orderCode = String(maxNum + 1).padStart(4, "0");
     const customerName = (input.customerName || "").trim() || "Khách Facebook";
-
-    // Gio dat hang = gio khach gui SDT (de doi chieu voi tin nhan), khong
-    // phai gio he thong tao don. msgMs da hop le o buoc 1 (khong NaN,
-    // trong 48 gio); neu nam o tuong lai (lech dong ho) thi kep ve gio
-    // hien tai.
     const orderCreatedAt = new Date(Math.min(msgMs, now));
 
-    const created = await prisma.order.create({
-      data: {
-        id: `order_${Date.now()}`,
-        code: orderCode,
-        createdAt: orderCreatedAt,
-        customerId: input.customerId,
-        channelId: channelRow.id,
-        warehouseId: warehouse.id,
-        assignedSaleName: "Sale Trực Tuyến",
-        status: "NEW",
-        paymentMethod: "COD",
-        isFreeShipping: false,
-        isPaid: false,
-        subtotal: 0,
-        shippingFee: 0,
-        discount: 0,
-        totalAmount: 0,
-        codAmount: 0,
-        customerName,
-        customerPhone: phone,
-        shippingProvince: "",
-        shippingDistrict: "",
-        shippingWard: "",
-        shippingAddress: "",
-        fullAddress: "",
-        internalNote: input.internalNote || "Tự tạo khi khách gửi SĐT trong chat",
-        printNote: null,
-        carrierProvider: null,
-        tags: [],
-        pageId: input.pageId || null,
-        pageName:
-          input.pageName || (input.source === "zalo" ? "Zalo cá nhân" : "Fanpage Facebook"),
-        customerAddress: null,
-      },
-    });
+    // Khoa theo SDT + khoa ma don trong cung transaction: sync, webhook
+    // va reconcile chay dong thoi khong the cung thay "chua co don" roi
+    // tao 2 don/trung ma. Day la lop chong trung phia server, khong phu
+    // thuoc frontend hay thu tu chay cua cac tac vu nen.
+    const txResult = await prisma.$transaction(async (tx: any) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`omnicrm:auto-order:${phone}`}))`;
 
-    // Danh dau hoi thoai da co don (hien huy hieu o danh sach Hoi thoai).
-    if (input.conversationId) {
-      await prisma.conversation.updateMany({
-        where: { id: input.conversationId },
-        data: { hasOrder: true },
+      const openOrders = await tx.order.findMany({
+        where: { status: { notIn: [...AUTO_ORDER_CLOSED_STATUSES] } },
+        select: { id: true, code: true, customerId: true, customerPhone: true },
       });
-    }
+      const clash = openOrders.find(
+        (o: any) =>
+          o.customerId === input.customerId ||
+          (o.customerPhone ? normalizeVietnamesePhone(o.customerPhone) === phone : false)
+      );
+      if (clash) {
+        return {
+          created: false,
+          reason: "has-open-order",
+          existingOrderCode: clash.code,
+        } as AutoOrderResult;
+      }
 
-    console.log(
-      `[auto-order] da tao don ${orderCode} cho khach ${input.customerId} (${phone}) tu ${input.source}`
-    );
-    return { created: true, orderId: created.id, orderCode, phone };
+      let channelRow = null as any;
+      const requestedChannelId =
+        input.channelId || (input.pageId ? `fb_${input.pageId}` : "");
+      if (requestedChannelId) {
+        channelRow = await tx.channel.findUnique({ where: { id: requestedChannelId } });
+        if (channelRow && !channelRow.isConnected) channelRow = null;
+      }
+      if (!channelRow) {
+        if (input.source === "zalo") {
+          channelRow = await tx.channel.findFirst({
+            where: { type: "ZALO_PERSONAL", isConnected: true },
+            orderBy: { createdAt: "asc" },
+          });
+        } else {
+          channelRow = await tx.channel.findFirst({
+            where: { type: "FACEBOOK_PAGE", isConnected: true },
+            orderBy: [{ isCombined: "desc" }, { createdAt: "asc" }],
+          });
+        }
+      }
+      if (!channelRow) return { created: false, reason: "no-channel" } as AutoOrderResult;
+
+      let warehouse = await tx.warehouse.findFirst({ where: { isDefault: true } });
+      if (!warehouse) warehouse = await tx.warehouse.findFirst();
+      if (!warehouse) return { created: false, reason: "no-warehouse" } as AutoOrderResult;
+
+      await tx.customer.upsert({
+        where: { id: input.customerId },
+        create: {
+          id: input.customerId,
+          name: customerName,
+          phone,
+          carrier: "Khác",
+          avatar: "",
+          province: "",
+          district: "",
+          ward: "",
+          detailAddress: "",
+          fullAddress: null,
+          totalOrders: 0,
+          totalSpent: 0,
+          returnRate: 0,
+          isBlacklisted: false,
+        },
+        update: {},
+      });
+
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"omnicrm:order-code"}))`;
+      const allCodes = await tx.order.findMany({ select: { code: true } });
+      let maxNum = 0;
+      for (const r of allCodes) {
+        const n = /^\d+$/.test(r.code || "") ? parseInt(r.code, 10) : 0;
+        if (n > maxNum) maxNum = n;
+      }
+      const orderCode = String(maxNum + 1).padStart(4, "0");
+      const created = await tx.order.create({
+        data: {
+          id: `order_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          code: orderCode,
+          createdAt: orderCreatedAt,
+          customerId: input.customerId,
+          channelId: channelRow.id,
+          warehouseId: warehouse.id,
+          assignedSaleName: "Sale Trực Tuyến",
+          status: "NEW",
+          paymentMethod: "COD",
+          isFreeShipping: false,
+          isPaid: false,
+          subtotal: 0,
+          shippingFee: 0,
+          discount: 0,
+          totalAmount: 0,
+          codAmount: 0,
+          customerName,
+          customerPhone: phone,
+          shippingProvince: "",
+          shippingDistrict: "",
+          shippingWard: "",
+          shippingAddress: "",
+          fullAddress: "",
+          internalNote: input.internalNote || "Tự tạo khi khách gửi SĐT trong chat",
+          printNote: null,
+          carrierProvider: null,
+          tags: [],
+          pageId: input.pageId || null,
+          pageName:
+            input.pageName || (input.source === "zalo" ? "Zalo cá nhân" : "Fanpage Facebook"),
+          customerAddress: null,
+        },
+      });
+      if (input.conversationId) {
+        await tx.conversation.updateMany({
+          where: { id: input.conversationId },
+          data: { hasOrder: true },
+        });
+      }
+      return {
+        created: true,
+        orderId: created.id,
+        orderCode,
+        phone,
+      } as AutoOrderResult;
+    }, { maxWait: 15000, timeout: 60000 });
+
+    if (txResult.created) {
+      console.log(
+        `[auto-order] da tao don ${txResult.orderCode} cho khach ${input.customerId} tu ${input.source}`
+      );
+    }
+    return txResult;
   } catch (err) {
     console.error("[auto-order] loi:", err);
     return { created: false, reason: "error" };
@@ -268,6 +296,7 @@ export interface ReconcileResult {
   created: number;
   skipped: number;
   createdOrders: { orderCode: string; customerId: string }[];
+  scannedTruncated?: boolean;
 }
 
 export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
@@ -283,14 +312,40 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
     const since = new Date(Date.now() - AUTO_ORDER_RECENT_WINDOW_MS);
 
     // 1. Tin KHACH trong 48 gio qua (cu nhat truoc — tin SDT dau tien
-    // cua moi khach se la tin tao don, giong hanh vi hook).
-    const rows = await prisma.message.findMany({
-      where: { senderType: "CUSTOMER", createdAt: { gte: since } },
-      select: { id: true, conversationId: true, content: true, createdAt: true },
-      orderBy: { createdAt: "asc" },
-      take: 1000,
-    });
+    // cua moi khach se la tin tao don, giong hanh vi hook). Phan trang
+    // theo (createdAt,id) thay vi take 1000 co dinh: qua 1000 tin thi
+    // ban cu bo sot toan bo tin moi nhat o cuoi cua so.
+    const rows: any[] = [];
+    let cursor: { createdAt: Date; id: string } | null = null;
+    while (rows.length < 10000) {
+      const batch = await prisma.message.findMany({
+        where: {
+          senderType: "CUSTOMER",
+          createdAt: { gte: since },
+          ...(cursor
+            ? {
+                OR: [
+                  { createdAt: { gt: cursor.createdAt } },
+                  { createdAt: cursor.createdAt, id: { gt: cursor.id } },
+                ],
+              }
+            : {}),
+        },
+        select: { id: true, conversationId: true, content: true, createdAt: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        take: 1000,
+      });
+      if (batch.length === 0) break;
+      rows.push(...batch);
+      const last = batch[batch.length - 1];
+      cursor = { createdAt: last.createdAt, id: last.id };
+      if (batch.length < 1000) break;
+    }
     result.scanned = rows.length;
+    result.scannedTruncated = rows.length >= 10000;
+    if (result.scannedTruncated) {
+      console.error("[sync-health] STALE reconcile cham tran 10000 tin/48h");
+    }
     if (rows.length === 0) return result;
 
     // 2. Hoi thoai -> khach + kenh; khach -> ten; kenh -> loai (Facebook/Zalo).

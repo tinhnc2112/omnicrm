@@ -1,28 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { reconcileMissingAutoOrders } from "@/lib/autoOrderFromPhone";
-import { fastSyncLatestConversations } from "@/lib/realConversationsStore";
+import {
+  fastSyncLatestConversationsDetailed,
+  syncCommentsFromMeta,
+} from "@/lib/realConversationsStore";
+import { pullWorkerMessages } from "@/lib/fbWebhookPull";
+import { getPrisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 /**
  * GET /api/cron/reconcile-auto-orders
  *
- * Quet lai tin khach 48h qua co SDT ma chua co don mo -> tao don bu
- * (luoi an toan cho tu tao don). Goi boi Vercel Cron (hang ngay, xem
- * vercel.json) va co the goi tay de kiem tra.
+ * Luoi tu kiem soat doc lap voi viec mo app:
+ * 1) Keo D1 webhook backup.
+ * 2) Dong bo hoi thoai Graph theo watermark, lap toi da 3 vong 40s de
+ *    bat kip moc cu neu ton dong.
+ * 3) Dong bo binh luan ca 2 Trang (bai thuong + bai an; bai ads khi da
+ *    cau hinh ads_read).
+ * 4) Quet lai SDT 48h va tao don bu chong trung.
  *
- * Tu 05/12 (vu Dieu Tram): truoc khi quet bu, chay dong bo hoi thoai
- * theo moc thoi gian (fastSyncLatestConversations) de keo tin moi tu
- * Graph ve kho — vi dong bo tu dong o route conversations chi chay khi
- * frontend mo app (poll), nen neu anh khong mo app thi tin moi khong
- * ve kho du webhook day thang co chay. Cron nay chay phia server nen
- * khong phu thuoc viec anh mo app; dong bo xong moi quet bu tao don.
- * Dong bo loi thi van quet bu tren du lieu hien co (khong hong cron).
- *
- * Xac thuc: neu dat CRON_SECRET tren Vercel thi request phai co
- * Authorization: Bearer <CRON_SECRET> hoac user-agent cua Vercel Cron;
- * neu chua dat CRON_SECRET thi chap nhan va ghi canh bao (uu tien do
- * tin cay — endpoint chi tao don ma hook dang le da tao).
+ * Cloudflare Worker goi endpoint nay moi 5 phut bang scheduled handler;
+ * Vercel Cron daily la lop du phong. Neu watermark/binh luan chua bat
+ * kip, response ok=false + log [sync-health] STALE de khong im lang bo
+ * sot khach.
  */
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -38,17 +40,97 @@ export async function GET(req: NextRequest) {
       "[cron reconcile-auto-orders] CRON_SECRET chua cau hinh — chap nhan request, nen dat CRON_SECRET tren Vercel."
     );
   }
+
+  const startedAt = Date.now();
   try {
-    // Dong bo tin moi tu Graph truoc (luoi an toan phia server, xem ghi
-    // chu o tren): keo moi hoi thoai co tin moi ke tu lan truoc ve kho.
-    // Loi dong bo thi van quet bu tren du lieu hien co.
-    try {
-      await fastSyncLatestConversations();
-    } catch (syncErr) {
-      console.warn("[cron reconcile-auto-orders] dong bo truoc khi quet loi:", syncErr);
+    const workerPull = await pullWorkerMessages().catch((err) => {
+      console.warn("[cron reconcile-auto-orders] keo D1 loi:", err);
+      return { pulled: 0, added: 0, skipped: true };
+    });
+
+    const conversationRounds = [];
+    for (let round = 0; round < 3; round++) {
+      const sync = await fastSyncLatestConversationsDetailed();
+      conversationRounds.push(sync);
+      const allReached =
+        sync.pages.length > 0 &&
+        sync.pages.every((page) => page.reachedWatermark && !page.error);
+      if (allReached || !sync.leaseHeld || Date.now() - startedAt > 150000) break;
     }
-    const result = await reconcileMissingAutoOrders();
-    return NextResponse.json({ ok: true, ...result });
+    const lastConversationSync = conversationRounds[conversationRounds.length - 1];
+    const conversationsCaughtUp =
+      !!lastConversationSync &&
+      lastConversationSync.pages.length > 0 &&
+      lastConversationSync.pages.every((page) => page.reachedWatermark && !page.error);
+
+    const comments = await syncCommentsFromMeta(true);
+    const commentsCaughtUp = !comments.error && comments.pages.every((page) => !page.error);
+    const reconcile = await reconcileMissingAutoOrders();
+    const caughtUp = conversationsCaughtUp && commentsCaughtUp && !reconcile.scannedTruncated;
+
+    // Tom tat don hom nay theo gio Viet Nam (chi ma/gio/trang thai/nguon,
+    // khong ten/SDT) de doi chieu nhanh va phat hien lech so don.
+    const nowVn = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const todayStartUtc = new Date(
+      Date.UTC(nowVn.getUTCFullYear(), nowVn.getUTCMonth(), nowVn.getUTCDate()) -
+        7 * 60 * 60 * 1000
+    );
+    const todayOrders = await getPrisma().order.findMany({
+      where: { createdAt: { gte: todayStartUtc } },
+      select: {
+        code: true,
+        status: true,
+        createdAt: true,
+        channelId: true,
+        internalNote: true,
+        items: { select: { id: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    const orderSummary = {
+      dateVN: nowVn.toISOString().slice(0, 10),
+      count: todayOrders.length,
+      orders: todayOrders.map((order: any) => ({
+        code: order.code,
+        status: order.status,
+        createdAt: order.createdAt.toISOString(),
+        channelId: order.channelId,
+        itemCount: order.items.length,
+        source: String(order.internalNote || "").startsWith("Tự tạo")
+          ? "auto"
+          : "manual-or-updated",
+      })),
+    };
+
+    if (!caughtUp) {
+      console.error(
+        "[sync-health] STALE sau cron:",
+        JSON.stringify({
+          conversationsCaughtUp,
+          commentsCaughtUp,
+          reconcileTruncated: !!reconcile.scannedTruncated,
+          pages: lastConversationSync?.pages,
+          commentPages: comments.pages,
+        })
+      );
+    } else {
+      console.log(
+        `[sync-health] OK caught-up rounds=${conversationRounds.length} comments=${comments.comments} reconcileCreated=${reconcile.created} todayOrders=${orderSummary.count}`
+      );
+    }
+
+    return NextResponse.json({
+      ok: caughtUp,
+      caughtUp,
+      durationMs: Date.now() - startedAt,
+      workerPull,
+      conversationRounds,
+      conversationsCaughtUp,
+      comments,
+      commentsCaughtUp,
+      ...reconcile,
+      orderSummary,
+    });
   } catch (err) {
     console.error("[cron reconcile-auto-orders] loi:", err);
     return NextResponse.json({ ok: false, error: "internal" }, { status: 500 });

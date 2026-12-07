@@ -11,7 +11,7 @@ import {
 // Regex chuẩn nhận diện số điện thoại Việt Nam (10 chữ số)
 // Hỗ trợ dấu cách, dấu chấm, dấu gạch nối, tiền tố +84
 export const VIETNAMESE_PHONE_REGEX =
-  /(?:(?:\+84|0084|0)[3|5|7|8|9])(?:[.\s-]?[0-9]){8}\b/g;
+  /(?<!\d)(?:(?:\+84|0084|0)[\s.-]?[35789])(?:[\s./-]?[0-9]){8}(?!\d)/g;
 
 /**
  * Nhận diện nhà mạng viễn thông từ đầu số Việt Nam

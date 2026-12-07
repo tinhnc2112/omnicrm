@@ -1957,6 +1957,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         internalNote: state.draftOrder.internalNote,
         printNote: state.draftOrder.printNote,
         paymentMethod: state.draftOrder.paymentMethod,
+        // submitCreateOrder chi dung tu hoi thoai/POS/modal: bao server
+        // cap nhat don NEW co san cua khach thay vi tao trung, ke ca khi
+        // danh sach orders tren frontend chua tai lai.
+        reuseOpenNewOrder: true,
+        orderSource: "conversation",
       };
 
       const res = await fetch("/api/orders", {
@@ -1967,15 +1972,20 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
 
       const json = await res.json();
       if (json.success && json.data) {
-        const newOrder = json.data;
+        const savedOrder = {
+          ...json.data,
+          reusedExistingOrder: !!json.reusedExistingOrder,
+        };
         set((prev) => ({
-          orders: [newOrder, ...prev.orders],
+          orders: prev.orders.some((o) => o.id === savedOrder.id)
+            ? prev.orders.map((o) => (o.id === savedOrder.id ? savedOrder : o))
+            : [savedOrder, ...prev.orders],
           conversations: prev.conversations.map((c) =>
             activeConv && c.id === activeConv.id ? { ...c, hasOrder: true } : c
           ),
         }));
         get().resetDraftOrder();
-        return newOrder;
+        return savedOrder;
       } else {
         alert(json.error || "Không thể tạo đơn hàng");
       }
@@ -1999,18 +2009,23 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
 
   updateOrderInfo: async (orderId, updates) => {
     try {
-      await fetch("/api/orders", {
+      const res = await fetch("/api/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orderId, ...updates }),
       });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || "Máy chủ không cập nhật được đơn hàng");
+      }
       set((state) => ({
         orders: state.orders.map((o) =>
           o.id === orderId ? { ...o, ...updates, updatedAt: new Date().toISOString() } : o
         ),
       }));
-    } catch (e) {
+    } catch (e: any) {
       console.error("Lỗi cập nhật đơn hàng:", e);
+      alert("Không cập nhật được đơn hàng: " + (e?.message || "lỗi không rõ"));
     }
   },
 

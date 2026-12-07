@@ -158,6 +158,8 @@ export function PosOrderRightColumn() {
 
   const [productSearch, setProductSearch] = useState("");
   const [createdOrderCode, setCreatedOrderCode] = useState<string | null>(null);
+  const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
+  const [createdOrderReused, setCreatedOrderReused] = useState(false);
   const [viewingOrder, setViewingOrder] = useState<Order | null>(null);
   // In don = in nhan van don SPX theo mau Pancake (mo tu chi tiet don).
   const [labelPrintOrder, setLabelPrintOrder] = useState<Order | null>(null);
@@ -561,14 +563,29 @@ export function PosOrderRightColumn() {
   const codAmount = draftOrder.isPaid ? 0 : totalAmount;
 
   const handleCreateOrder = async () => {
+    if (isSubmitting) return;
     setIsSubmitting(true);
     try {
+      // Tai lai orders ngay truoc khi quyet dinh: don tu tao co the vua
+      // sinh phia server sau khi man hinh da tai danh sach cu. Server
+      // cung tu chong trung khi submit, day la lop kiem tra thu hai.
+      await fetchOrders();
+      const freshCustomerOrders = (useCrmStore.getState().orders || [])
+        .filter((o) => {
+          if (customer.id && o.customerId === customer.id) return true;
+          const phone = normPhone(customer.phone);
+          return !!phone && normPhone(o.customerPhone) === phone;
+        })
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+        );
       // Khach da co don MOI (thuong la don he thong tu tao khi khach gui
       // SDT, chua co mon): ghi noi dung draft len don do thay vi tao don
       // moi gay trung don o tab Don hang. Chi don NEW moi tinh; don da
       // day van chuyen thi tao moi nhu cu. Khong hien banner "Da tao
       // thanh cong" o nhanh nay de khoi hieu nham la da tao don moi.
-      const openOrder = (customerOrders || []).find((o) => o.status === "NEW");
+      const openOrder = freshCustomerOrders.find((o) => o.status === "NEW");
       if (openOrder) {
         const patch: any = {
           items: draftOrder.items,
@@ -597,10 +614,16 @@ export function PosOrderRightColumn() {
       }
       const order = await submitCreateOrder(customer);
       if (order) {
+        setCreatedOrder(order);
+        setCreatedOrderReused(!!(order as any).reusedExistingOrder);
         setCreatedOrderCode(order.code || (order as any).orderCode);
-        // Luu xong khong mo modal chi tiet nua: chi hien banner
-        // "Da tao thanh cong" roi o lai man hinh POS.
-        setTimeout(() => setCreatedOrderCode(null), 8000);
+        // Luu xong khong mo modal chi tiet nua: chi hien banner ket qua
+        // roi o lai man hinh POS.
+        setTimeout(() => {
+          setCreatedOrderCode(null);
+          setCreatedOrder(null);
+          setCreatedOrderReused(false);
+        }, 8000);
       }
     } finally {
       setIsSubmitting(false);
@@ -635,11 +658,15 @@ export function PosOrderRightColumn() {
 
       {createdOrderCode && (
         <div
-          onClick={() => setViewingOrder(viewingOrder)}
+          onClick={() => createdOrder && setViewingOrder(createdOrder)}
           className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-medium text-center cursor-pointer flex items-center justify-center space-x-1.5 transition-colors"
           title="Bấm để mở và sửa toàn bộ thông tin chi tiết đơn hàng chuẩn Pancake"
         >
-          <span>Đã tạo thành công đơn: #{createdOrderCode} (Bấm xem chi tiết)</span>
+          <span>
+            {createdOrderReused
+              ? `Đã cập nhật đơn có sẵn: #${createdOrderCode} (Bấm xem chi tiết)`
+              : `Đã tạo thành công đơn: #${createdOrderCode} (Bấm xem chi tiết)`}
+          </span>
           <ExternalLink className="w-4 h-4" />
         </div>
       )}

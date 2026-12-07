@@ -179,12 +179,59 @@ export async function GET(req: NextRequest) {
     });
 
     let lastPollWatermark: string | null = null;
+    const pollWatermarks: Record<string, string> = {};
     for (const r of wmRows) {
+      pollWatermarks[r.key.replace("fb_poll_watermark_", "")] = r.value;
       const t = new Date(r.value).getTime();
       if (!Number.isNaN(t) && (!lastPollWatermark || t > new Date(lastPollWatermark).getTime())) {
         lastPollWatermark = r.value;
       }
     }
+
+    const syncRows = await prisma.appConfig.findMany({
+      where: {
+        key: {
+          in: [
+            "fb_last_synced_at",
+            "fb_sync_last_attempt_at",
+            "fb_sync_last_success_at",
+            "fb_sync_last_error",
+            "fb_comments_last_synced_at",
+            "fb_comments_last_success_at",
+            "fb_comments_last_error",
+            "fb_ads_account_id",
+            "fb_ads_user_token",
+          ],
+        },
+      },
+      select: { key: true, value: true },
+    });
+    const syncCfg = new Map(syncRows.map((r: any) => [r.key, r.value]));
+    const syncLastSuccessAt = syncCfg.get("fb_sync_last_success_at") || null;
+    const commentsLastSuccessAt = syncCfg.get("fb_comments_last_success_at") || null;
+    const syncStale =
+      !syncLastSuccessAt || now - new Date(syncLastSuccessAt).getTime() > 15 * 60 * 1000;
+    const commentsStale =
+      !commentsLastSuccessAt ||
+      now - new Date(commentsLastSuccessAt).getTime() > 15 * 60 * 1000;
+
+    const nowVn = new Date(now + 7 * 60 * 60 * 1000);
+    const todayStartUtc = new Date(
+      Date.UTC(nowVn.getUTCFullYear(), nowVn.getUTCMonth(), nowVn.getUTCDate()) -
+        7 * 60 * 60 * 1000
+    );
+    const todayOrders = await prisma.order.findMany({
+      where: { createdAt: { gte: todayStartUtc } },
+      select: {
+        code: true,
+        status: true,
+        createdAt: true,
+        channelId: true,
+        internalNote: true,
+        items: { select: { id: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    });
 
     // totalMessages = so TIN KHACH trong cua so (message-level).
     // viaPush/viaPoll/ambiguous = so HOI THOAI (phan loai theo tin khach moi nhat).
@@ -202,7 +249,7 @@ export async function GET(req: NextRequest) {
       note = `Meta dang day tin thang ve app: ${viaPush}/${totalConversations} hoi thoai co tin khach ve qua push (do tre duoi 2 phut).`;
     } else {
       metaPushing = false;
-      note = `Khong co tin khach nao ve qua push trong 12 gio qua (${totalMessages} tin khach / ${totalConversations} hoi thoai, tat ca do tre tren 5 phut hoac khong xac dinh) — Meta co the dang chan day; tin van ve qua dong bo 15 phut.`;
+      note = `Khong co tin khach nao ve qua push trong 12 gio qua (${totalMessages} tin khach / ${totalConversations} hoi thoai, tat ca do tre tren 5 phut hoac khong xac dinh) — Meta co the dang chan day; tin phai ve qua dong bo dinh ky 5 phut.`;
     }
 
     // Neu moc push chinh xac noi rang co push gan day thi uu tien tin hieu do
@@ -227,6 +274,35 @@ export async function GET(req: NextRequest) {
       lastMessageAt,
       lastPushMarker,
       lastPollWatermark,
+      pollWatermarks,
+      sync: {
+        lastSyncedAt: syncCfg.get("fb_last_synced_at") || null,
+        lastAttemptAt: syncCfg.get("fb_sync_last_attempt_at") || null,
+        lastSuccessAt: syncLastSuccessAt,
+        lastError: syncCfg.get("fb_sync_last_error") || "",
+        stale: syncStale,
+        commentsLastSyncedAt: syncCfg.get("fb_comments_last_synced_at") || null,
+        commentsLastSuccessAt,
+        commentsLastError: syncCfg.get("fb_comments_last_error") || "",
+        commentsStale,
+        adsReadConfigured: !!(
+          syncCfg.get("fb_ads_account_id") && syncCfg.get("fb_ads_user_token")
+        ),
+      },
+      orderSummary: {
+        dateVN: nowVn.toISOString().slice(0, 10),
+        count: todayOrders.length,
+        orders: todayOrders.map((order: any) => ({
+          code: order.code,
+          status: order.status,
+          createdAt: order.createdAt.toISOString(),
+          channelId: order.channelId,
+          itemCount: order.items.length,
+          source: String(order.internalNote || "").startsWith("Tự tạo")
+            ? "auto"
+            : "manual-or-updated",
+        })),
+      },
       minLatencyMin: minLatencyMin === null ? null : Math.round(minLatencyMin * 10) / 10,
       maxLatencyMin: maxLatencyMin === null ? null : Math.round(maxLatencyMin * 10) / 10,
       metaPushing,
