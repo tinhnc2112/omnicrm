@@ -341,27 +341,57 @@ export async function syncSpxConversationEvents(
     changed = true;
   }
 
-  if (changed) {
-    // Neu su kien moi nhat la tin cuoi cua hoi thoai thi cap nhat
-    // snippet/lastMessageAt; neu khach da nhan sau do thi giu nguyen
-    // trang thai hoi thoai, chi cham updatedAt de delta poll tai su
-    // kien lich su ve client dang mo.
-    const latest = await prisma.message.findFirst({
-      where: { conversationId },
-      orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
-      select: { id: true, content: true, createdAt: true, senderType: true },
-    });
-    const latestEvent = events[events.length - 1];
-    if (latest && latest.id === latestEvent.id) {
-      await prisma.conversation.update({
+  {
+    // Dong bo snippet danh sach hoi thoai voi su kien van chuyen khi
+    // su kien la tin cuoi, hoac tin cuoi la ban generic cua chinh moc
+    // do (Meta gui sau moc SPX vai chuc giay). Neu khach da nhan sau
+    // do thi giu nguyen snippet; chi cham updatedAt khi vua tao/sua su
+    // kien lich su de delta poll tai ve client dang mo.
+    const [latest, conversation] = await Promise.all([
+      prisma.message.findFirst({
+        where: { conversationId },
+        orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
+        select: { id: true, content: true, createdAt: true, senderType: true },
+      }),
+      prisma.conversation.findUnique({
         where: { id: conversationId },
-        data: {
-          snippet: latest.content,
-          lastMessageAt: latest.createdAt,
-          lastMessageSenderType: "SYSTEM",
-        },
-      });
-    } else {
+        select: { snippet: true, lastMessageAt: true },
+      }),
+    ]);
+    const latestEvent = events[events.length - 1];
+    const latestIsEvent = latest?.id === latestEvent.id;
+    const latestIsMatchedGeneric =
+      latest?.senderType === "AGENT" &&
+      latest?.content === "Tin nhắn Facebook" &&
+      Math.abs(
+        new Date(latest.createdAt).getTime() - latestEvent.createdAt.getTime()
+      ) <=
+        30 * 60 * 1000;
+    if (latest && (latestIsEvent || latestIsMatchedGeneric)) {
+      const desiredLastMessageAt = latestIsEvent
+        ? latest.createdAt
+        : latest.createdAt;
+      if (
+        conversation?.snippet !== latestEvent.content ||
+        !conversation?.lastMessageAt ||
+        new Date(conversation.lastMessageAt).getTime() !==
+          new Date(desiredLastMessageAt).getTime()
+      ) {
+        await prisma.conversation.update({
+          where: { id: conversationId },
+          data: {
+            snippet: latestEvent.content,
+            lastMessageAt: desiredLastMessageAt,
+            lastMessageSenderType: "SYSTEM",
+          },
+        });
+      } else if (changed) {
+        await prisma.conversation.update({
+          where: { id: conversationId },
+          data: { unreadCount: { increment: 0 } },
+        });
+      }
+    } else if (changed) {
       await prisma.conversation.update({
         where: { id: conversationId },
         data: { unreadCount: { increment: 0 } },
