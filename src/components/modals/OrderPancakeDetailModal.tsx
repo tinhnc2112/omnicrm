@@ -957,9 +957,13 @@ export function OrderPancakeDetailModal({
         </div>
       </div>
       <div className="flex items-center justify-between gap-2 text-[13px]">
-        <span className="min-w-0 truncate text-muted-foreground">
-          Nhân viên chăm sóc: <span className="font-medium text-foreground">{careStaffDisplay || "—"}</span>
-        </span>
+        {suffix === "mobile" ? (
+          <span className="min-w-0 truncate text-muted-foreground">
+            Nhân viên chăm sóc: <span className="font-medium text-foreground">{careStaffDisplay || "—"}</span>
+          </span>
+        ) : (
+          <span />
+        )}
         <Button variant="outline" size="sm" className="h-8 shrink-0 px-2.5 text-xs">
           <Plus className="h-3 w-3" /> Thêm thẻ
         </Button>
@@ -2438,14 +2442,22 @@ export function OrderPancakeDetailModal({
                 <div className="mb-1.5 text-xs font-medium text-muted-foreground">
                   Địa chỉ giao hàng
                 </div>
-                {renderAddressSummary(
-                  () => setAddressPickerOpen((v) => !v),
-                  addressPickerOpen ? "Thu gọn" : "Sửa"
-                )}
-                {addressPickerOpen && (
-                  <div className="mt-2 rounded-lg border border-[#D2D2D7] p-2.5">
+                {addressPickerOpen ? (
+                  <div className="rounded-lg border border-[#D2D2D7] p-2.5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-medium text-muted-foreground">Sửa địa chỉ</span>
+                      <button
+                        type="button"
+                        onClick={() => setAddressPickerOpen(false)}
+                        className="text-xs font-medium text-[#0071E3]"
+                      >
+                        Thu gọn
+                      </button>
+                    </div>
                     <AddressPicker compact value={addressValue} onChange={handleAddressChange} />
                   </div>
+                ) : (
+                  renderAddressSummary(() => setAddressPickerOpen(true), "Sửa")
                 )}
               </div>
 
