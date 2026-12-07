@@ -964,7 +964,7 @@ export function OrderPancakeDetailModal({
         onPointerDownOutside={(e) => e.preventDefault()}
         // Mobile: full man hinh (100dvh x 100vw, khong bo goc) de de xem thao
         // tac bang ngon tay. Desktop: giu khung 1100px nhu cu.
-        className="flex h-[100dvh] max-h-[100dvh] w-[100vw] max-w-[100vw] select-none flex-col gap-0 overflow-hidden rounded-none p-0 text-[13px] md:h-[95vh] md:max-h-[95vh] md:w-[calc(100vw-64px)] md:max-w-[1100px] md:rounded-lg"
+        className="flex h-[100dvh] max-h-[100dvh] w-[100vw] max-w-[100vw] select-none flex-col gap-0 overflow-hidden rounded-none p-0 font-sans text-[13px] leading-5 md:h-[95vh] md:max-h-[95vh] md:w-[calc(100vw-64px)] md:max-w-[1100px] md:rounded-lg"
       >
         {/* 1. TOP HEADER BAR (chi hien tren desktop; mobile dung header Pancake rieng) */}
         <DialogHeader className="flex shrink-0 flex-row items-center justify-between space-y-0 border-b bg-background px-4 py-2.5 pr-12 text-left max-md:hidden">
@@ -1000,7 +1000,7 @@ export function OrderPancakeDetailModal({
               >
                 <RotateCw className="h-3.5 w-3.5" />
               </Button>
-              {copiedCode && <Badge variant="secondary">✓ Đã chép</Badge>}
+              {copiedCode && <Badge variant="secondary" className="font-medium">✓ Đã chép</Badge>}
             </div>
 
             <Separator orientation="vertical" className="h-4" />
@@ -1024,7 +1024,7 @@ export function OrderPancakeDetailModal({
               <span className="h-2 w-2 rounded-full bg-slate-400" />
               Hệ thống
             </Badge>
-            <Badge variant={STATUS_BADGE_VARIANT[status] || "secondary"}>
+            <Badge variant={STATUS_BADGE_VARIANT[status] || "secondary"} className="font-medium">
               {STATUS_LABEL_FULL[status] || status}
             </Badge>
           </div>
@@ -1056,7 +1056,7 @@ export function OrderPancakeDetailModal({
             >
               <ChevronLeft className="h-5 w-5" />
             </button>
-            <span className="text-[20px] font-semibold text-foreground">{formCode}</span>
+            <span className="text-[17px] font-semibold text-foreground">{formCode}</span>
             <div className="ml-auto flex items-center">
               <button
                 type="button"
@@ -1119,9 +1119,9 @@ export function OrderPancakeDetailModal({
                 key={t.key}
                 type="button"
                 onClick={() => setMobileTab(t.key)}
-                className={`flex-1 border-b-2 py-2.5 text-[15px] ${
+                className={`flex-1 border-b-2 py-2.5 text-[13px] ${
                   mobileTab === t.key
-                    ? "border-[#2563EB] font-semibold text-foreground"
+                    ? "border-[#2563EB] font-medium text-foreground"
                     : "border-transparent text-muted-foreground"
                 }`}
               >
@@ -1136,7 +1136,7 @@ export function OrderPancakeDetailModal({
                 {/* The Thong tin */}
                 <div className="rounded-2xl bg-white p-4">
                   <div className="flex items-center gap-2">
-                    <span className="text-[16px] font-semibold text-foreground">Thông tin</span>
+                    <span className="text-[14px] font-semibold text-foreground">Thông tin</span>
                     <HoverDropdownMenu
                       trigger={
                         <button
@@ -1165,26 +1165,26 @@ export function OrderPancakeDetailModal({
                     <button
                       type="button"
                       onClick={() => setMobileActionsOpen(true)}
-                      className="ml-auto flex items-center gap-0.5 text-[14px] text-muted-foreground"
+                      className="ml-auto flex items-center gap-0.5 text-[13px] text-muted-foreground"
                     >
                       Chỉnh sửa
                       <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="mt-3 flex items-center justify-between text-[15px]">
+                  <div className="mt-3 flex items-center justify-between text-[13px]">
                     <span className="text-muted-foreground">Tạo lúc</span>
                     <span className="font-medium tabular-nums text-foreground">{createdTimeStr}</span>
                   </div>
-                  <div className="mt-2.5 flex items-center justify-between text-[15px]">
+                  <div className="mt-2.5 flex items-center justify-between text-[13px]">
                     <span className="text-muted-foreground">Loại đơn</span>
-                    <span className="rounded-md border border-[#D2D2D7] px-2.5 py-1 text-[14px] text-muted-foreground">
+                    <span className="rounded-md border border-[#D2D2D7] px-2.5 py-1 text-[13px] text-muted-foreground">
                       {order?.channelId === "POS" ? "Tại quầy" : "Online"}
                     </span>
                   </div>
-                  <div className="mt-2.5 flex items-center justify-between text-[15px]">
+                  <div className="mt-2.5 flex items-center justify-between text-[13px]">
                     <span className="text-muted-foreground">Tạo bởi</span>
                     <span className="flex items-center gap-2 font-medium text-foreground">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#C81E1E] text-[13px] font-semibold text-white">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#C81E1E] text-xs font-medium text-white">
                         {(assignedSale || "H").charAt(0)}
                       </span>
                       {assignedSale}
@@ -1194,17 +1194,17 @@ export function OrderPancakeDetailModal({
                 {/* The San pham */}
                 <div className="rounded-2xl bg-white p-4">
                   <div className="flex items-center">
-                    <span className="text-[16px] font-semibold text-foreground">Sản phẩm</span>
+                    <span className="text-[14px] font-semibold text-foreground">Sản phẩm</span>
                     <button
                       type="button"
                       onClick={() => setMobileProductPickerOpen((v) => !v)}
-                      className="ml-auto flex items-center gap-0.5 text-[14px] text-muted-foreground"
+                      className="ml-auto flex items-center gap-0.5 text-[13px] text-muted-foreground"
                     >
                       Chỉnh sửa
                       <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="mt-3 flex items-center justify-between gap-2 text-[15px]">
+                  <div className="mt-3 flex items-center justify-between gap-2 text-[13px]">
                     <span className="flex min-w-0 items-center gap-2 text-foreground">
                       {shopLogo ? (
                         <img src={shopLogo} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
@@ -1219,7 +1219,7 @@ export function OrderPancakeDetailModal({
                       Số mẫu mã: <span className="font-medium text-foreground">{items.length}</span>
                     </span>
                   </div>
-                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[15px]">
+                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[13px]">
                     <span className="flex min-w-0 items-center gap-2 text-foreground">
                       <Warehouse className="h-4 w-4 shrink-0 text-muted-foreground" />
                       <span className="truncate">{order?.warehouseName || "—"}</span>
@@ -1232,7 +1232,7 @@ export function OrderPancakeDetailModal({
                   {items.map((it: any, idx: number) => (
                     <div key={it.id || idx} className="mt-3 flex items-center gap-2 border-t border-border pt-3">
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[15px] font-medium text-foreground">
+                        <div className="truncate text-[13px] font-medium text-foreground">
                           {getItemDisplayName(it)}
                         </div>
                         <div className="text-[13px] tabular-nums text-muted-foreground">
@@ -1248,7 +1248,7 @@ export function OrderPancakeDetailModal({
                         >
                           <Minus className="h-4 w-4" />
                         </button>
-                        <span className="w-7 text-center text-[15px] font-medium tabular-nums">
+                        <span className="w-7 text-center text-[13px] font-medium tabular-nums">
                           {it.quantity}
                         </span>
                         <button
@@ -1260,7 +1260,7 @@ export function OrderPancakeDetailModal({
                           <Plus className="h-4 w-4" />
                         </button>
                       </div>
-                      <span className="w-[74px] shrink-0 text-right text-[15px] font-medium tabular-nums text-foreground">
+                      <span className="w-[74px] shrink-0 text-right text-[13px] font-medium tabular-nums text-foreground">
                         {((it.unitPrice || 0) * (it.quantity || 1)).toLocaleString("vi-VN")} đ
                       </span>
                       <button
@@ -1281,12 +1281,12 @@ export function OrderPancakeDetailModal({
                           value={productSearch}
                           onChange={(e) => setProductSearch(e.target.value)}
                           placeholder="Tìm sản phẩm..."
-                          className="h-11 pr-9 text-[15px]"
+                          className="h-11 pr-9 text-[14px]"
                         />
                         <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                       </div>
                       {productSearch.trim() !== "" && matchingProducts.length === 0 && (
-                        <div className="text-sm text-muted-foreground">Không tìm thấy sản phẩm phù hợp</div>
+                        <div className="text-[13px] text-muted-foreground">Không tìm thấy sản phẩm phù hợp</div>
                       )}
                       {matchingProducts.slice(0, 8).map((item: any, idx: number) => (
                         <button
@@ -1295,10 +1295,10 @@ export function OrderPancakeDetailModal({
                           onClick={() => handleAddProduct(item.product, item.variant)}
                           className="flex w-full items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-left"
                         >
-                          <span className="block min-w-0 flex-1 truncate text-[15px] text-foreground">
+                          <span className="block min-w-0 flex-1 truncate text-[13px] text-foreground">
                             {item.displayName || item.product?.name}
                           </span>
-                          <span className="shrink-0 text-[14px] tabular-nums text-muted-foreground">
+                          <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">
                             {(item.price || 0).toLocaleString("vi-VN")} đ
                           </span>
                         </button>
@@ -1308,7 +1308,7 @@ export function OrderPancakeDetailModal({
                   <button
                     type="button"
                     onClick={() => setMobileProductPickerOpen((v) => !v)}
-                    className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D2D2D7] text-[15px] font-medium text-foreground"
+                    className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D2D2D7] text-[13px] font-medium text-foreground"
                   >
                     <Plus className="h-5 w-5" />
                     Thêm sản phẩm
@@ -1320,8 +1320,8 @@ export function OrderPancakeDetailModal({
               <>
                 {/* The Nhan hang */}
                 <div className="rounded-2xl bg-white p-4">
-                  <div className="text-[16px] font-semibold text-foreground">Nhận hàng</div>
-                  <div className="mt-3 flex items-center justify-between text-[15px]">
+                  <div className="text-[14px] font-semibold text-foreground">Nhận hàng</div>
+                  <div className="mt-3 flex items-center justify-between text-[13px]">
                     <span className="text-muted-foreground">Dự kiến nhận hàng</span>
                     <span className="flex items-center gap-1">
                       <span className="font-medium text-foreground">
@@ -1344,10 +1344,10 @@ export function OrderPancakeDetailModal({
                       type="date"
                       value={expectedDeliveryDate}
                       onChange={(e) => setExpectedDeliveryDate(e.target.value)}
-                      className="mt-2 h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                      className="mt-2 h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[14px]"
                     />
                   )}
-                  <div className="mt-3 flex items-center gap-2 text-[15px]">
+                  <div className="mt-3 flex items-center gap-2 text-[13px]">
                     <MapPin className="h-4 w-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                       {receiverName || customerName || "—"}
@@ -1390,27 +1390,27 @@ export function OrderPancakeDetailModal({
                 {/* The Van chuyen */}
                 <div className="rounded-2xl bg-white p-4">
                   <div className="flex items-center">
-                    <span className="text-[16px] font-semibold text-foreground">Vận chuyển</span>
+                    <span className="text-[14px] font-semibold text-foreground">Vận chuyển</span>
                     <button
                       type="button"
                       onClick={() => setMobileShipEditOpen((v) => !v)}
-                      className="ml-auto flex items-center gap-0.5 text-[14px] text-muted-foreground"
+                      className="ml-auto flex items-center gap-0.5 text-[13px] text-muted-foreground"
                     >
                       Chỉnh sửa
                       <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="mt-3 flex items-center justify-between text-[15px]">
+                  <div className="mt-3 flex items-center justify-between text-[13px]">
                     <span className="text-muted-foreground">Đơn vị VC</span>
                     <span className="font-medium text-foreground">{carrierProvider || "--"}</span>
                   </div>
-                  <div className="mt-2.5 flex items-center justify-between text-[15px]">
+                  <div className="mt-2.5 flex items-center justify-between text-[13px]">
                     <span className="text-muted-foreground">Phí</span>
                     <span className="font-medium tabular-nums text-foreground">
                       {(carrierFee || 0).toLocaleString("vi-VN")} đ
                     </span>
                   </div>
-                  <div className="mt-2.5 flex items-center justify-between text-[15px]">
+                  <div className="mt-2.5 flex items-center justify-between text-[13px]">
                     <span className="text-muted-foreground">Mã vận đơn</span>
                     <span className="font-medium text-foreground">{carrierTrackingCode || "--"}</span>
                   </div>
@@ -1419,7 +1419,7 @@ export function OrderPancakeDetailModal({
                       <select
                         value={carrierProvider}
                         onChange={(e) => setCarrierProvider(e.target.value as CarrierProvider | "")}
-                        className="h-11 w-full rounded-lg border border-[#D2D2D7] bg-white px-3 text-[15px]"
+                        className="h-11 w-full rounded-lg border border-[#D2D2D7] bg-white px-3 text-[14px]"
                       >
                         <option value="">Chưa chọn ĐVVC</option>
                         <option value="SPX">Shopee Xpress (SPX)</option>
@@ -1435,14 +1435,14 @@ export function OrderPancakeDetailModal({
                           value={carrierFee || ""}
                           onChange={(e) => setCarrierFee(Number(e.target.value) || 0)}
                           placeholder="Phí vận chuyển"
-                          className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                          className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[14px]"
                         />
                         <input
                           type="text"
                           value={carrierTrackingCode}
                           onChange={(e) => setCarrierTrackingCode(e.target.value)}
                           placeholder="Mã vận đơn"
-                          className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                          className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[14px]"
                         />
                       </div>
                     </div>
@@ -1451,25 +1451,25 @@ export function OrderPancakeDetailModal({
                 {/* The Khach hang */}
                 <div className="rounded-2xl bg-white p-4">
                   <div className="flex items-center">
-                    <span className="text-[16px] font-semibold text-foreground">Khách hàng</span>
+                    <span className="text-[14px] font-semibold text-foreground">Khách hàng</span>
                     <AlertTriangle className="ml-1.5 h-4 w-4 text-muted-foreground" />
                     <button
                       type="button"
                       onClick={() => setMobileCustEditOpen((v) => !v)}
-                      className="ml-auto flex items-center gap-0.5 text-[14px] text-muted-foreground"
+                      className="ml-auto flex items-center gap-0.5 text-[13px] text-muted-foreground"
                     >
                       Chỉnh sửa
                       <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="mt-3 flex items-center justify-between text-[15px]">
+                  <div className="mt-3 flex items-center justify-between text-[13px]">
                     <span className="text-muted-foreground">
                       Đơn thành công:{" "}
-                      <span className="font-semibold text-[#16A34A]">{cust?.totalOrders ?? 0}</span>
+                      <span className="font-medium text-[#16A34A]">{cust?.totalOrders ?? 0}</span>
                     </span>
                     <span className="text-muted-foreground">
                       Tỉ lệ hoàn:{" "}
-                      <span className="font-semibold text-[#DC2626]">{cust?.returnRate ?? 0}%</span>
+                      <span className="font-medium text-[#DC2626]">{cust?.returnRate ?? 0}%</span>
                     </span>
                   </div>
                   <div className="mt-3 flex items-center gap-2 border-t border-border pt-3">
@@ -1481,7 +1481,7 @@ export function OrderPancakeDetailModal({
                       showBadge={false}
                       clickable={false}
                     />
-                    <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-foreground">
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
                       {customerName || "—"}
                     </span>
                     <button
@@ -1507,18 +1507,18 @@ export function OrderPancakeDetailModal({
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
                         placeholder="Tên khách hàng"
-                        className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                        className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[14px]"
                       />
                       <input
                         value={customerPhone}
                         onChange={(e) => setCustomerPhone(e.target.value)}
                         placeholder="Số điện thoại"
-                        className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[15px]"
+                        className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[14px]"
                       />
                       <select
                         value={customerGender}
                         onChange={(e) => setCustomerGender(e.target.value as "Nữ" | "Nam" | "Khác")}
-                        className="h-11 w-full rounded-lg border border-[#D2D2D7] bg-white px-3 text-[15px]"
+                        className="h-11 w-full rounded-lg border border-[#D2D2D7] bg-white px-3 text-[14px]"
                       >
                         <option value="Nữ">Nữ</option>
                         <option value="Nam">Nam</option>
@@ -1526,14 +1526,14 @@ export function OrderPancakeDetailModal({
                       </select>
                     </div>
                   )}
-                  <div className="mt-3 text-[15px] text-muted-foreground">
+                  <div className="mt-3 text-[13px] text-muted-foreground">
                     Giới tính: <span className="text-foreground">{customerGender}</span>
                   </div>
                   <div className="mt-2.5 flex items-center justify-between">
                     {customerPhone ? (
                       <a
                         href={`tel:${customerPhone}`}
-                        className="flex items-center gap-1 text-[15px] font-medium text-[#2563EB]"
+                        className="flex items-center gap-1 text-[13px] font-medium text-[#2563EB]"
                       >
                         <Phone className="h-4 w-4" />
                         {customerPhone}
@@ -1547,7 +1547,7 @@ export function OrderPancakeDetailModal({
                       </span>
                     )}
                   </div>
-                  <div className="mt-3 space-y-2.5 border-t border-dashed border-border pt-3 text-[15px]">
+                  <div className="mt-3 space-y-2.5 border-t border-dashed border-border pt-3 text-[13px]">
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Tổng</span>
                       <span className="font-medium tabular-nums text-foreground">
@@ -1567,17 +1567,17 @@ export function OrderPancakeDetailModal({
                 {/* The Thanh toan */}
                 <div className="rounded-2xl bg-white p-4">
                   <div className="flex items-center">
-                    <span className="text-[16px] font-semibold text-foreground">Thanh toán</span>
+                    <span className="text-[14px] font-semibold text-foreground">Thanh toán</span>
                     <button
                       type="button"
                       onClick={() => setMobilePayEditOpen((v) => !v)}
-                      className="ml-auto flex items-center gap-0.5 text-[14px] text-muted-foreground"
+                      className="ml-auto flex items-center gap-0.5 text-[13px] text-muted-foreground"
                     >
                       Chỉnh sửa
                       <ChevronRight className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="mt-3 space-y-2.5 text-[15px]">
+                  <div className="mt-3 space-y-2.5 text-[13px]">
                     <div className="flex justify-between">
                       <span className="text-foreground">Tổng số tiền</span>
                       <span className="font-medium tabular-nums text-foreground">
@@ -1630,7 +1630,7 @@ export function OrderPancakeDetailModal({
                           min="0"
                           value={discount || ""}
                           onChange={(e) => setDiscount(Number(e.target.value) || 0)}
-                          className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[15px] text-foreground"
+                          className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-foreground"
                         />
                       </label>
                       <label className="text-xs text-muted-foreground">
@@ -1640,7 +1640,7 @@ export function OrderPancakeDetailModal({
                           min="0"
                           value={shippingFee || ""}
                           onChange={(e) => setShippingFee(Number(e.target.value) || 0)}
-                          className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[15px] text-foreground"
+                          className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-foreground"
                         />
                       </label>
                       <label className="text-xs text-muted-foreground">
@@ -1650,7 +1650,7 @@ export function OrderPancakeDetailModal({
                           min="0"
                           value={transferAmount || ""}
                           onChange={(e) => setTransferAmount(Number(e.target.value) || 0)}
-                          className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[15px] text-foreground"
+                          className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-foreground"
                         />
                       </label>
                       <label className="col-span-3 flex items-center gap-2 text-[14px] text-foreground">
@@ -1667,20 +1667,20 @@ export function OrderPancakeDetailModal({
                 </div>
                 {/* The Ghi chu */}
                 <div className="rounded-2xl bg-white p-4">
-                  <div className="text-[16px] font-semibold text-foreground">Ghi chú</div>
+                  <div className="text-[14px] font-semibold text-foreground">Ghi chú</div>
                   <textarea
                     value={internalNote}
                     onChange={(e) => setInternalNote(e.target.value)}
                     placeholder="Ghi chú nội bộ..."
                     rows={3}
-                    className="mt-3 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[15px]"
+                    className="mt-3 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[14px]"
                   />
                   <textarea
                     value={printNote}
                     onChange={(e) => setPrintNote(e.target.value)}
                     placeholder="Ghi chú in trên phiếu gửi..."
                     rows={2}
-                    className="mt-2 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[15px]"
+                    className="mt-2 w-full rounded-lg border border-[#D2D2D7] px-3 py-2 text-[14px]"
                   />
                 </div>
               </>
@@ -1691,7 +1691,7 @@ export function OrderPancakeDetailModal({
             <button
               type="button"
               onClick={() => setMobileActionsOpen(true)}
-              className="h-12 flex-1 rounded-xl border border-[#D2D2D7] bg-white text-[16px] font-medium text-foreground"
+              className="h-12 flex-1 rounded-xl border border-[#D2D2D7] bg-white text-[14px] font-medium text-foreground"
             >
               Thao tác
             </button>
@@ -1699,7 +1699,7 @@ export function OrderPancakeDetailModal({
               type="button"
               onClick={handleSave}
               disabled={isSaving}
-              className="h-12 flex-1 rounded-xl bg-[#2563EB] text-[16px] font-medium text-white disabled:opacity-60"
+              className="h-12 flex-1 rounded-xl bg-[#2563EB] text-[14px] font-semibold text-white disabled:opacity-60"
             >
               {isSaving ? "Đang lưu..." : "Lưu"}
             </button>
@@ -1726,7 +1726,7 @@ export function OrderPancakeDetailModal({
                       setStatus(s.key);
                       setMobileActionsOpen(false);
                     }}
-                    className="flex w-full items-center justify-between py-3 text-[16px] text-foreground"
+                    className="flex w-full items-center justify-between py-3 text-[14px] text-foreground"
                   >
                     <span>{s.label}</span>
                     {status === s.key && <Check className="h-4 w-4 text-[#2563EB]" />}
@@ -1740,7 +1740,7 @@ export function OrderPancakeDetailModal({
                       setMobileActionsOpen(false);
                       handlePrintOrder();
                     }}
-                    className="flex w-full items-center gap-2 py-3 text-[16px] text-foreground"
+                    className="flex w-full items-center gap-2 py-3 text-[14px] text-foreground"
                   >
                     <Printer className="h-4 w-4" />
                     In đơn
@@ -1753,7 +1753,7 @@ export function OrderPancakeDetailModal({
                       setMobileActionsOpen(false);
                       setShowCancelModal(true);
                     }}
-                    className="flex w-full items-center gap-2 py-3 text-[16px] text-destructive"
+                    className="flex w-full items-center gap-2 py-3 text-[14px] text-destructive"
                   >
                     <Trash2 className="h-4 w-4" />
                     Hủy đơn
@@ -1762,7 +1762,7 @@ export function OrderPancakeDetailModal({
                 <button
                   type="button"
                   onClick={() => setMobileActionsOpen(false)}
-                  className="mt-2 h-12 w-full rounded-xl bg-[#F5F5F7] text-[16px] font-medium text-foreground"
+                  className="mt-2 h-12 w-full rounded-xl bg-[#F5F5F7] text-[14px] font-medium text-foreground"
                 >
                   Đóng
                 </button>
@@ -1781,43 +1781,43 @@ export function OrderPancakeDetailModal({
                 >
                   <ChevronLeft className="h-5 w-5" />
                 </button>
-                <span className="text-[20px] font-semibold text-foreground">Thêm địa chỉ mới</span>
+                <span className="text-[17px] font-semibold text-foreground">Thêm địa chỉ mới</span>
               </div>
               <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3">
                 <div className="text-[13px] font-medium uppercase tracking-wide text-muted-foreground">
                   Thông tin chung
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[15px] text-foreground">Tên người nhận</label>
+                  <label className="mb-1.5 block text-[13px] text-foreground">Tên người nhận</label>
                   <input
                     value={addrName}
                     onChange={(e) => setAddrName(e.target.value)}
-                    className="h-12 w-full rounded-xl border border-[#D2D2D7] px-3.5 text-[16px]"
+                    className="h-12 w-full rounded-xl border border-[#D2D2D7] px-3.5 text-[14px]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[15px] text-foreground">Số điện thoại</label>
+                  <label className="mb-1.5 block text-[13px] text-foreground">Số điện thoại</label>
                   <input
                     value={addrPhone}
                     onChange={(e) => setAddrPhone(e.target.value)}
                     inputMode="tel"
-                    className="h-12 w-full rounded-xl border border-[#D2D2D7] px-3.5 text-[16px]"
+                    className="h-12 w-full rounded-xl border border-[#D2D2D7] px-3.5 text-[14px]"
                   />
                 </div>
                 <div className="text-[13px] font-medium uppercase tracking-wide text-muted-foreground">
                   Địa chỉ
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[15px] text-foreground">Địa chỉ cụ thể</label>
+                  <label className="mb-1.5 block text-[13px] text-foreground">Địa chỉ cụ thể</label>
                   <input
                     value={addrDetail}
                     onChange={(e) => setAddrDetail(e.target.value)}
                     placeholder="Nhập địa chỉ"
-                    className="h-12 w-full rounded-xl border border-[#D2D2D7] px-3.5 text-[16px]"
+                    className="h-12 w-full rounded-xl border border-[#D2D2D7] px-3.5 text-[14px]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[15px] text-foreground">Tỉnh / thành phố</label>
+                  <label className="mb-1.5 block text-[13px] text-foreground">Tỉnh / thành phố</label>
                   <select
                     value={addrProvinceCode}
                     onChange={(e) => {
@@ -1826,7 +1826,7 @@ export function OrderPancakeDetailModal({
                       setAddrDistrictCode("");
                       setAddrWardCode("");
                     }}
-                    className="h-12 w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 text-[16px]"
+                    className="h-12 w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 text-[14px]"
                   >
                     <option value="">Chọn Tỉnh / thành phố</option>
                     {listProvinces().map((p) => (
@@ -1837,7 +1837,7 @@ export function OrderPancakeDetailModal({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[15px] text-foreground">Quận / Huyện</label>
+                  <label className="mb-1.5 block text-[13px] text-foreground">Quận / Huyện</label>
                   <select
                     value={addrDistrictCode}
                     disabled={addrProvinceCode === ""}
@@ -1846,7 +1846,7 @@ export function OrderPancakeDetailModal({
                       setAddrDistrictCode(v);
                       setAddrWardCode("");
                     }}
-                    className="h-12 w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 text-[16px] disabled:opacity-50"
+                    className="h-12 w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 text-[14px] disabled:opacity-50"
                   >
                     <option value="">Chọn Quận / Huyện</option>
                     {addrProvinceCode !== "" &&
@@ -1858,14 +1858,14 @@ export function OrderPancakeDetailModal({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[15px] text-foreground">Phường / Xã</label>
+                  <label className="mb-1.5 block text-[13px] text-foreground">Phường / Xã</label>
                   <select
                     value={addrWardCode}
                     disabled={addrDistrictCode === ""}
                     onChange={(e) =>
                       setAddrWardCode(e.target.value === "" ? "" : Number(e.target.value))
                     }
-                    className="h-12 w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 text-[16px] disabled:opacity-50"
+                    className="h-12 w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 text-[14px] disabled:opacity-50"
                   >
                     <option value="">Chọn Phường / Xã</option>
                     {addrDistrictCode !== "" &&
@@ -1881,14 +1881,14 @@ export function OrderPancakeDetailModal({
                 <button
                   type="button"
                   onClick={() => setMobileAddrOpen(false)}
-                  className="h-12 flex-1 rounded-xl border border-[#D2D2D7] bg-white text-[16px] font-medium text-foreground"
+                  className="h-12 flex-1 rounded-xl border border-[#D2D2D7] bg-white text-[14px] font-medium text-foreground"
                 >
                   Huỷ
                 </button>
                 <button
                   type="button"
                   onClick={applyMobileAddrForm}
-                  className="h-12 flex-1 rounded-xl bg-[#2563EB] text-[16px] font-medium text-white"
+                  className="h-12 flex-1 rounded-xl bg-[#2563EB] text-[14px] font-semibold text-white"
                 >
                   Xong
                 </button>
@@ -1916,8 +1916,8 @@ export function OrderPancakeDetailModal({
                   onValueChange={(v) => setProductTab(v as "PRODUCT" | "COMBO")}
                 >
                   <TabsList>
-                    <TabsTrigger value="PRODUCT">Sản phẩm</TabsTrigger>
-                    <TabsTrigger value="COMBO">Combo</TabsTrigger>
+                    <TabsTrigger value="PRODUCT" className="text-[13px]">Sản phẩm</TabsTrigger>
+                    <TabsTrigger value="COMBO" className="text-[13px]">Combo</TabsTrigger>
                   </TabsList>
                 </Tabs>
 
@@ -2043,10 +2043,10 @@ export function OrderPancakeDetailModal({
                             </div>
                             <div className="min-w-0 space-y-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge variant="secondary" className="px-1.5 py-0 text-[11px] uppercase">
+                                <Badge variant="secondary" className="px-1.5 py-0 text-[11px] font-medium uppercase">
                                   {it.sku ? it.sku.split("-")[0] : "SP"}
                                 </Badge>
-                                <Badge variant="outline" className="px-1.5 py-0 text-[11px] uppercase">
+                                <Badge variant="outline" className="px-1.5 py-0 text-[11px] font-medium uppercase">
                                   {it.sku || "V1"}
                                 </Badge>
                                 <span className="truncate text-xs font-medium text-foreground">
@@ -2328,13 +2328,13 @@ export function OrderPancakeDetailModal({
                     onValueChange={(v) => setNoteTab(v as "INTERNAL" | "PRINT" | "CHAT")}
                   >
                     <TabsList className="w-full">
-                      <TabsTrigger value="INTERNAL" className="flex-1">
+                      <TabsTrigger value="INTERNAL" className="flex-1 text-[13px]">
                         Nội bộ
                       </TabsTrigger>
-                      <TabsTrigger value="PRINT" className="flex-1">
+                      <TabsTrigger value="PRINT" className="flex-1 text-[13px]">
                         Để in
                       </TabsTrigger>
-                      <TabsTrigger value="CHAT" className="flex-1">
+                      <TabsTrigger value="CHAT" className="flex-1 text-[13px]">
                         Trao đổi
                       </TabsTrigger>
                     </TabsList>
@@ -2386,7 +2386,7 @@ export function OrderPancakeDetailModal({
                     })()}
 
                   <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
-                    <Button variant="outline" size="sm" className="h-9">
+                    <Button variant="outline" size="sm" className="h-9 text-[13px]">
                       <Plus className="h-3 w-3" />
                       <span>Tải lên</span>
                     </Button>
@@ -2425,7 +2425,7 @@ export function OrderPancakeDetailModal({
                 </div>
               </div>
 
-              <Button variant="outline" className="h-9 w-full">
+              <Button variant="outline" className="h-9 w-full text-[13px]">
                 <Plus className="h-3 w-3" />
                 <span>Thêm thẻ</span>
               </Button>
@@ -2552,7 +2552,7 @@ export function OrderPancakeDetailModal({
                           type="button"
                           title="Bấm để sao chép số điện thoại"
                           onClick={handleCopyPhone}
-                          className="flex items-center gap-1 font-mono text-xs text-muted-foreground cursor-pointer hover:text-foreground"
+                          className="flex items-center gap-1 tabular-nums text-xs text-muted-foreground cursor-pointer hover:text-foreground"
                         >
                           {copiedPhone ? (
                             <Check className="h-3 w-3 text-green-600" />
@@ -2560,7 +2560,7 @@ export function OrderPancakeDetailModal({
                           {customerPhone}
                         </button>
                       ) : (
-                        <span className="font-mono text-xs text-muted-foreground">
+                        <span className="tabular-nums text-xs text-muted-foreground">
                           (Chưa có SĐT)
                         </span>
                       )}
@@ -2590,7 +2590,7 @@ export function OrderPancakeDetailModal({
                     <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-blue-600 text-xs font-medium text-white">
                       f
                     </span>
-                    <span className="font-mono text-foreground">
+                    <span className="tabular-nums text-foreground">
                       {order.adId || "12025283998730163"}
                     </span>
                   </div>
@@ -2717,7 +2717,7 @@ export function OrderPancakeDetailModal({
 
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>Kích thước:</span>
-                <span className="font-mono font-medium text-foreground">0 x 0 x 0 (cm)</span>
+                <span className="tabular-nums font-medium text-foreground">0 x 0 x 0 (cm)</span>
               </div>
 
               <div className="grid grid-cols-2 gap-2 text-[13px]">
@@ -2751,7 +2751,7 @@ export function OrderPancakeDetailModal({
                     value={carrierTrackingCode}
                     onChange={(e) => setCarrierTrackingCode(e.target.value)}
                     placeholder="Mã vận đơn ĐVVC..."
-                    className="h-10 font-mono text-[13px]"
+                    className="h-10 tabular-nums text-[13px]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -2795,6 +2795,7 @@ export function OrderPancakeDetailModal({
                       size="sm"
                       onClick={() => handleSpx("fee")}
                       disabled={!!spxBusy}
+                      className="text-[13px]"
                     >
                       Tính phí SPX
                     </Button>
@@ -2803,6 +2804,7 @@ export function OrderPancakeDetailModal({
                         size="sm"
                         onClick={() => handleSpx("create")}
                         disabled={!!spxBusy}
+                      className="text-[13px]"
                       >
                         Tạo vận đơn SPX
                       </Button>
@@ -2814,6 +2816,7 @@ export function OrderPancakeDetailModal({
                           size="sm"
                           onClick={() => handleSpx("track")}
                           disabled={!!spxBusy}
+                      className="text-[13px]"
                         >
                           Xem hành trình
                         </Button>
@@ -2822,6 +2825,7 @@ export function OrderPancakeDetailModal({
                           size="sm"
                           onClick={() => handleSpx("waybill")}
                           disabled={!!spxBusy}
+                      className="text-[13px]"
                         >
                           Xem vận đơn SPX
                         </Button>
@@ -2831,7 +2835,7 @@ export function OrderPancakeDetailModal({
                             size="sm"
                             onClick={() => onPrintSpxLabel(order)}
                           >
-                            <Printer className="h-4 w-4" /> In nhãn SPX
+                            <Printer className="h-4 w-4" /> <span className="text-[13px]">In nhãn SPX</span>
                           </Button>
                         )}
                         <Button
@@ -2839,6 +2843,7 @@ export function OrderPancakeDetailModal({
                           size="sm"
                           onClick={() => handleSpx("update", { codAmount })}
                           disabled={!!spxBusy}
+                      className="text-[13px]"
                         >
                           Đồng bộ COD sang SPX
                         </Button>
@@ -2847,7 +2852,7 @@ export function OrderPancakeDetailModal({
                           size="sm"
                           onClick={() => handleSpx("cancel")}
                           disabled={!!spxBusy}
-                          className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          className="border-destructive/30 text-[13px] text-destructive hover:bg-destructive/10 hover:text-destructive"
                         >
                           Hủy vận đơn
                         </Button>
