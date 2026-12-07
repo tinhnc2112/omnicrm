@@ -31,6 +31,7 @@ import {
   SpxCookieNotConfiguredError,
 } from "@/lib/spxCookieClient";
 import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
+import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
 
 // Các thao tác SPX trên đơn FB CRM. Mọi key đều nằm phía server, route này
 // không bao giờ trả key về client.
@@ -312,6 +313,19 @@ async function handleSpxCookieAction(
       if (_spxNewStatus) (order as any).status = _spxNewStatus;
       (order as any).updatedAt = new Date().toISOString();
       await saveOrder(order);
+      // Cung fallback nhu cron refresh: hien moc SPX that trong hoi
+      // thoai bang su kien he thong chong trung, ke ca khi Meta khong
+      // tra noi dung tin template. Loi ghi su kien khong lam hong tra
+      // cuu hanh trinh.
+      try {
+        await syncSpxConversationEvents(getPrisma(), {
+          trackingCode: String(trackingNo),
+          info,
+          order,
+        });
+      } catch (eventErr) {
+        console.error("[spx track] ghi su kien hoi thoai loi:", eventErr);
+      }
     }
     // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend — raw chua
     // SDT/dia chi khach. Chi tra cac truong da map o tren.
