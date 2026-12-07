@@ -6,6 +6,7 @@ import {
 } from "@/lib/realConversationsStore";
 import { pullWorkerMessages } from "@/lib/fbWebhookPull";
 import { getPrisma } from "@/lib/prisma";
+import { getFbWebhookConfig } from "@/lib/webhookConfig";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -32,12 +33,16 @@ export async function GET(req: NextRequest) {
   const ua = (req.headers.get("user-agent") || "").toLowerCase();
   const bearerOk = !!secret && auth === `Bearer ${secret}`;
   const isVercelCron = ua.includes("vercel-cron");
-  if (secret && !bearerOk && !isVercelCron) {
+  const pullHeader = req.headers.get("x-pull-secret") || "";
+  const cfg = await getFbWebhookConfig().catch(() => null);
+  const pullSecret = cfg?.fbWorkerPullSecret || "";
+  const pullOk = !!pullSecret && pullHeader === pullSecret;
+  if ((secret || pullSecret) && !bearerOk && !isVercelCron && !pullOk) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
-  if (!secret) {
+  if (!secret && !pullSecret) {
     console.warn(
-      "[cron reconcile-auto-orders] CRON_SECRET chua cau hinh — chap nhan request, nen dat CRON_SECRET tren Vercel."
+      "[cron reconcile-auto-orders] chua co CRON_SECRET/pull secret — chap nhan request."
     );
   }
 
