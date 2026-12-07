@@ -7,6 +7,7 @@ import {
   SpxCookieSessionExpiredError,
 } from "@/lib/spxCookieClient";
 import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
+import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +83,11 @@ export async function GET(req: NextRequest) {
         carrierProvider: true,
         carrierTrackingCode: true,
         spxStatusText: true,
+        customerId: true,
+        channelId: true,
+        pageId: true,
+        customerPhone: true,
+        receiverPhone: true,
       },
     });
 
@@ -106,6 +112,14 @@ export async function GET(req: NextRequest) {
       statusText?: string | null;
       eventCount?: number;
       statusChangedTo?: string | null;
+      conversationEvents?: {
+        linked: boolean;
+        created: number;
+        updated: number;
+        unchanged: number;
+        kinds: string[];
+        reason?: string;
+      };
       error?: string;
     } | undefined> = new Array(targets.length);
     // Cap nhat DB gom lai o cuoi (1 transaction) thay vi update xen giua
@@ -116,6 +130,10 @@ export async function GET(req: NextRequest) {
     let deliveredCount = 0;
     let returnedCount = 0;
     let shippedCount = 0;
+    let conversationEventsCreated = 0;
+    let conversationEventsUpdated = 0;
+    let conversationEventsUnchanged = 0;
+    let conversationEventsUnlinked = 0;
     let cookieExpired = false;
     let lastError = "";
 
@@ -163,6 +181,47 @@ export async function GET(req: NextRequest) {
           if (Object.keys(updateData).length > 0) {
             pendingUpdates.push({ id: o.id, data: updateData });
           }
+          // Fallback hien thi trong hoi thoai: Meta co the khong tra
+          // noi dung tin template SPX, nen tao su kien he thong tu moc
+          // SPX that. Ham tu chong trung theo ma van don + loai moc va
+          // chi gan khi lien ket khach/kenh chac chan.
+          let conversationEvents;
+          try {
+            conversationEvents = await syncSpxConversationEvents(prisma, {
+              trackingCode: trackingNo,
+              info,
+              order: o,
+            });
+          } catch (eventErr: any) {
+            // Loi ghi su kien khong duoc lam hong refresh trang thai don;
+            // lan refresh sau se thu lai nho id xac dinh.
+            console.error(
+              "[cron spx-tracking-refresh] ghi su kien hoi thoai loi:",
+              o.code,
+              eventErr
+            );
+            conversationEvents = {
+              linked: false,
+              created: 0,
+              updated: 0,
+              unchanged: 0,
+              kinds: [],
+              reason: "event_sync_error",
+            };
+          }
+          conversationEventsCreated += conversationEvents.created;
+          conversationEventsUpdated += conversationEvents.updated;
+          conversationEventsUnchanged += conversationEvents.unchanged;
+          if (!conversationEvents.linked && conversationEvents.kinds.length === 0) {
+            // Chi dem unlinked khi that su co moc can hien; don chua lay
+            // hang (chua co moc) khong phai loi lien ket.
+            if (
+              conversationEvents.reason === "unlinked_or_ambiguous" ||
+              conversationEvents.reason === "event_sync_error"
+            ) {
+              conversationEventsUnlinked += 1;
+            }
+          }
           refreshed += 1;
           fetchedResults[idx] = {
             code: o.code,
@@ -170,6 +229,14 @@ export async function GET(req: NextRequest) {
             statusText: info.statusText || null,
             eventCount,
             statusChangedTo: statusChanged,
+            conversationEvents: {
+              linked: conversationEvents.linked,
+              created: conversationEvents.created,
+              updated: conversationEvents.updated,
+              unchanged: conversationEvents.unchanged,
+              kinds: conversationEvents.kinds,
+              reason: conversationEvents.reason,
+            },
           };
         } catch (err: any) {
           failed += 1;
@@ -195,6 +262,45 @@ export async function GET(req: NextRequest) {
     await Promise.all(
       Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker())
     );
+    // Backfill ca da chung minh 06/12: hoi thoai Nguyen Thi Nhan co 2
+    // tin template SPX generic, nhung don khong nam trong app nen vong
+    // lap don o tren khong the gan. Chi chay khi SPX con tra moc giao
+    // thanh cong khop tin generic trong 30 phut (kiem tra trong ham);
+    // id su kien xac dinh nen refresh sau khong nhan ban.
+    let legacyConversationEvents: any = null;
+    if (!stopped) {
+      try {
+        const legacyInfo = await spxCookieTrackOrder("SPXVN06085331831C");
+        legacyConversationEvents = await syncSpxConversationEvents(prisma, {
+          trackingCode: "SPXVN06085331831C",
+          info: legacyInfo,
+          conversationId:
+            "fb_conv_1268198526371807_41484171591169776",
+          requireGenericNearDelivered: true,
+        });
+        conversationEventsCreated += legacyConversationEvents.created;
+        conversationEventsUpdated += legacyConversationEvents.updated;
+        conversationEventsUnchanged += legacyConversationEvents.unchanged;
+      } catch (legacyErr: any) {
+        console.error(
+          "[cron spx-tracking-refresh] backfill su kien legacy loi:",
+          legacyErr
+        );
+        legacyConversationEvents = {
+          linked: false,
+          created: 0,
+          updated: 0,
+          unchanged: 0,
+          kinds: [],
+          reason: "legacy_event_sync_error",
+        };
+        if (legacyErr instanceof SpxCookieSessionExpiredError) {
+          cookieExpired = true;
+          lastError = String(legacyErr?.message || legacyErr);
+        }
+      }
+    }
+
     // Don nao chua kip chay khi gap cookie het han thi khong co ket qua
     // (giong ban cu: break khoi vong lap, don sau khong xuat hien).
     const results = fetchedResults.filter(
@@ -236,6 +342,10 @@ export async function GET(req: NextRequest) {
           deliveredCount,
           returnedCount,
           shippedCount,
+          conversationEventsCreated,
+          conversationEventsUpdated,
+          conversationEventsUnchanged,
+          conversationEventsUnlinked,
           cookieExpired,
         })
       );
@@ -253,6 +363,11 @@ export async function GET(req: NextRequest) {
       deliveredCount,
       returnedCount,
       shippedCount,
+      conversationEventsCreated,
+      conversationEventsUpdated,
+      conversationEventsUnchanged,
+      conversationEventsUnlinked,
+      legacyConversationEvents,
       cookieExpired,
       error: lastError || null,
       results,
