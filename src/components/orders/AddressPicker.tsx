@@ -118,9 +118,12 @@ interface AddressPickerProps {
   // Goi khi o dan dia chi duoc focus (POS dung de mo danh sach goi y
   // dia chi tu tin nhan).
   onPasteFocus?: () => void;
+  // Ban gon cho Chi tiet don hang: o dan 1 dong, cac cap dia gioi nam
+  // tren cung mot hang de khong lap/chiem chieu cao nhu form tao don.
+  compact?: boolean;
 }
 
-export function AddressPicker({ value, onChange, onPasteFocus }: AddressPickerProps) {
+export function AddressPicker({ value, onChange, onPasteFocus, compact = false }: AddressPickerProps) {
   const [pasteText, setPasteText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [wardOther, setWardOther] = useState(false);
@@ -387,11 +390,15 @@ export function AddressPicker({ value, onChange, onPasteFocus }: AddressPickerPr
     set({ ward: name });
   }
 
-  const selectCls =
-    "w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden";
-  const inputCls =
-    "w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden";
-  const labelCls = "text-xs font-medium text-[#6E6E73] block mb-0.5";
+  const selectCls = compact
+    ? "w-full min-w-0 h-9 px-2 bg-white border border-[#D2D2D7] rounded-lg text-xs text-[#1D1D1F] outline-hidden"
+    : "w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden";
+  const inputCls = compact
+    ? "w-full min-w-0 h-9 px-2.5 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden"
+    : "w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden";
+  const labelCls = compact
+    ? "text-[11px] font-medium text-[#6E6E73] block mb-0.5 truncate"
+    : "text-xs font-medium text-[#6E6E73] block mb-0.5";
 
   const provinceOptions = withCurrent(
     value.era === "old" ? oldProvinces : newProvinces,
@@ -403,24 +410,26 @@ export function AddressPicker({ value, onChange, onPasteFocus }: AddressPickerPr
     <div className="space-y-2">
       {/* Dan dia chi day du de tu dien */}
       <div>
-        <label className={labelCls}>Dán địa chỉ đầy đủ để tự điền</label>
+        {!compact && <label className={labelCls}>Dán địa chỉ đầy đủ để tự điền</label>}
         <textarea
-          rows={2}
+          rows={compact ? 1 : 2}
           value={pasteText}
           onChange={(e) => setPasteText(e.target.value)}
           onBlur={applyPaste}
           onFocus={onPasteFocus}
           placeholder="Vd: Xóm 7, Thôn 6, xã Tiến Thắng, huyện Lý Nhân, tỉnh Hà Nam"
-          className="w-full px-3 py-2 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden resize-none"
+          className={`w-full px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden resize-none ${compact ? "h-9 py-2" : "py-2"}`}
         />
         <div className="mt-1 flex items-start justify-between gap-2">
-          <span className="text-xs text-[#6E6E73]">
-            Dán xong bấm ra ngoài hoặc bấm “Tự điền” — địa chỉ sẽ tự tách vào các mục bên dưới.
-          </span>
+          {!compact && (
+            <span className="text-xs text-[#6E6E73]">
+              Dán xong bấm ra ngoài hoặc bấm “Tự điền” — địa chỉ sẽ tự tách vào các mục bên dưới.
+            </span>
+          )}
           <button
             type="button"
             onClick={applyPaste}
-            className="shrink-0 h-8 px-3 bg-[#0071E3] text-white rounded-lg text-xs font-medium"
+            className={`shrink-0 h-8 px-3 bg-[#0071E3] text-white rounded-lg text-xs font-medium ${compact ? "ml-auto" : ""}`}
           >
             Tự điền
           </button>
@@ -438,7 +447,7 @@ export function AddressPicker({ value, onChange, onPasteFocus }: AddressPickerPr
               : "text-[#6E6E73]"
           }`}
         >
-          Cũ (trước 07/2025)
+          {compact ? "Địa giới cũ" : "Cũ (trước 07/2025)"}
         </button>
         <button
           type="button"
@@ -449,7 +458,7 @@ export function AddressPicker({ value, onChange, onPasteFocus }: AddressPickerPr
               : "text-[#6E6E73]"
           }`}
         >
-          Mới (từ 07/2025)
+          {compact ? "Địa giới mới" : "Mới (từ 07/2025)"}
         </button>
       </div>
 
@@ -471,8 +480,9 @@ export function AddressPicker({ value, onChange, onPasteFocus }: AddressPickerPr
         </div>
       )}
 
+      <div className={compact ? `grid gap-2 ${value.era === "old" ? "grid-cols-3" : "grid-cols-2"}` : "space-y-2"}>
       {/* Tinh / TP */}
-      <div>
+      <div className="min-w-0">
         <label className={labelCls}>Tỉnh / Thành phố</label>
         <select
           value={value.province}
@@ -490,7 +500,7 @@ export function AddressPicker({ value, onChange, onPasteFocus }: AddressPickerPr
 
       {/* Quan / Huyen — chi che do cu */}
       {value.era === "old" && (
-        <div>
+        <div className="min-w-0">
           <label className={labelCls}>Quận / Huyện</label>
           <select
             value={value.district}
@@ -509,7 +519,7 @@ export function AddressPicker({ value, onChange, onPasteFocus }: AddressPickerPr
       )}
 
       {/* Phuong / Xa */}
-      <div>
+      <div className="min-w-0">
         <label className={labelCls}>Phường / Xã</label>
         {wardOther ? (
           <div className="flex gap-1.5">
@@ -547,6 +557,7 @@ export function AddressPicker({ value, onChange, onPasteFocus }: AddressPickerPr
             <option value={OTHER_VALUE}>Tên khác (nhập tay)…</option>
           </select>
         )}
+      </div>
       </div>
 
       {/* So nha / duong / thon xom */}
