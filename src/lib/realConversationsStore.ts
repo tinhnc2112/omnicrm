@@ -1537,6 +1537,11 @@ export async function fastSyncLatestConversationsDetailed(
             reachedWatermark = true;
             break;
           }
+          const alreadyMerged = await getAlreadyMergedRawConversations(
+            prisma,
+            page,
+            conversations
+          );
           let stoppedMidPage = false;
           for (const raw of conversations) {
             if (Date.now() - startedAt > POLL_TIME_BUDGET_MS - 3000) {
@@ -1553,7 +1558,7 @@ export async function fastSyncLatestConversationsDetailed(
             }
             if (newestSeen === null && updatedMs) newestSeen = updatedMs;
             // Bo qua nhanh hoi thoai da hop nhat day du (khong lap lai).
-            if (await isConversationAlreadyMerged(prisma, page, raw)) {
+            if (alreadyMerged.has(raw)) {
               merged++;
               processedThisPage++;
               continue;
@@ -1790,6 +1795,63 @@ function decodeBackfillCursor(cursor: string | null | undefined): Record<string,
 // merge dat lastMessageAt = new Date(raw.updated_time)) VA so tin trong
 // DB >= so tin trong raw (merge truoc khong bi ngat giua chung). Neu
 // khong khop thi merge day du binh thuong (khong mat tin).
+async function getAlreadyMergedRawConversations(
+  prisma: any,
+  page: { pageId: string },
+  rawConversations: any[]
+): Promise<Set<any>> {
+  const merged = new Set<any>();
+  try {
+    const candidates = rawConversations.map((raw) => {
+      const participants = raw.participants?.data || [];
+      const customerPart = participants.find((p: any) => p.id !== page.pageId) || participants[0];
+      const customerPsid = customerPart ? customerPart.id : raw.id;
+      return {
+        raw,
+        convIds: [
+          `fb_conv_${page.pageId}_${customerPsid}`,
+          `fb_conv_${customerPsid}`,
+        ],
+        rawTime: raw.updated_time ? new Date(raw.updated_time).getTime() : 0,
+        rawMsgCount: (raw.messages?.data || []).length,
+      };
+    });
+    const convIds = [...new Set(candidates.flatMap((c) => c.convIds))];
+    if (convIds.length === 0) return merged;
+    const [convRows, countRows] = await Promise.all([
+      prisma.conversation.findMany({
+        where: { id: { in: convIds } },
+        select: { id: true, lastMessageAt: true },
+      }),
+      prisma.message.groupBy({
+        by: ["conversationId"],
+        where: { conversationId: { in: convIds } },
+        _count: { id: true },
+      }),
+    ]);
+    const convById = new Map(convRows.map((c: any) => [c.id, c]));
+    const countByConvId = new Map(
+      countRows.map((r: any) => [r.conversationId, r._count?.id || 0])
+    );
+    for (const candidate of candidates) {
+      const done = candidate.convIds.some((convId) => {
+        const conv = convById.get(convId);
+        if (!conv || !candidate.rawTime) return false;
+        const dbTime = conv.lastMessageAt ? new Date(conv.lastMessageAt).getTime() : 0;
+        return (
+          dbTime === candidate.rawTime &&
+          (countByConvId.get(convId) || 0) >= candidate.rawMsgCount
+        );
+      });
+      if (done) merged.add(candidate.raw);
+    }
+  } catch {
+    // Loi kiem tra nhanh thi merge day du nhu cu, khong bo sot.
+    return new Set();
+  }
+  return merged;
+}
+
 async function isConversationAlreadyMerged(
   prisma: any,
   page: { pageId: string },
@@ -1901,6 +1963,11 @@ export async function backfillConversationsPage(
         stopReason = "empty";
       } else {
         let stoppedMidPage = false;
+        const alreadyMerged = await getAlreadyMergedRawConversations(
+          prisma,
+          page,
+          conversations
+        );
         for (const raw of conversations) {
           if (Date.now() - startedAt > BACKFILL_TIME_BUDGET_MS - 3000) {
             stoppedMidPage = true;
@@ -1916,7 +1983,7 @@ export async function backfillConversationsPage(
           }
           // Bo qua hop nhat day du neu hoi thoai da xong (re, nhanh) —
           // neu khong moi lan goi lai se hop nhat lai tu dau trang.
-          if (await isConversationAlreadyMerged(prisma, page, raw)) {
+          if (alreadyMerged.has(raw)) {
             result.processedConversations++;
             result.skippedConversations++;
             result.scannedMessages += (raw.messages?.data || []).length;
