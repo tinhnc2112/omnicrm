@@ -2935,7 +2935,7 @@ export default function OrdersPage() {
         <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
           <DialogContent className="flex max-h-[90vh] w-full max-w-2xl flex-col gap-0 overflow-hidden p-0 max-md:h-[100dvh] max-md:max-h-[100dvh] max-md:max-w-[100vw] max-md:rounded-none">
             <DialogHeader className="shrink-0 flex-row items-center justify-between space-y-0 border-b px-5 py-4 text-left max-md:hidden">
-              <DialogTitle className="text-[15px] font-semibold">Tạo đơn hàng</DialogTitle>
+              <DialogTitle className="text-[14px] font-semibold">Tạo đơn hàng</DialogTitle>
             </DialogHeader>
             {/* Mobile kieu Pancake: cac the San pham / Thanh toan / Ghi chu /
                 Thong tin van chuyen + nut Luu full chieu rong. Dung dung state
@@ -2973,7 +2973,7 @@ export default function OrdersPage() {
               <div className="flex-1 overflow-y-auto p-3 space-y-3">
                 <div className="bg-card rounded-2xl border border-border p-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-[15px] font-semibold">Sản phẩm</span>
+                    <span className="text-[14px] font-semibold">Sản phẩm</span>
                     <button
                       type="button"
                       onClick={() => setCreateMobilePickerOpen((v) => !v)}
@@ -2985,7 +2985,7 @@ export default function OrdersPage() {
                   </div>
                   <div className="mt-3 flex items-center gap-2">
                     <Store className="w-5 h-5 text-muted-foreground shrink-0" />
-                    <span className="text-[14px] truncate">
+                    <span className="text-[13px] truncate">
                       {(channels || []).find((c: any) => c.id === createChannelId)?.name || "—"}
                     </span>
                     <span className="ml-auto text-[13px] text-muted-foreground shrink-0">
@@ -2994,7 +2994,7 @@ export default function OrdersPage() {
                   </div>
                   <div className="mt-2 flex items-center gap-2">
                     <Warehouse className="w-5 h-5 text-muted-foreground shrink-0" />
-                    <span className="text-[14px] truncate">
+                    <span className="text-[13px] truncate">
                       {(warehouses || []).find((w: any) => w.id === createWarehouseId)?.name || "—"}
                     </span>
                     <span className="ml-auto text-[13px] text-muted-foreground shrink-0">
@@ -3007,7 +3007,7 @@ export default function OrdersPage() {
                         <div key={it.id || idx} className="py-2.5">
                           <div className="flex items-center gap-2">
                             <span className="flex-1 min-w-0">
-                              <span className="block truncate text-[14px]">{it.productName}</span>
+                              <span className="block truncate text-[13px]">{it.productName}</span>
                               <span className="block text-xs text-muted-foreground">{it.sku}</span>
                             </span>
                             <span className="flex items-center gap-1 shrink-0">
@@ -3019,7 +3019,7 @@ export default function OrdersPage() {
                               >
                                 −
                               </button>
-                              <span className="w-6 text-center text-[14px] tabular-nums">{it.quantity}</span>
+                              <span className="w-6 text-center text-[13px] tabular-nums">{it.quantity}</span>
                               <button
                                 type="button"
                                 aria-label="Tăng số lượng"
@@ -3029,7 +3029,7 @@ export default function OrdersPage() {
                                 +
                               </button>
                             </span>
-                            <span className="w-[72px] text-right text-[14px] font-medium tabular-nums shrink-0">
+                            <span className="w-[72px] text-right text-[13px] font-medium tabular-nums shrink-0">
                               {formatVND(it.totalPrice)}
                             </span>
                             <button
@@ -3081,13 +3081,13 @@ export default function OrdersPage() {
                                   className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2"
                                 >
                                   <span className="min-w-0">
-                                    <span className="block truncate text-[14px]">{v ? `${p.name} - ${v.name}` : p.name}</span>
+                                    <span className="block truncate text-[13px]">{v ? `${p.name} - ${v.name}` : p.name}</span>
                                     <span className="block truncate text-xs text-muted-foreground">
                                       Mã: {v ? v.sku : p.sku}
                                       {typeof stock === "number" ? ` | Tồn: ${stock}` : ""}
                                     </span>
                                   </span>
-                                  <span className="text-primary font-medium shrink-0 tabular-nums text-[14px]">
+                                  <span className="text-primary font-medium shrink-0 tabular-nums text-[13px]">
                                     {formatVND((v?.price ?? p.basePrice) || 0)}
                                   </span>
                                 </button>
@@ -3105,13 +3105,13 @@ export default function OrdersPage() {
                               className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2"
                             >
                               <span className="min-w-0">
-                                <span className="block truncate text-[14px]">{r.displayName}</span>
+                                <span className="block truncate text-[13px]">{r.displayName}</span>
                                 <span className="block truncate text-xs text-muted-foreground">
                                   {r.subText}
                                   {typeof r.stock === "number" ? ` | Tồn: ${r.stock}` : ""}
                                 </span>
                               </span>
-                              <span className="text-primary font-medium shrink-0 tabular-nums text-[14px]">
+                              <span className="text-primary font-medium shrink-0 tabular-nums text-[13px]">
                                 {formatVND(r.price)}
                               </span>
                             </button>
@@ -3128,14 +3128,14 @@ export default function OrdersPage() {
                   <button
                     type="button"
                     onClick={() => setCreateMobilePickerOpen((v) => !v)}
-                    className="mt-3 w-full border border-dashed border-border rounded-xl py-2.5 text-[14px] flex items-center justify-center gap-1.5"
+                    className="mt-3 w-full border border-dashed border-border rounded-xl py-2.5 text-[13px] flex items-center justify-center gap-1.5"
                   >
                     <Plus className="w-4 h-4" /> Thêm sản phẩm
                   </button>
                 </div>
                 <div className="bg-card rounded-2xl border border-border p-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-[15px] font-semibold">Thanh toán</span>
+                    <span className="text-[14px] font-semibold">Thanh toán</span>
                     <button
                       type="button"
                       onClick={() => setCreateMobilePayEditOpen((v) => !v)}
@@ -3145,7 +3145,7 @@ export default function OrdersPage() {
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   </div>
-                  <div className="mt-3 space-y-2 text-[14px]">
+                  <div className="mt-3 space-y-2 text-[13px]">
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Tổng số tiền</span>
                       <span className="font-medium tabular-nums">{formatVND(createSubtotal)}</span>
@@ -3223,13 +3223,13 @@ export default function OrdersPage() {
                 </div>
                 <div className="bg-card rounded-2xl border border-border p-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-[15px] font-semibold">Ghi chú</span>
+                    <span className="text-[14px] font-semibold">Ghi chú</span>
                   </div>
                   {createInternalNote.trim() === "" && !createMobileNoteOpen ? (
                     <button
                       type="button"
                       onClick={() => setCreateMobileNoteOpen(true)}
-                      className="mt-3 w-full border border-dashed border-border rounded-xl py-2.5 text-[14px] flex items-center justify-center gap-1.5"
+                      className="mt-3 w-full border border-dashed border-border rounded-xl py-2.5 text-[13px] flex items-center justify-center gap-1.5"
                     >
                       <Plus className="w-4 h-4" /> Thêm ghi chú
                     </button>
@@ -3255,7 +3255,7 @@ export default function OrdersPage() {
                 </div>
                 <div className="bg-card rounded-2xl border border-border p-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-[15px] font-semibold">Thông tin vận chuyển</span>
+                    <span className="text-[14px] font-semibold">Thông tin vận chuyển</span>
                     <button
                       type="button"
                       onClick={() => setCreateMobileShipEditOpen((v) => !v)}
@@ -3335,7 +3335,7 @@ export default function OrdersPage() {
                   type="button"
                   onClick={handleConfirmCreate}
                   disabled={isCreating}
-                  className="w-full h-11 rounded-xl bg-[#0071E3] text-white text-[15px] font-semibold disabled:opacity-50"
+                  className="w-full h-11 rounded-xl bg-[#0071E3] text-white text-[14px] font-semibold disabled:opacity-50"
                 >
                   {isCreating ? "Đang tạo..." : "Lưu"}
                 </button>
@@ -3593,16 +3593,16 @@ export default function OrdersPage() {
                 </div>
                 <div className="flex justify-between border-t border-border pt-1.5">
                   <span className="font-medium">Tổng tiền cần thu</span>
-                  <span className="font-medium text-destructive tabular-nums">{formatVND(createTotal)}</span>
+                  <span className="font-semibold text-destructive tabular-nums">{formatVND(createTotal)}</span>
                 </div>
               </div>
               {createError && <p className="text-[13px] text-destructive">{createError}</p>}
             </div>
             <DialogFooter className="shrink-0 border-t border-border px-5 py-4 max-md:hidden">
-              <Button variant="outline" onClick={() => setIsModalOpen(false)} disabled={isCreating}>
+              <Button variant="outline" onClick={() => setIsModalOpen(false)} disabled={isCreating} className="text-[13px]">
                 Hủy bỏ
               </Button>
-              <Button onClick={handleConfirmCreate} disabled={isCreating}>
+              <Button onClick={handleConfirmCreate} disabled={isCreating} className="text-[13px] font-semibold">
                 {isCreating ? "Đang tạo..." : "Tạo đơn"}
               </Button>
             </DialogFooter>
