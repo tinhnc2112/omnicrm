@@ -77,8 +77,12 @@ p, span, label, td, th {
   text-wrap: pretty;
 }
 
-/* Tabular numeric alignment for prices, quantities, dates and codes */
-.tabular-nums, table td, .price-tag, .stat-value, code, .font-mono {
+/* So tien/so luong thang hang nhung van theo font sans cua app;
+   chi code/ma rieng moi dung mono khi component chi dinh font-mono. */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+.price-tag, .stat-value, code, .font-mono {
   font-family: var(--font-mono), monospace;
   font-variant-numeric: tabular-nums;
 }
