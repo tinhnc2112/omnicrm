@@ -49,6 +49,17 @@ const CANCELLED_OR_RETURNED = new Set(["CANCELLED", "RETURNED"]);
 // luu don 5 mon tren ban online). Tang len 60s/15s cho du.
 const ORDER_TX_OPTS = { maxWait: 15000, timeout: 60000 };
 
+function orderErrorResponse(action: string, error: unknown) {
+  console.error(`[orders] ${action} failed:`, error);
+  return NextResponse.json(
+    {
+      success: false,
+      error: "Không lưu được đơn hàng. Dữ liệu chưa thay đổi, vui lòng thử lại.",
+    },
+    { status: 500 }
+  );
+}
+
 /** Gom cac dong cung san pham + bien the (don co the co 2 dong trung ten
     nhu don 0008): tru kho 1 lan theo tong so luong, ket qua giong he
     xu ly tung dong. */
@@ -515,7 +526,7 @@ export async function POST(req: NextRequest) {
       reusedExistingOrder: result.reusedExistingOrder,
     });
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return orderErrorResponse("create", error);
   }
 }
 
@@ -776,7 +787,7 @@ export async function PATCH(req: NextRequest) {
     }
     return NextResponse.json({ success: true, count: toUpdate.length });
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return orderErrorResponse("update", error);
   }
 }
 
@@ -816,6 +827,6 @@ export async function DELETE(req: NextRequest) {
 
     return NextResponse.json({ success: true, message: "Đã xóa đơn hàng và hoàn tồn kho" });
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return orderErrorResponse("delete", error);
   }
 }

@@ -182,7 +182,7 @@ interface CrmStore {
   fetchOrders: () => Promise<void>;
   deleteOrder: (id: string) => Promise<boolean>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
-  updateOrderInfo: (orderId: string, updates: Partial<Order>) => Promise<void>;
+  updateOrderInfo: (orderId: string, updates: Partial<Order>) => Promise<boolean>;
   // Hủy đơn: chỉ hủy khi đơn đang chờ lấy hàng; nếu đã có vận đơn SPX thì thử hủy
   // vận đơn trước, rồi vẫn hủy đơn local kể cả khi SPX lỗi (SPX chưa có key).
   cancelOrder: (
@@ -2047,9 +2047,15 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           o.id === orderId ? { ...o, ...updates, updatedAt: new Date().toISOString() } : o
         ),
       }));
+      return true;
     } catch (e: any) {
       console.error("Lỗi cập nhật đơn hàng:", e);
-      alert("Không cập nhật được đơn hàng: " + (e?.message || "lỗi không rõ"));
+      const rawMessage = typeof e?.message === "string" ? e.message : "";
+      const friendlyMessage = /prisma|invalid .*invocation|unknown argument/i.test(rawMessage)
+        ? "Không lưu được đơn hàng. Dữ liệu chưa thay đổi, vui lòng thử lại."
+        : rawMessage || "Không lưu được đơn hàng. Dữ liệu chưa thay đổi, vui lòng thử lại.";
+      alert(friendlyMessage);
+      return false;
     }
   },
 
