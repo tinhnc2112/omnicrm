@@ -3,6 +3,34 @@ import { metaClient } from "@/lib/metaFacebookClient";
 import { getFbWebhookConfig, getAllConnectedPages } from "@/lib/webhookConfig";
 import { appendSentFacebookMessage } from "@/lib/realConversationsStore";
 
+function metaSendErrorResponse(error: any) {
+  const metaCode = error?.metaCode;
+  const metaSubcode = error?.metaSubcode;
+  console.error("Gửi tin Facebook thất bại:", { metaCode, metaSubcode, message: error?.message });
+  if (metaCode === 27 || metaCode === 2018464 || metaSubcode === 2018464) {
+    return NextResponse.json({ success:false, code:"THREAD_CONTROL_NOT_DEFAULT_APP", metaCode, metaSubcode,
+      error:"Không gửi được vì Conversation Routing chưa bật hoặc OmniCRM chưa phải ứng dụng mặc định của Trang. Vào Cài đặt Trang → Tin nhắn nâng cao (Conversation Routing) → chọn Omni CRM làm ứng dụng mặc định, rồi gửi lại. Khi đó AI Meta có thể không còn tự giữ/trả lời các đoạn chat mới." }, { status:409 });
+  }
+  if (metaSubcode === 2018300) {
+    return NextResponse.json({ success:false, code:"THREAD_CONTROLLED_BY_ANOTHER_APP", metaCode, metaSubcode,
+      error:"Không gửi được vì một ứng dụng khác đang kiểm soát đoạn chat này. Vào Cài đặt Trang → Tin nhắn nâng cao (Conversation Routing) → chọn Omni CRM làm ứng dụng mặc định, rồi gửi lại. Khi đó AI Meta có thể không còn tự giữ/trả lời các đoạn chat mới." }, { status:409 });
+  }
+  if (metaCode === 10 && [2018278, 2534022, 2018065].includes(metaSubcode)) {
+    return NextResponse.json({ success:false, code:"OUTSIDE_24H_WINDOW", metaCode, metaSubcode,
+      error:"Không gửi được tin thường vì khách chưa nhắn lại trong 24 giờ gần nhất. Chỉ tick “Gửi dạng cập nhật đơn hàng” nếu nội dung thật sự là cập nhật trạng thái đơn; tin chat thường phải chờ khách nhắn lại hoặc dùng mẫu Utility đã duyệt." }, { status:422 });
+  }
+  if (metaCode === 200 || metaCode === 230) {
+    return NextResponse.json({ success:false, code:"PAGES_MESSAGING_NOT_LIVE", metaCode, metaSubcode,
+      error:"Meta chưa cho OmniCRM gửi tin cho khách thường vì quyền pages_messaging chưa được duyệt và/hoặc ứng dụng chưa chuyển Live. Hiện chỉ tài khoản có vai trò trong ứng dụng mới nhận được tin thử." }, { status:403 });
+  }
+  if (metaCode === 190) {
+    return NextResponse.json({ success:false, code:"PAGE_TOKEN_INVALID", metaCode, metaSubcode,
+      error:"Token của Trang đã hết hạn hoặc bị thu hồi. Cần đổi lại Page Access Token trong Cài đặt OmniCRM." }, { status:403 });
+  }
+  return NextResponse.json({ success:false, code:"META_SEND_FAILED", metaCode, metaSubcode,
+    error: error?.message || "Meta từ chối gửi tin nhắn." }, { status:502 });
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -14,6 +42,9 @@ export async function POST(req: NextRequest) {
     const channelPage = channelId
       ? (await getAllConnectedPages()).find((p) => `fb_${p.pageId}` === channelId)
       : undefined;
+    if (channelId && !channelPage) {
+      return NextResponse.json({ success:false, code:"CHANNEL_NOT_FOUND", error:"Không tìm thấy Trang của hội thoại này trong OmniCRM." }, { status:400 });
+    }
     const pageAccessToken = channelPage?.pageAccessToken || config.pageAccessToken;
     const recipientPsid = body.recipientPsid;
     const text = body.text;
@@ -39,7 +70,7 @@ export async function POST(req: NextRequest) {
       } catch (takeErr: any) {
         const metaCode = takeErr?.metaCode;
         const metaSubcode = takeErr?.metaSubcode;
-        if (metaCode === 2018464 || metaSubcode === 2018464) {
+        if (metaCode === 27 || metaCode === 2018464 || metaSubcode === 2018464) {
           // OmniCRM chưa phải ứng dụng mặc định của Trang (Conversation
           // Routing chưa bật / app không phải mặc định) — không cố gửi
           // (sẽ lỗi #10 "another app is controlling this thread"), báo rõ
@@ -56,7 +87,7 @@ export async function POST(req: NextRequest) {
         }
         // Lỗi khác (vd đoạn chat đã do app này kiểm soát, hoặc lỗi tạm
         // thời) → vẫn thử gửi như cũ, để kết quả gửi quyết định.
-        console.error("Lỗi lấy quyền điều khiển đoạn chat (vẫn thử gửi):", takeErr?.message);
+        console.error("Lỗi lấy quyền điều khiển đoạn chat (vẫn thử gửi):", { metaCode, metaSubcode, message: takeErr?.message });
       }
     }
 
@@ -69,7 +100,7 @@ export async function POST(req: NextRequest) {
       if (textResult?.message_id) {
         try {
           await appendSentFacebookMessage({
-            pageId: channelPage?.pageId || config.pageId,
+            pageId: channelPage?.pageId || config.pageId || "",
             pageName: channelPage?.pageName || config.pageName || "Fanpage",
             recipientPsid,
             messageId: textResult.message_id,
@@ -106,7 +137,7 @@ export async function POST(req: NextRequest) {
             if (attRes?.message_id) {
               try {
                 await appendSentFacebookMessage({
-                  pageId: channelPage?.pageId || config.pageId,
+                  pageId: channelPage?.pageId || config.pageId || "",
                   pageName: channelPage?.pageName || config.pageName || "Fanpage",
                   recipientPsid,
                   messageId: attRes.message_id,
@@ -124,7 +155,8 @@ export async function POST(req: NextRequest) {
               }
             }
           } catch (e: any) {
-            console.error("Lỗi gửi đính kèm lên Meta:", e.message);
+            if (!textResult) throw e;
+            console.error("Lỗi gửi đính kèm lên Meta:", { metaCode:e?.metaCode, metaSubcode:e?.metaSubcode, message:e?.message });
           }
         }
       }
@@ -132,6 +164,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, textResult, attachmentResults });
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return metaSendErrorResponse(error);
   }
 }
