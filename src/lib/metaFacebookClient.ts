@@ -442,8 +442,8 @@ export class MetaFacebookClient {
     const all: any[] = [];
     let nextUrl: string | null = `${this.baseUrl}/${this.apiVersion}/${postId}/comments?fields=${fields}&order=reverse_chronological&limit=100&access_token=${pageAccessToken}`;
     while (nextUrl && all.length < max) {
-      const res = await fetch(nextUrl);
-      const data = await res.json();
+      const res: Response = await fetch(nextUrl);
+      const data: any = await res.json();
       if (!res.ok) {
         throw new Error(data.error?.message || "Không đọc được bình luận từ Facebook");
       }
