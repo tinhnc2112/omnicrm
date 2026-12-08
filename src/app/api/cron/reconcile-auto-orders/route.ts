@@ -91,6 +91,7 @@ export async function GET(req: NextRequest) {
         createdAt: true,
         channelId: true,
         internalNote: true,
+        creationSource: true,
         items: { select: { id: true } },
       },
       orderBy: { createdAt: "asc" },
@@ -104,7 +105,8 @@ export async function GET(req: NextRequest) {
         createdAt: order.createdAt.toISOString(),
         channelId: order.channelId,
         itemCount: order.items.length,
-        source: String(order.internalNote || "").startsWith("Tự tạo")
+        source: String(order.creationSource || "").startsWith("auto_phone") ||
+          String(order.internalNote || "").startsWith("Tự tạo")
           ? "auto"
           : "manual-or-updated",
       })),

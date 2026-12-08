@@ -39,6 +39,10 @@ import { useCrmStore, canCancelOrder } from "@/stores/useCrmStore";
 import { CarrierProvider, Order, OrderItem, OrderStatus, Product, ProductVariant } from "@/types";
 import { detectCarrier } from "@/lib/vietnameseAddressParser";
 import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
+import {
+  getOrderPaymentSummary,
+  sanitizeInternalNote,
+} from "@/lib/orderPayment";
 import { CustomerAvatar } from "@/components/conversations/CustomerAvatar";
 const OrderPancakeDetailModal = dynamic(
   () => import("@/components/modals/OrderPancakeDetailModal").then((m) => m.OrderPancakeDetailModal),
@@ -483,7 +487,7 @@ export default function OrdersPage() {
     setEditCustName(o.customerName || "");
     setEditCustPhone(o.customerPhone || "");
     setEditCustAddress(o.customerAddress || (o as any).fullAddress || "");
-    setEditCustNote(o.printNote || o.internalNote || "");
+    setEditCustNote(o.printNote || sanitizeInternalNote(o.internalNote) || "");
   };
 
   const handleSaveOrderCustomer = async (e: React.FormEvent) => {
@@ -1030,9 +1034,12 @@ export default function OrdersPage() {
           shippingFee: src.shippingFee ?? 0,
           discount: src.discount ?? 0,
           warehouseId: src.warehouseId || "wh_default",
-          internalNote: src.internalNote || "",
+          internalNote: sanitizeInternalNote(src.internalNote) || "",
           printNote: src.printNote || "",
-          paymentMethod: src.paymentMethod || "COD",
+          paymentMethod: "COD",
+          transferAmount: 0,
+          surcharge: src.surcharge || 0,
+          orderSource: "duplicate",
           channelId: src.channelId,
           channelName: src.channelName,
           pageId: src.pageId,
@@ -1236,6 +1243,10 @@ export default function OrdersPage() {
     [createItems]
   );
   const createTotal = Math.max(0, createSubtotal + (createShippingFee || 0) - (createDiscount || 0));
+  const createPaymentSummary = getOrderPaymentSummary({
+    totalAmount: createTotal,
+    transferAmount: createPaymentMethod === "BANK_TRANSFER" ? createTotal : 0,
+  });
 
   // Luu don moi: giong luong nhan ban (POST /api/orders truc tiep, ma moi
   // = max+1, trang thai Moi, tru kho). Don moi chua day DVVC nen xoa
@@ -1283,9 +1294,11 @@ export default function OrdersPage() {
           shippingFee: createShippingFee || 0,
           discount: createDiscount || 0,
           warehouseId: createWarehouseId || "wh_default",
-          internalNote: createInternalNote.trim(),
+          internalNote: sanitizeInternalNote(createInternalNote.trim()) || "",
           printNote: createPrintNote.trim(),
           paymentMethod: createPaymentMethod,
+          transferAmount: createPaymentMethod === "BANK_TRANSFER" ? createTotal : 0,
+          orderSource: "manual",
           // Khong gui channelId gia khi chua chon kenh — server se dung
           // Trang Facebook chinh dang ket noi (khong tao kenh ao).
           channelId: ch?.id || undefined,
@@ -3213,15 +3226,21 @@ export default function OrdersPage() {
                       <span className="font-semibold text-primary tabular-nums">{formatVND(createTotal)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-muted-foreground">Còn thiếu</span>
-                      <span className="font-medium text-destructive tabular-nums">
-                        {formatVND(createPaymentMethod === "BANK_TRANSFER" ? 0 : createTotal)}
+                      <span className="text-muted-foreground">{createPaymentSummary.label}</span>
+                      <span
+                        className={`font-medium tabular-nums ${
+                          createPaymentSummary.kind === "paid"
+                            ? "text-green-600"
+                            : "text-[#0071E3]"
+                        }`}
+                      >
+                        {formatVND(createPaymentSummary.amount)}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-muted-foreground">Đã thanh toán</span>
+                      <span className="text-muted-foreground">Đã chuyển khoản</span>
                       <span className="font-medium text-green-600 tabular-nums">
-                        {formatVND(createPaymentMethod === "BANK_TRANSFER" ? createTotal : 0)}
+                        {formatVND(createPaymentSummary.transferAmount)}
                       </span>
                     </div>
                   </div>
@@ -3373,8 +3392,8 @@ export default function OrdersPage() {
                 {createError && <p className="mb-2 text-[13px] text-destructive">{createError}</p>}
                 <div className="flex items-center gap-3">
                   <div className="shrink-0 leading-tight">
-                    <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
-                    <div className="text-[15px] font-semibold tabular-nums">{formatVND(createPaymentMethod === "COD" ? createTotal : 0)}</div>
+                    <div className="text-[11px] text-[#6E6E73]">{createPaymentSummary.label}</div>
+                    <div className="text-[15px] font-semibold tabular-nums">{formatVND(createPaymentSummary.amount)}</div>
                   </div>
                   <button
                     type="button"
@@ -3642,8 +3661,8 @@ export default function OrdersPage() {
             </div>
             <DialogFooter className="shrink-0 items-center border-t border-border px-4 py-2.5 max-md:hidden sm:justify-between">
               <div className="mr-auto leading-tight">
-                <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
-                <div className="text-[15px] font-semibold tabular-nums">{formatVND(createPaymentMethod === "COD" ? createTotal : 0)}</div>
+                <div className="text-[11px] text-[#6E6E73]">{createPaymentSummary.label}</div>
+                <div className="text-[15px] font-semibold tabular-nums">{formatVND(createPaymentSummary.amount)}</div>
               </div>
               <Button variant="outline" onClick={() => setIsModalOpen(false)} disabled={isCreating} className="rounded-full text-[13px]">
                 Hủy bỏ

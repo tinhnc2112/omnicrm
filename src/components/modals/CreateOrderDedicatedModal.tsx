@@ -41,6 +41,7 @@ import {
 import { CarrierProvider, Customer, Order, OrderItem, ProductVariant } from "@/types";
 import { HoverDropdownMenu } from "@/components/ui/hover-dropdown-menu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { getOrderPaymentSummary } from "@/lib/orderPayment";
 
 interface CreateOrderDedicatedModalProps {
   isOpen: boolean;
@@ -287,7 +288,16 @@ export function CreateOrderDedicatedModal({
   const subtotal = draftOrder.items.reduce((acc, it) => acc + it.totalPrice, 0);
   const effectiveShipping = draftOrder.isFreeShipping ? 0 : draftOrder.shippingFee;
   const totalAmount = Math.max(0, subtotal + effectiveShipping - draftOrder.discount);
-  const codAmount = draftOrder.isPaid ? 0 : totalAmount;
+  const paymentSummary = getOrderPaymentSummary({
+    totalAmount,
+    transferAmount:
+      draftOrder.transferAmount > 0
+        ? draftOrder.transferAmount
+        : draftOrder.isPaid || draftOrder.paymentMethod === "BANK_TRANSFER"
+          ? totalAmount
+          : 0,
+  });
+  const codAmount = paymentSummary.remainingCodAmount;
 
   const carrierList: { id: CarrierProvider; label: string; fee: string; eta: string }[] = [
     { id: "GHN", label: "Giao Hàng Nhanh", fee: "22.000₫", eta: "Giao ngày mai" },
@@ -767,8 +777,8 @@ export function CreateOrderDedicatedModal({
           {/* Footer: nut Luu full-width */}
           <div className="flex shrink-0 items-center gap-3 border-t border-[#D2D2D7] bg-white px-3 pt-2.5" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}>
             <div className="shrink-0 leading-tight">
-              <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
-              <div className="text-[15px] font-semibold tabular-nums text-[#1D1D1F]">{codAmount.toLocaleString("vi-VN")}₫</div>
+              <div className="text-[11px] text-[#6E6E73]">{paymentSummary.label}</div>
+              <div className="text-[15px] font-semibold tabular-nums text-[#1D1D1F]">{paymentSummary.amount.toLocaleString("vi-VN")}₫</div>
             </div>
             <button
               type="button"
@@ -1100,8 +1110,8 @@ export function CreateOrderDedicatedModal({
         {/* Footer Actions (desktop) */}
         <div className="shrink-0 px-4 py-2.5 bg-white border-t border-[#D2D2D7] flex items-center justify-between gap-3 max-md:hidden">
           <div className="leading-tight">
-            <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
-            <div className="text-[15px] font-semibold tabular-nums text-[#1D1D1F]">{codAmount.toLocaleString("vi-VN")}₫</div>
+            <div className="text-[11px] text-[#6E6E73]">{paymentSummary.label}</div>
+            <div className="text-[15px] font-semibold tabular-nums text-[#1D1D1F]">{paymentSummary.amount.toLocaleString("vi-VN")}₫</div>
           </div>
 
           <div className="flex items-center space-x-2.5">

@@ -6,6 +6,10 @@
 import { Channel, Order, Product, Warehouse } from "@/types";
 import { getPrisma } from "./prisma";
 import { toChannel, toOrder, toProduct, toWarehouse } from "./mappers";
+import {
+  creationSourceFromSystemNote,
+  sanitizeInternalNote,
+} from "./orderPayment";
 
 // Giao dich ghi lai TOAN BO danh sach (upsert + deleteMany + tao lai tung
 // dong) co the vuot qua timeout mac dinh 5s cua Prisma khi danh sach lon
@@ -329,6 +333,10 @@ function orderToDbData(o: Order): any {
     paymentMethod: o.paymentMethod === "BANK_TRANSFER" ? "BANK_TRANSFER" : "COD",
     isFreeShipping: !!o.isFreeShipping,
     isPaid: !!o.isPaid,
+    transferAmount: o.transferAmount ?? 0,
+    surcharge: o.surcharge ?? 0,
+    creationSource:
+      o.creationSource || creationSourceFromSystemNote(o.internalNote) || null,
     subtotal: o.subtotal ?? 0,
     shippingFee: o.shippingFee ?? 0,
     discount: o.discount ?? 0,
@@ -341,7 +349,7 @@ function orderToDbData(o: Order): any {
     shippingWard: o.ward || "",
     shippingAddress: o.detailAddress || o.customerAddress || "",
     fullAddress: o.fullAddress || o.customerAddress || "",
-    internalNote: o.internalNote || null,
+    internalNote: sanitizeInternalNote(o.internalNote),
     printNote: o.printNote || null,
     carrierProvider: o.carrierProvider || null,
     carrierTrackingCode: o.carrierTrackingCode || null,

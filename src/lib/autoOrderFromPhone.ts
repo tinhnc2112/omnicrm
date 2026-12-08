@@ -50,8 +50,8 @@ export interface AutoOrderInput {
   /** Thoi gian gui that cua tin (tu Meta/Zalo), dung de chan tin cu. */
   messageCreatedAt: Date | number;
   source: "facebook" | "zalo";
-  /** Ghi chu noi bo rieng cho don nay (vd don tu binh luan); mac dinh la cau chuan. */
-  internalNote?: string;
+  /** Nguon he thong de truy vet; khong ghi vao ghi chu noi bo. */
+  creationSource?: string;
 }
 
 export interface AutoOrderResult {
@@ -187,7 +187,8 @@ export async function maybeCreateOrderFromPhone(
           shippingWard: "",
           shippingAddress: "",
           fullAddress: "",
-          internalNote: input.internalNote || "Tự tạo khi khách gửi SĐT trong chat",
+          internalNote: null,
+          creationSource: input.creationSource || "auto_phone_chat",
           printNote: null,
           carrierProvider: null,
           tags: [],
@@ -388,7 +389,7 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
       // Binh luan: khach rieng theo SDT (khong dung khach bai viet).
       let targetCustomerId = conv.customerId;
       let targetCustomerName = custMap.get(conv.customerId)?.name || "";
-      let internalNote: string | undefined;
+      let creationSource: string | undefined;
       if (isComment) {
         const resolved = await resolvePhoneCustomer(phones[0]);
         if (!resolved) {
@@ -397,7 +398,7 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
         }
         targetCustomerId = resolved.customerId;
         targetCustomerName = resolved.customerName;
-        internalNote = "Tự tạo khi khách để SĐT trong bình luận bài viết — cần xác nhận tên khách";
+        creationSource = "auto_phone_comment";
       }
       result.candidates++;
 
@@ -415,7 +416,7 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
             : undefined,
         messageCreatedAt: row.createdAt,
         source: isZalo ? "zalo" : "facebook",
-        internalNote,
+        creationSource,
       });
       if (autoRes.created && autoRes.orderCode) {
         result.created++;

@@ -366,6 +366,9 @@ model Order {
   paymentMethod       PaymentMethod   @default(COD)
   isFreeShipping      Boolean         @default(false)
   isPaid              Boolean         @default(false)
+  transferAmount      Decimal         @default(0) @db.Decimal(12, 2) // Tiền khách đã chuyển khoản
+  surcharge           Decimal         @default(0) @db.Decimal(12, 2) // Phụ thu
+  creationSource      String?         // Nguồn hệ thống tạo đơn, tách khỏi ghi chú nội bộ
   
   // Giá trị tính toán
   subtotal            Decimal         @db.Decimal(12, 2) // Tiền hàng

@@ -4,6 +4,11 @@ import { getPrisma } from "@/lib/prisma";
 import { toOrder } from "@/lib/mappers";
 import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
 import { chooseReusableNewOrder, normalizePhoneKey } from "@/lib/orderReuse";
+import {
+  creationSourceFromSystemNote,
+  getOrderPaymentSummary,
+  sanitizeInternalNote,
+} from "@/lib/orderPayment";
 import { OrderStatus } from "@/types";
 
 // Danh sach truong hop le duoc phep sua qua PATCH (Chong Mass Assignment)
@@ -30,6 +35,9 @@ const ALLOWED_UPDATE_FIELDS = new Set([
   "warehouseId",
   "warehouseName",
   "isPaid",
+  "isFreeShipping",
+  "transferAmount",
+  "surcharge",
 ]);
 
 const CANCELLED_OR_RETURNED = new Set(["CANCELLED", "RETURNED"]);
@@ -160,6 +168,9 @@ export async function POST(req: NextRequest) {
       items,
       shippingFee,
       discount,
+      surcharge,
+      transferAmount,
+      isFreeShipping,
       carrierProvider,
       warehouseId,
       internalNote,
@@ -172,6 +183,7 @@ export async function POST(req: NextRequest) {
       tags,
       reuseOpenNewOrder,
       orderSource,
+      creationSource,
     } = body;
 
     // Dia chi co cau truc tu picker (submitCreateOrder gui kem chuoi
@@ -185,7 +197,7 @@ export async function POST(req: NextRequest) {
     const finalPageName = pageName || channelName || "Fanpage Facebook";
     const orderItems = Array.isArray(items) ? items : [];
 
-    const totalAmount = Math.max(
+    const subtotalAmount = Math.max(
       0,
       orderItems.reduce(
         (sum: number, it: any) =>
@@ -193,9 +205,24 @@ export async function POST(req: NextRequest) {
         0
       )
     );
-    const ship = Math.max(0, Number(shippingFee) || 0);
+    const freeShipping = isFreeShipping === true;
+    const ship = freeShipping ? 0 : Math.max(0, Number(shippingFee) || 0);
     const disc = Math.max(0, Number(discount) || 0);
-    const codAmount = Math.max(0, totalAmount + ship - disc);
+    const surchargeAmount = Math.max(0, Number(surcharge) || 0);
+    const totalAmount = Math.max(0, subtotalAmount + ship + surchargeAmount - disc);
+    const transferAmountValue =
+      transferAmount === undefined && paymentMethod === "BANK_TRANSFER"
+        ? totalAmount
+        : Math.max(0, Number(transferAmount) || 0);
+    const paymentSummary = getOrderPaymentSummary({
+      totalAmount,
+      transferAmount: transferAmountValue,
+    });
+    const codAmount = paymentSummary.remainingCodAmount;
+    const cleanInternalNote = sanitizeInternalNote(
+      typeof internalNote === "string" ? internalNote : null
+    );
+    const inferredCreationSource = creationSourceFromSystemNote(internalNote);
 
     const prisma = getPrisma();
 
@@ -323,10 +350,14 @@ export async function POST(req: NextRequest) {
       weightGrams: Number(it.weightGrams) || 0,
     }));
     const shouldReuseOpenNewOrder = reuseOpenNewOrder === true;
+    const requestedCreationSource =
+      typeof creationSource === "string" && /^[a-z0-9_-]{1,40}$/i.test(creationSource)
+        ? creationSource
+        : typeof orderSource === "string" && /^[a-z0-9_-]{1,40}$/i.test(orderSource)
+          ? orderSource
+          : null;
     const safeOrderSource =
-      typeof orderSource === "string" && /^[a-z0-9_-]{1,40}$/i.test(orderSource)
-        ? orderSource
-        : "api";
+      requestedCreationSource || inferredCreationSource || "api";
 
     // Tao/cap nhat don + tru kho trong 1 transaction. Khoa tu van theo
     // khach/SDT de 2 request dong thoi tu hoi thoai khong cung tao trung;
@@ -386,7 +417,12 @@ export async function POST(req: NextRequest) {
             data: {
               warehouseId: finalWarehouseId,
               paymentMethod: paymentMethod === "BANK_TRANSFER" ? "BANK_TRANSFER" : "COD",
-              subtotal: totalAmount,
+              isFreeShipping: freeShipping,
+              isPaid: paymentSummary.isPaid,
+              transferAmount: transferAmountValue,
+              surcharge: surchargeAmount,
+              creationSource: (target as any).creationSource || safeOrderSource,
+              subtotal: subtotalAmount,
               shippingFee: ship,
               discount: disc,
               totalAmount,
@@ -398,7 +434,10 @@ export async function POST(req: NextRequest) {
               shippingWard: addrWard || target.shippingWard,
               shippingAddress: addrDetail || target.shippingAddress,
               fullAddress: customerAddress?.trim() ? customerAddress.trim() : target.fullAddress,
-              internalNote: internalNote?.trim() ? internalNote : target.internalNote,
+              internalNote:
+                cleanInternalNote?.trim()
+                  ? cleanInternalNote
+                  : sanitizeInternalNote(target.internalNote),
               printNote: printNote?.trim() ? printNote : target.printNote,
               carrierProvider: carrierProvider || target.carrierProvider,
               tags: mergedTags,
@@ -434,9 +473,12 @@ export async function POST(req: NextRequest) {
           assignedSaleName: "Sale Trực Tuyến",
           status: "NEW",
           paymentMethod: paymentMethod === "BANK_TRANSFER" ? "BANK_TRANSFER" : "COD",
-          isFreeShipping: false,
-          isPaid: false,
-          subtotal: totalAmount,
+          isFreeShipping: freeShipping,
+          isPaid: paymentSummary.isPaid,
+          transferAmount: transferAmountValue,
+          surcharge: surchargeAmount,
+          creationSource: safeOrderSource,
+          subtotal: subtotalAmount,
           shippingFee: ship,
           discount: disc,
           totalAmount,
@@ -448,7 +490,7 @@ export async function POST(req: NextRequest) {
           shippingWard: addrWard,
           shippingAddress: addrDetail,
           fullAddress: customerAddress ? customerAddress.trim() : "",
-          internalNote: internalNote || null,
+          internalNote: cleanInternalNote,
           printNote: printNote || null,
           carrierProvider: carrierProvider || null,
           tags: Array.isArray(tags) ? tags.map((t: any) => String(t).trim()).filter(Boolean) : [],
@@ -591,9 +633,19 @@ export async function PATCH(req: NextRequest) {
           data.fullAddress = fa;
         }
         if (patch.printNote !== undefined) data.printNote = patch.printNote;
-        if (patch.internalNote !== undefined) data.internalNote = patch.internalNote;
-        if (patch.shippingFee !== undefined) data.shippingFee = Number(patch.shippingFee) || 0;
-        if (patch.discount !== undefined) data.discount = Number(patch.discount) || 0;
+        if (patch.internalNote !== undefined) {
+          data.internalNote = sanitizeInternalNote(
+            typeof patch.internalNote === "string" ? patch.internalNote : null
+          );
+          const inferredSource = creationSourceFromSystemNote(patch.internalNote);
+          if (inferredSource && !o.creationSource) data.creationSource = inferredSource;
+        }
+        if (patch.shippingFee !== undefined) data.shippingFee = Math.max(0, Number(patch.shippingFee) || 0);
+        if (patch.discount !== undefined) data.discount = Math.max(0, Number(patch.discount) || 0);
+        if (patch.surcharge !== undefined) data.surcharge = Math.max(0, Number(patch.surcharge) || 0);
+        if (patch.transferAmount !== undefined)
+          data.transferAmount = Math.max(0, Number(patch.transferAmount) || 0);
+        if (patch.isFreeShipping !== undefined) data.isFreeShipping = !!patch.isFreeShipping;
         if (patch.totalAmount !== undefined) data.totalAmount = Number(patch.totalAmount) || 0;
         if (patch.codAmount !== undefined) data.codAmount = Number(patch.codAmount) || 0;
         if (patch.paymentMethod !== undefined) data.paymentMethod = patch.paymentMethod;
@@ -631,20 +683,69 @@ export async function PATCH(req: NextRequest) {
               })),
             });
           }
-          // Tinh lai subtotal/totalAmount khi doi items (giu shippingFee/discount hien tai).
+          // Tinh lai subtotal/totalAmount khi doi items (giu cac khoan
+          // thanh toan hien tai neu patch khong gui lai).
           const itemsTotal = patch.items.reduce(
             (s: number, it: any) =>
               s + (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
             0
           );
           data.subtotal = itemsTotal;
-          const shipFee = patch.shippingFee !== undefined ? Number(patch.shippingFee) || 0 : Number(o.shippingFee) || 0;
-          const disc = patch.discount !== undefined ? Number(patch.discount) || 0 : Number(o.discount) || 0;
-          data.totalAmount = Math.max(0, itemsTotal + shipFee - disc);
-          data.codAmount = data.totalAmount;
           if (shouldAdjustItemInventory && patch.items.length > 0) {
             await deductInventoryTx(tx, patch.items, patch.warehouseId || o.warehouseId);
           }
+        }
+        const hasFinancialPatch =
+          Array.isArray(patch.items) ||
+          patch.shippingFee !== undefined ||
+          patch.discount !== undefined ||
+          patch.surcharge !== undefined ||
+          patch.transferAmount !== undefined ||
+          patch.isFreeShipping !== undefined;
+        if (hasFinancialPatch) {
+          const subtotalAmount =
+            data.subtotal !== undefined ? Number(data.subtotal) || 0 : Number(o.subtotal) || 0;
+          const freeShipping =
+            data.isFreeShipping !== undefined ? !!data.isFreeShipping : !!o.isFreeShipping;
+          const shipFee = freeShipping
+            ? 0
+            : data.shippingFee !== undefined
+              ? Number(data.shippingFee) || 0
+              : Number(o.shippingFee) || 0;
+          const disc =
+            data.discount !== undefined ? Number(data.discount) || 0 : Number(o.discount) || 0;
+          const surchargeAmount =
+            data.surcharge !== undefined ? Number(data.surcharge) || 0 : Number(o.surcharge) || 0;
+          const totalAmount = Math.max(
+            0,
+            subtotalAmount + shipFee + surchargeAmount - disc
+          );
+          let transferAmountValue =
+            data.transferAmount !== undefined
+              ? Number(data.transferAmount) || 0
+              : Number(o.transferAmount) || 0;
+          // Don cu chi co isPaid, chua co transferAmount: coi nhu da
+          // chuyen khoan du tong cu, nhung neu tong moi tang thi phan
+          // chenh lech thanh COD con lai thay vi tu coi la da tra du.
+          if (
+            data.transferAmount === undefined &&
+            transferAmountValue === 0 &&
+            o.isPaid &&
+            Number(o.totalAmount) > 0
+          ) {
+            transferAmountValue = Number(o.totalAmount) || 0;
+          }
+          const paymentSummary = getOrderPaymentSummary({
+            totalAmount,
+            transferAmount: transferAmountValue,
+          });
+          data.shippingFee = shipFee;
+          data.discount = disc;
+          data.surcharge = surchargeAmount;
+          data.transferAmount = transferAmountValue;
+          data.totalAmount = totalAmount;
+          data.codAmount = paymentSummary.remainingCodAmount;
+          data.isPaid = paymentSummary.isPaid;
         }
         if (Object.keys(data).length > 0) {
           await tx.order.update({ where: { id: o.id }, data });

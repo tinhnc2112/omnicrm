@@ -425,7 +425,8 @@ export default function PostsPage() {
           channelId: pageId ? `fb_${pageId}` : undefined,
           pageId: pageId || "",
           pageName: pageName || "Fanpage Facebook",
-          internalNote: orderComment ? `Tạo từ bình luận Facebook (${orderComment.from?.name || "khách"}): ${orderComment.message || ""}` : "",
+          internalNote: "",
+          orderSource: "facebook_comment",
         }),
       });
       const data = await res.json();

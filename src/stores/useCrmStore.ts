@@ -19,6 +19,7 @@ import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
 import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension, cancelBatchViaExtension, isHelperExtensionActive, isRealFbcdnAvatarUrl } from "@/lib/extensionBridge";
 import type { BatchProgress } from "@/lib/extensionBridge";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
+import { sanitizeInternalNote } from "@/lib/orderPayment";
 
 export interface DraftOrderState {
   warehouseId: string;
@@ -28,6 +29,8 @@ export interface DraftOrderState {
   paymentMethod: "COD" | "BANK_TRANSFER";
   shippingFee: number;
   discount: number;
+  surcharge: number;
+  transferAmount: number;
   assignedSale: string;
   internalNote: string;
   printNote: string;
@@ -1740,6 +1743,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     paymentMethod: "COD",
     shippingFee: 0,
     discount: 0,
+    surcharge: 0,
+    transferAmount: 0,
     assignedSale: "Sale Trực Tuyến",
     internalNote: "",
     printNote: "Cho khách kiểm hàng",
@@ -1888,6 +1893,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         paymentMethod: "COD",
         shippingFee: 0,
         discount: 0,
+        surcharge: 0,
+        transferAmount: 0,
         assignedSale: "Sale Trực Tuyến",
         internalNote: "",
         printNote: "Cho khách kiểm hàng",
@@ -1924,6 +1931,24 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       const pageId = activeConv?.channelId ? activeConv.channelId.replace(/^fb_/, "") : "";
       const pageName = activeConv?.channelName || "Fanpage Facebook";
 
+      const draftSubtotal = state.draftOrder.items.reduce(
+        (sum, it) => sum + (it.unitPrice || 0) * it.quantity,
+        0
+      );
+      const draftTotal = Math.max(
+        0,
+        draftSubtotal +
+          (state.draftOrder.isFreeShipping ? 0 : state.draftOrder.shippingFee || 0) +
+          (state.draftOrder.surcharge || 0) -
+          (state.draftOrder.discount || 0)
+      );
+      const draftTransferAmount =
+        state.draftOrder.transferAmount > 0
+          ? state.draftOrder.transferAmount
+          : state.draftOrder.isPaid ||
+              state.draftOrder.paymentMethod === "BANK_TRANSFER"
+            ? draftTotal
+            : 0;
       const payload = {
         // Khong gui channelId gia khi khong co hoi thoai/Trang — server se
         // dung Trang Facebook chinh dang ket noi (khong tao kenh ao).
@@ -1948,9 +1973,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         items: state.draftOrder.items,
         shippingFee: state.draftOrder.isFreeShipping ? 0 : state.draftOrder.shippingFee,
         discount: state.draftOrder.discount,
+        surcharge: state.draftOrder.surcharge || 0,
+        transferAmount: draftTransferAmount,
+        isFreeShipping: state.draftOrder.isFreeShipping,
         carrierProvider: state.draftOrder.carrierProvider,
         warehouseId: state.draftOrder.warehouseId,
-        internalNote: state.draftOrder.internalNote,
+        internalNote: sanitizeInternalNote(state.draftOrder.internalNote) || "",
         printNote: state.draftOrder.printNote,
         paymentMethod: state.draftOrder.paymentMethod,
         // submitCreateOrder chi dung tu hoi thoai/POS/modal: bao server
@@ -2058,9 +2086,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       }
     }
     // Hủy đơn local bất kể kết quả SPX (SPX chưa có key nên thường sẽ lỗi — báo rõ, không chặn).
+    const cleanExistingNote = sanitizeInternalNote(order.internalNote) || "";
     const note = reason?.trim()
-      ? `${order.internalNote ? order.internalNote + " | " : ""}Hủy đơn: ${reason.trim()}`
-      : order.internalNote;
+      ? `${cleanExistingNote ? cleanExistingNote + " | " : ""}Hủy đơn: ${reason.trim()}`
+      : cleanExistingNote;
     await get().updateOrderInfo(orderId, {
       status: "CANCELLED",
       internalNote: note,

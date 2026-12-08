@@ -51,6 +51,10 @@ import {
   type AddressCandidate,
 } from "@/lib/addressCandidates";
 import { CustomerAvatar } from "../conversations/CustomerAvatar";
+import {
+  getOrderPaymentSummary,
+  sanitizeInternalNote,
+} from "@/lib/orderPayment";
 import { CancelOrderModal } from "../orders/CancelOrderModal";
 import { cn, baseProductName } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -474,9 +478,11 @@ export function OrderPancakeDetailModal({
     setDiscount(order.discount || 0);
     setShippingFee(order.shippingFee || 0);
     setSurcharge(order.surcharge || 0);
-    setTransferAmount(order.transferAmount || (order.isPaid ? order.totalAmount : 0));
+    setTransferAmount(
+      order.transferAmount ?? (order.isPaid ? order.totalAmount : 0)
+    );
 
-    setInternalNote(order.internalNote || "");
+    setInternalNote(sanitizeInternalNote(order.internalNote) || "");
     setPrintNote(order.printNote || "");
     setStatus(order.status || "NEW");
     setIsPrinted(!!order.isPrinted);
@@ -693,7 +699,8 @@ export function OrderPancakeDetailModal({
   const subtotal = items.reduce((acc, it) => acc + (it.unitPrice || 0) * (it.quantity || 1), 0);
   const effectiveShipping = isFreeShipping ? 0 : shippingFee;
   const totalAmount = Math.max(0, subtotal + effectiveShipping + surcharge - discount);
-  const codAmount = Math.max(0, totalAmount - transferAmount);
+  const paymentSummary = getOrderPaymentSummary({ totalAmount, transferAmount });
+  const codAmount = paymentSummary.remainingCodAmount;
   const remainingAmount = codAmount;
 
   // Ten hien thi cua 1 dong hang = ten goc TRONG KHO (tra theo productId) —
@@ -845,7 +852,7 @@ export function OrderPancakeDetailModal({
         transferAmount,
         totalAmount,
         codAmount,
-        isPaid: transferAmount >= totalAmount,
+        isPaid: paymentSummary.isPaid,
         carrierProvider,
         carrierTrackingCode: carrierTrackingCode.trim(),
         carrierFee,
@@ -1748,14 +1755,30 @@ export function OrderPancakeDetailModal({
                         {totalAmount.toLocaleString("vi-VN")} đ
                       </span>
                     </div>
+                    {surcharge > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-foreground">Phụ thu</span>
+                        <span className="font-medium tabular-nums text-foreground">
+                          {surcharge.toLocaleString("vi-VN")} đ
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between">
-                      <span className="text-foreground">Còn thiếu</span>
-                      <span className="font-medium tabular-nums text-[#DC2626]">
-                        {remainingAmount.toLocaleString("vi-VN")} đ
+                      <span className="text-foreground">{paymentSummary.label}</span>
+                      <span
+                        className={`font-medium tabular-nums ${
+                          paymentSummary.kind === "paid"
+                            ? "text-[#16A34A]"
+                            : paymentSummary.kind === "overpaid"
+                              ? "text-[#DC2626]"
+                              : "text-[#0071E3]"
+                        }`}
+                      >
+                        {paymentSummary.amount.toLocaleString("vi-VN")} đ
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-foreground">Đã thanh toán</span>
+                      <span className="text-foreground">Đã chuyển khoản</span>
                       <span className="font-medium tabular-nums text-[#16A34A]">
                         {transferAmount.toLocaleString("vi-VN")} đ
                       </span>
@@ -2376,13 +2399,32 @@ export function OrderPancakeDetailModal({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between rounded-lg border border-destructive/30 bg-destructive/10 p-2.5">
-                      <div className="flex items-center space-x-1 text-xs font-medium text-destructive">
-                        <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-destructive text-xs text-destructive-foreground">
-                          ×
+                    <div
+                      className={`flex items-center justify-between rounded-lg border p-2.5 ${
+                        paymentSummary.kind === "paid"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          : paymentSummary.kind === "overpaid"
+                            ? "border-destructive/30 bg-destructive/10 text-destructive"
+                            : "border-blue-200 bg-blue-50 text-blue-700"
+                      }`}
+                    >
+                      <div className="flex items-center space-x-1.5 text-xs font-medium">
+                        <span
+                          className={`flex h-3.5 w-3.5 items-center justify-center rounded-full text-[10px] text-white ${
+                            paymentSummary.kind === "paid"
+                              ? "bg-emerald-600"
+                              : paymentSummary.kind === "overpaid"
+                                ? "bg-destructive"
+                                : "bg-[#0071E3]"
+                          }`}
+                        >
+                          {paymentSummary.kind === "overpaid" ? "!" : "✓"}
                         </span>
-                        <span>{codAmount === 0 ? "Đã thu đủ" : "Còn thiếu"}</span>
+                        <span>{paymentSummary.label}</span>
                       </div>
+                      <span className="text-xs font-semibold tabular-nums">
+                        {paymentSummary.amount.toLocaleString("vi-VN")} đ
+                      </span>
                     </div>
                   </div>
                 </Card>

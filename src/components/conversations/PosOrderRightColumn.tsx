@@ -22,6 +22,10 @@ import {
 import { baseProductName } from "@/lib/utils";
 import { OrderPancakeDetailModal } from "../modals/OrderPancakeDetailModal";
 import { SpxLabelPrintModal } from "../modals/SpxLabelPrintModal";
+import {
+  getOrderPaymentSummary,
+  sanitizeInternalNote,
+} from "@/lib/orderPayment";
 
 // ---------- Đơn hàng của khách + hành trình SPX trong cuộc trò chuyện ----------
 // (kiểu Pancake: mở hội thoại là thấy ngay đơn + hành trình của khách đó.)
@@ -687,8 +691,20 @@ export function PosOrderRightColumn() {
 
   const subtotal = draftOrder.items.reduce((acc, item) => acc + item.totalPrice, 0);
   const effectiveShipping = draftOrder.isFreeShipping ? 0 : draftOrder.shippingFee;
-  const totalAmount = Math.max(0, subtotal + effectiveShipping - draftOrder.discount);
-  const codAmount = draftOrder.isPaid ? 0 : totalAmount;
+  const totalAmount = Math.max(
+    0,
+    subtotal + effectiveShipping + (draftOrder.surcharge || 0) - draftOrder.discount
+  );
+  const paymentSummary = getOrderPaymentSummary({
+    totalAmount,
+    transferAmount:
+      draftOrder.transferAmount > 0
+        ? draftOrder.transferAmount
+        : draftOrder.isPaid || draftOrder.paymentMethod === "BANK_TRANSFER"
+          ? totalAmount
+          : 0,
+  });
+  const codAmount = paymentSummary.remainingCodAmount;
 
   const handleCreateOrder = async () => {
     if (isSubmitting) return;
@@ -719,6 +735,10 @@ export function PosOrderRightColumn() {
           items: draftOrder.items,
           shippingFee: draftOrder.isFreeShipping ? 0 : draftOrder.shippingFee,
           discount: draftOrder.discount,
+          surcharge: draftOrder.surcharge || 0,
+          transferAmount: paymentSummary.transferAmount,
+          isFreeShipping: draftOrder.isFreeShipping,
+          isPaid: paymentSummary.isPaid,
         };
         if (draftOrder.carrierProvider) patch.carrierProvider = draftOrder.carrierProvider;
         if (draftOrder.warehouseId) patch.warehouseId = draftOrder.warehouseId;
@@ -728,7 +748,10 @@ export function PosOrderRightColumn() {
         patch.district = posAddress.district;
         patch.ward = posAddress.ward;
         patch.detailAddress = posAddress.detail;
-        if (draftOrder.internalNote) patch.internalNote = draftOrder.internalNote;
+        patch.internalNote =
+          sanitizeInternalNote(draftOrder.internalNote) ||
+          sanitizeInternalNote(openOrder.internalNote) ||
+          "";
         if (draftOrder.printNote) patch.printNote = draftOrder.printNote;
         if (draftOrder.paymentMethod) patch.paymentMethod = draftOrder.paymentMethod;
         await updateOrderInfo(openOrder.id, patch);
@@ -1393,8 +1416,8 @@ export function PosOrderRightColumn() {
       {activeRightTab === "ORDER" && (
         <div className="flex shrink-0 items-center gap-3 border-t border-[#D2D2D7] bg-white px-3 py-2.5" style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}>
           <div className="shrink-0 leading-tight">
-            <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
-            <div className="text-[14px] font-semibold tabular-nums text-[#1D1D1F]">{codAmount.toLocaleString("vi-VN")}₫</div>
+            <div className="text-[11px] text-[#6E6E73]">{paymentSummary.label}</div>
+            <div className="text-[14px] font-semibold tabular-nums text-[#1D1D1F]">{paymentSummary.amount.toLocaleString("vi-VN")}₫</div>
           </div>
           <button
             type="button"

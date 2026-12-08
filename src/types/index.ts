@@ -282,6 +282,7 @@ export interface Order {
   isPrinted?: boolean;
   internalNote?: string;
   printNote?: string;
+  creationSource?: string;
   carrierProvider?: CarrierProvider;
   carrierTrackingCode?: string;
   carrierFee?: number;

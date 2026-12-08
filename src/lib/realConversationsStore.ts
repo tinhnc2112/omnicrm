@@ -2334,7 +2334,7 @@ async function mergePostComments(
           pageName: page.pageName,
           messageCreatedAt: createdAt,
           source: "facebook",
-          internalNote: "Tự tạo khi khách để SĐT trong bình luận bài viết — cần xác nhận tên khách",
+          creationSource: "auto_phone_comment",
         });
         if (!autoRes.created && autoRes.reason) {
           if (autoRes.reason === "old-message") {

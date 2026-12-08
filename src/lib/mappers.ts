@@ -13,6 +13,7 @@ import {
   Warehouse,
 } from "@/types";
 import { baseProductName } from "./utils";
+import { sanitizeInternalNote } from "./orderPayment";
 
 function num(v: any): number {
   if (v === null || v === undefined) return 0;
@@ -331,6 +332,15 @@ export function toOrder(row: any): Order {
     subtotal: num(row.subtotal),
     shippingFee: num(row.shippingFee),
     discount: num(row.discount),
+    surcharge: num(row.surcharge),
+    // Don cu chi co isPaid (chua co cot transferAmount): suy ra da
+    // chuyen khoan du tong don de khong hien lai thanh COD toan bo.
+    transferAmount:
+      num(row.transferAmount) > 0
+        ? num(row.transferAmount)
+        : row.isPaid && num(row.totalAmount) > 0
+          ? num(row.totalAmount)
+          : 0,
     totalAmount: num(row.totalAmount),
     codAmount: num(row.codAmount),
     customerAddress: row.customerAddress || undefined,
@@ -339,8 +349,9 @@ export function toOrder(row: any): Order {
     district: row.shippingDistrict || "",
     ward: row.shippingWard || "",
     detailAddress: row.shippingAddress || "",
-    internalNote: row.internalNote || undefined,
+    internalNote: sanitizeInternalNote(row.internalNote) || undefined,
     printNote: row.printNote || undefined,
+    creationSource: row.creationSource || undefined,
     carrierProvider: row.carrierProvider || undefined,
     carrierTrackingCode: row.carrierTrackingCode || undefined,
     carrierFee: row.carrierFee == null ? undefined : num(row.carrierFee),
