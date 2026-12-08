@@ -29,6 +29,7 @@ import {
   spxCookieCheckSession,
   SpxCookieSessionExpiredError,
   SpxCookieNotConfiguredError,
+  SpxCookieNotFoundError,
 } from "@/lib/spxCookieClient";
 import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
 import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
@@ -292,7 +293,7 @@ async function handleSpxCookieAction(
     if (!trackingNo) {
       return NextResponse.json({ success: false, error: "Đơn chưa có mã vận đơn SPX" }, { status: 400 });
     }
-    const info = await spxCookieTrackOrder(trackingNo);
+    const info = await spxCookieTrackOrder(trackingNo, { verifyNotFound: true });
     if (body.orderId) {
       // Đường cookie không map được mã nhóm trạng thái của portal sang mã số
       // của API chính thức nên chỉ cập nhật spxStatus khi có số; chữ trạng
@@ -312,7 +313,22 @@ async function handleSpxCookieAction(
       );
       if (_spxNewStatus) (order as any).status = _spxNewStatus;
       (order as any).updatedAt = new Date().toISOString();
-      await saveOrder(order);
+      // Chi cap nhat trang thai SPX, khong ghi lai toan bo don/items bang
+      // upsert. Loi ghi DB khong duoc lam mat ket qua hanh trinh da tra duoc.
+      try {
+        const updateData: Record<string, unknown> = {};
+        if (typeof info.orderStatus === "number") updateData.spxStatus = info.orderStatus;
+        if (info.statusText) updateData.spxStatusText = info.statusText;
+        if (_spxNewStatus) updateData.status = _spxNewStatus;
+        if (Object.keys(updateData).length > 0) {
+          await getPrisma().order.update({
+            where: { id: order.id },
+            data: updateData as any,
+          });
+        }
+      } catch (persistErr) {
+        console.error("[spx track] cap nhat trang thai don loi:", persistErr);
+      }
       // Cung fallback nhu cron refresh: hien moc SPX that trong hoi
       // thoai bang su kien he thong chong trung, ke ca khi Meta khong
       // tra noi dung tin template. Loi ghi su kien khong lam hong tra
@@ -445,6 +461,12 @@ export async function POST(req: NextRequest) {
               { status: 400 }
             );
           }
+          if (e instanceof SpxCookieNotFoundError) {
+            return NextResponse.json(
+              { success: false, error: e.message, code: e.code, via: "cookie" },
+              { status: 404 }
+            );
+          }
           throw e;
         }
       }
@@ -561,7 +583,17 @@ export async function POST(req: NextRequest) {
         (order as any).spxStatusText =
           SPX_ORDER_STATUS_TEXT[info.order_status] || `Trạng thái ${info.order_status}`;
         (order as any).updatedAt = new Date().toISOString();
-        await saveOrder(order);
+        try {
+          await getPrisma().order.update({
+            where: { id: order.id },
+            data: {
+              spxStatus: info.order_status,
+              spxStatusText: (order as any).spxStatusText,
+            },
+          });
+        } catch (persistErr) {
+          console.error("[spx track] cap nhat trang thai don loi:", persistErr);
+        }
       }
       return NextResponse.json({ success: true, data: info });
     }
@@ -654,6 +686,20 @@ export async function POST(req: NextRequest) {
         { status: 502 }
       );
     }
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    console.error("[spx] loi xu ly:", error);
+    const rawMessage = String(error?.message || "");
+    const isTechnical =
+      /prisma|invalid .*invocation|database|connection|econn|timeout|stack/i.test(
+        rawMessage
+      );
+    return NextResponse.json(
+      {
+        success: false,
+        error: isTechnical
+          ? "Chưa xử lý được yêu cầu SPX. Vui lòng thử lại."
+          : rawMessage || "Chưa xử lý được yêu cầu SPX. Vui lòng thử lại.",
+      },
+      { status: 500 }
+    );
   }
 }

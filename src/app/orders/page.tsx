@@ -264,6 +264,9 @@ function shortJourneyError(err?: string): string {
   if (!e) return "";
   if (/hết hạn|het han|401|403|10010|cookie/i.test(e)) return "Phiên SPX hết hạn — cần cập nhật cookie";
   if (/không tìm thấy|khong tim thay|1000/i.test(e)) return "SPX không tìm thấy vận đơn này";
+  if (/prisma|invalid .*invocation|database|connection|econn|timeout/i.test(e)) {
+    return "Chưa cập nhật được hành trình — bấm thử lại";
+  }
   return e;
 }
 
@@ -538,6 +541,17 @@ export default function OrdersPage() {
   const journeyFetchedIdsRef = useRef<Set<string>>(new Set());
   // Mốc tra lỗi gần nhất theo đơn (để tự thử lại sau JOURNEY_RETRY_AFTER_MS).
   const journeyFailedAtRef = useRef<Map<string, number>>(new Map());
+  const [journeyRetryTick, setJourneyRetryTick] = useState(0);
+
+  // Tao nhip de hieu ung tra hanh trinh chay lai sau khi het thoi gian cho,
+  // ke ca khi danh sach don khong doi. Neu khong, loi cu bi giu suot phien.
+  useEffect(() => {
+    const timer = window.setInterval(
+      () => setJourneyRetryTick((tick) => tick + 1),
+      60 * 1000
+    );
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Tra hành trình SPX cho 1 đơn. Route track bắt buộc có orderId (để tìm
   // đơn + lưu spxStatusText mới vào DB); trackingNo lấy từ mã vận đơn của đơn.
@@ -622,7 +636,7 @@ export default function OrdersPage() {
     return () => {
       cancelled = true;
     };
-  }, [orders, fetchOrderJourney]);
+  }, [orders, fetchOrderJourney, journeyRetryTick]);
 
   // Form Tao don moi (nut "Tao don" kieu Poscake). orderForm cu da chet tu
   // dot viet lai kieu Poscake (khai bao nhung khong modal nao dung) nen
@@ -2233,10 +2247,17 @@ export default function OrdersPage() {
                 const journeyInfo = journeyByOrder[o.id];
                 const journeyLatest =
                   journeyInfo && journeyInfo.events.length > 0 ? journeyInfo.latest : null;
+                const orderUpdatedAtMs = o.updatedAt ? Date.parse(o.updatedAt) : NaN;
+                const journeyErrorIsStale =
+                  !!journeyInfo?.error &&
+                  !!o.spxStatusText &&
+                  Number.isFinite(orderUpdatedAtMs) &&
+                  orderUpdatedAtMs > journeyInfo.fetchedAt;
+                const journeyError = journeyErrorIsStale ? undefined : journeyInfo?.error;
                 const journeyTooltip = journeyLatest
                   ? [`Mã vận đơn: ${journeyTracking}`, ...journeyInfo.events.map((e) => `${formatJourneyTime(e.time)} — ${e.desc}`)].join("\n")
                   : journeyLine1
-                    ? `${journeyLine1} — ${journeyStageLabel}${o.spxStatusText ? ` — ${o.spxStatusText}` : ""}${journeyInfo?.error ? ` — Lỗi tra cứu: ${journeyInfo.error}` : ""}`
+                    ? `${journeyLine1} — ${journeyStageLabel}${o.spxStatusText ? ` — ${o.spxStatusText}` : ""}${journeyError ? ` — Lỗi tra cứu: ${shortJourneyError(journeyError)}` : ""}`
                     : `Chưa đẩy ĐVVC — ${journeyStageLabel}`;
                 const journeyRefreshBtn = journeyTracking ? (
                   <button
@@ -2433,11 +2454,11 @@ export default function OrdersPage() {
                                 <span className="text-muted-foreground">Chưa đẩy ĐVVC</span>
                               )}
                             </span>
-                            {journeyInfo?.error || o.spxStatusText || journeyRefreshBtn ? (
+                            {journeyError || o.spxStatusText || journeyRefreshBtn ? (
                               <span className="flex items-center gap-1 text-[11px] leading-4 text-muted-foreground">
-                                {journeyInfo?.error ? (
-                                  <span className="truncate text-red-600" title={journeyInfo.error}>
-                                    {shortJourneyError(journeyInfo.error)}
+                                {journeyError ? (
+                                  <span className="truncate text-red-600" title={shortJourneyError(journeyError)}>
+                                    {shortJourneyError(journeyError)}
                                   </span>
                                 ) : o.spxStatusText ? (
                                   <span className="truncate">{o.spxStatusText}</span>

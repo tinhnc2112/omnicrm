@@ -112,6 +112,15 @@ export class SpxCookieSessionExpiredError extends Error {
   }
 }
 
+export class SpxCookieNotFoundError extends Error {
+  code = "SPX_NOT_FOUND";
+  retcode = 1000;
+  constructor(message?: string) {
+    super(message || "SPX không tìm thấy vận đơn này trong tài khoản shop đang kết nối.");
+    this.name = "SpxCookieNotFoundError";
+  }
+}
+
 export class SpxCookieNotConfiguredError extends Error {
   code = "SPX_COOKIE_NOT_CONFIGURED";
   constructor(message?: string) {
@@ -266,7 +275,8 @@ async function spxWebFetch(
   }
   if (typeof code === "number" && code !== 0) {
     const msg = json.message || json.msg || `Portal SPX báo lỗi (retcode ${code}).`;
-    throw new Error(code === 1000 ? `Không tìm thấy trên SPX: ${msg}` : msg);
+    if (code === 1000) throw new SpxCookieNotFoundError();
+    throw new Error(msg);
   }
   if (json.success === false) {
     throw new Error(json.message || json.msg || "Portal SPX báo thất bại.");
@@ -1099,13 +1109,7 @@ export interface SpxCookieTrackResult {
   raw: any;
 }
 
-export async function spxCookieTrackOrder(trackingNo: string): Promise<SpxCookieTrackResult> {
-  const cfg = getSpxCookieConfig();
-  if (!cfg) throw new SpxCookieNotConfiguredError();
-  const url =
-    `${getSpxWebEndpoint("track")}` +
-    `?spx_tn=${encodeURIComponent(trackingNo)}&language_code=vi`;
-  const data = await spxWebFetch(url, { method: "GET", cookie: cfg.cookie });
+function mapSpxTrackData(data: any): SpxCookieTrackResult {
   const info = data || {};
   const oi = info.order_info || {};
   const sti = info.sls_tracking_info || {};
@@ -1143,6 +1147,93 @@ export async function spxCookieTrackOrder(trackingNo: string): Promise<SpxCookie
       location: e.current_location || undefined,
     })),
     raw: data,
+  };
+}
+
+async function fetchSpxTrackData(cookie: string, trackingNo: string): Promise<any> {
+  const url =
+    `${getSpxWebEndpoint("track")}` +
+    `?spx_tn=${encodeURIComponent(trackingNo)}&language_code=vi`;
+  return spxWebFetch(url, { method: "GET", cookie });
+}
+
+export async function spxCookieTrackOrder(
+  trackingNo: string,
+  options?: { verifyNotFound?: boolean }
+): Promise<SpxCookieTrackResult> {
+  const cfg = getSpxCookieConfig();
+  if (!cfg) throw new SpxCookieNotConfiguredError();
+  try {
+    return mapSpxTrackData(await fetchSpxTrackData(cfg.cookie, trackingNo));
+  } catch (err) {
+    if (!(err instanceof SpxCookieNotFoundError)) throw err;
+  }
+
+  // SPX doi khi tra 1000 nhat thoi du ma van don van nam trong danh sach
+  // don cua shop. Tra lai mot lan sau khoang nghi ngan truoc khi ket luan.
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  try {
+    return mapSpxTrackData(await fetchSpxTrackData(cfg.cookie, trackingNo));
+  } catch (err) {
+    if (!(err instanceof SpxCookieNotFoundError) || !options?.verifyNotFound) {
+      throw err;
+    }
+  }
+
+  // Doi chieu danh sach don gan nhat cua dung phien shop: neu ma co trong
+  // danh sach thi dung trang thai/moc moi nhat o do, khong bao sai la khong
+  // tim thay. Neu phien het han, loi het han se duoc nem ra tu day.
+  const listData = await spxWebFetch(getSpxWebEndpoint("list"), {
+    method: "POST",
+    body: { offset: 0, page_size: 100, date_range_list: [] },
+    cookie: cfg.cookie,
+  });
+  const list = Array.isArray(listData?.list) ? listData.list : [];
+  const item = list.find((it: any) => it?.order_info?.spx_tn === trackingNo);
+  if (!item) throw new SpxCookieNotFoundError();
+
+  const oi = item.order_info || {};
+  const ti = item.tracking_info || {};
+  const statusText =
+    [oi.tracking_code_group_name, oi.tracking_code_subgroup_name]
+      .filter(Boolean)
+      .join(" — ") || undefined;
+  const latestTime =
+    Number(ti.latest_track_actual_time) ||
+    Number(ti.delivered_time) ||
+    Number(ti.returned_time) ||
+    Number(ti.pickup_time) ||
+    Number(oi.mtime) ||
+    0;
+  return {
+    statusText,
+    trackingCode: oi.tracking_code || undefined,
+    trackingCodeGroup:
+      typeof oi.tracking_code_group === "number" ? oi.tracking_code_group : undefined,
+    trackingCodeGroupName: oi.tracking_code_group_name || undefined,
+    trackingCodeSubgroupName: oi.tracking_code_subgroup_name || undefined,
+    orderSn: oi.order_sn || undefined,
+    spxTn: oi.spx_tn || trackingNo,
+    slsTn: oi.sls_tn || undefined,
+    trackingUrl: ti.tracking_url || undefined,
+    deliveredTime: Number(ti.delivered_time) || undefined,
+    pickupTime: Number(ti.pickup_time) || undefined,
+    canceledTime: Number(ti.canceled_time) || undefined,
+    returnedTime: Number(ti.returned_time) || undefined,
+    reasonCode: typeof ti.reason_code === "number" ? ti.reason_code : undefined,
+    events:
+      statusText && latestTime
+        ? [
+            {
+              time: new Date(latestTime * 1000).toISOString(),
+              timeUnix: latestTime,
+              status: statusText,
+              description: statusText,
+              code: oi.tracking_code || undefined,
+            },
+          ]
+        : [],
+    raw: item,
   };
 }
 
