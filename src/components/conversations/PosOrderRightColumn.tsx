@@ -4,10 +4,12 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from "react"
 import Link from "next/link";
 import { Plus, Minus, Trash2, ExternalLink, X, User, Phone, MapPin, RefreshCw, Copy, Check, Truck, Package } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import { CarrierProvider, Order, Product, ProductVariant } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { getFacebookProfileOrSearchUrl } from "@/lib/facebookUrlHelper";
-import { extractAddressCandidates, formatAddressCandidateTime, type AddressCandidate } from "@/lib/addressCandidates";
+import { extractAddressCandidates } from "@/lib/addressCandidates";
+import { formatAddressCandidateTime, type AddressCandidate } from "@/lib/addressCandidateTypes";
 import {
   AddressPicker,
   AddressCandidateList,
@@ -20,8 +22,15 @@ import {
   type AddressPickerValue,
 } from "@/components/orders/AddressPicker";
 import { baseProductName } from "@/lib/utils";
-import { OrderPancakeDetailModal } from "../modals/OrderPancakeDetailModal";
-import { SpxLabelPrintModal } from "../modals/SpxLabelPrintModal";
+import dynamic from "next/dynamic";
+const OrderPancakeDetailModal = dynamic(
+  () => import("../modals/OrderPancakeDetailModal").then((m) => m.OrderPancakeDetailModal),
+  { ssr: false }
+);
+const SpxLabelPrintModal = dynamic(
+  () => import("../modals/SpxLabelPrintModal").then((m) => m.SpxLabelPrintModal),
+  { ssr: false }
+);
 import {
   getOrderPaymentSummary,
   sanitizeInternalNote,
@@ -142,10 +151,9 @@ function normPhone(p?: string): string {
 
 export function PosOrderRightColumn() {
   const {
-    conversations,
-    selectedConversationId,
-    customers,
-    messages,
+    activeConv,
+    customerRecord,
+    conversationMessages,
     updateCustomer,
     warehouses,
     products,
@@ -160,9 +168,37 @@ export function PosOrderRightColumn() {
     submitCreateOrder,
     updateOrderInfo,
     resetDraftOrder,
-    orders,
-    fetchOrders,
-  } = useCrmStore();
+    ordersById,
+    fetchOrdersPage,
+  } = useCrmStore(
+    useShallow((s) => {
+      const conv =
+        s.conversations.find((c) => c.id === s.selectedConversationId) ||
+        s.conversations[0];
+      return {
+        activeConv: conv,
+        customerRecord: conv ? s.customers[conv.customerId] : undefined,
+        conversationMessages: conv ? s.messages[conv.id] : undefined,
+        updateCustomer: s.updateCustomer,
+        warehouses: s.warehouses,
+        products: s.products,
+        activeRightTab: s.activeRightTab,
+        setActiveRightTab: s.setActiveRightTab,
+        draftOrder: s.draftOrder,
+        setDraftField: s.setDraftField,
+        addOrderItem: s.addOrderItem,
+        updateOrderItemQty: s.updateOrderItemQty,
+        updateOrderItemPrice: s.updateOrderItemPrice,
+        removeOrderItem: s.removeOrderItem,
+        submitCreateOrder: s.submitCreateOrder,
+        updateOrderInfo: s.updateOrderInfo,
+        resetDraftOrder: s.resetDraftOrder,
+        ordersById: s.ordersById,
+        fetchOrdersPage: s.fetchOrdersPage,
+      };
+    })
+  );
+  const orders = useMemo(() => Object.values(ordersById), [ordersById]);
 
   const [productSearch, setProductSearch] = useState("");
   const [createdOrderCode, setCreatedOrderCode] = useState<string | null>(null);
@@ -178,7 +214,7 @@ export function PosOrderRightColumn() {
   const [ordersLoading, setOrdersLoading] = useState(false);
   const journeyFetchingRef = useRef<Set<string>>(new Set());
   const journeyFetchedIdsRef = useRef<Set<string>>(new Set());
-  const ordersFetchedRef = useRef(false);
+  const ordersFetchedRef = useRef<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showAddressSuggest, setShowAddressSuggest] = useState(false);
 
@@ -322,10 +358,8 @@ export function PosOrderRightColumn() {
     }
   };
 
-  const activeConv =
-    conversations.find((c) => c.id === selectedConversationId) || conversations[0];
   const customer = activeConv
-    ? customers[activeConv.customerId] || {
+    ? customerRecord || {
         id: activeConv.customerId,
         name: activeConv.customerName || "Khách Hàng Facebook",
         phone: activeConv.customerPhone || "",
@@ -367,8 +401,8 @@ export function PosOrderRightColumn() {
   //   địa chỉ khách gửi chỉ là gợi ý khi bấm vào khu vực địa chỉ.
   // - Đã sửa tay thì poll/bấm lại không tự ghi đè.
   const detectedAddresses = useMemo(
-    () => extractAddressCandidates(activeConv ? messages[activeConv.id] || [] : [], 5),
-    [messages, activeConv?.id]
+    () => extractAddressCandidates(conversationMessages || [], 5),
+    [conversationMessages]
   );
   const posOpenNewOrder = useMemo(() => {
     if (!customer) return null;
@@ -570,17 +604,19 @@ export function PosOrderRightColumn() {
     );
   }, [orders, customer]);
 
-  // Tab Đơn hàng mới tải đơn; Hộp thư thì chưa — tải 1 lần khi mở Hộp thư.
+  // Chi tai don cua khach dang mo (q=SĐT/ten, pagination server), khong
+  // tai toan bo don hang khi mo Hop thu. Moi khach tai 1 lan/phien.
+  const customerFetchKey = customer?.phone || customer?.name || "";
   useEffect(() => {
-    if (ordersFetchedRef.current) return;
-    if ((orders || []).length > 0) {
-      ordersFetchedRef.current = true;
-      return;
-    }
-    ordersFetchedRef.current = true;
+    if (!customerFetchKey) return;
+    if (ordersFetchedRef.current === customerFetchKey) return;
+    ordersFetchedRef.current = customerFetchKey;
     setOrdersLoading(true);
-    fetchOrders().finally(() => setOrdersLoading(false));
-  }, [orders, fetchOrders]);
+    fetchOrdersPage(
+      { page: 1, pageSize: 50, q: customerFetchKey },
+      { mergeOnly: true }
+    ).finally(() => setOrdersLoading(false));
+  }, [customerFetchKey, fetchOrdersPage]);
 
   // Tra hành trình SPX cho 1 đơn (y hệt tab Đơn hàng; route track bắt buộc
   // có orderId để tìm đơn + lưu spxStatusText mới vào DB).
@@ -673,8 +709,12 @@ export function PosOrderRightColumn() {
   // thái/mã vận đơn mới (vd vừa đẩy đơn xong trong modal).
   const handleCloseViewingOrder = useCallback(() => {
     setViewingOrder(null);
-    fetchOrders();
-  }, [fetchOrders]);
+    void fetchOrdersPage(
+      { page: 1, pageSize: 50, q: customer?.phone || customer?.name },
+      { mergeOnly: true }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchOrdersPage]);
 
   const profileSearchUrl = getFacebookProfileOrSearchUrl(
     customer?.fbProfileUrl || activeConv?.customerFbProfileUrl,
@@ -713,8 +753,11 @@ export function PosOrderRightColumn() {
       // Tai lai orders ngay truoc khi quyet dinh: don tu tao co the vua
       // sinh phia server sau khi man hinh da tai danh sach cu. Server
       // cung tu chong trung khi submit, day la lop kiem tra thu hai.
-      await fetchOrders();
-      const freshCustomerOrders = (useCrmStore.getState().orders || [])
+      await fetchOrdersPage(
+        { page: 1, pageSize: 50, q: customer.phone || customer.name },
+        { mergeOnly: true }
+      );
+      const freshCustomerOrders = Object.values(useCrmStore.getState().ordersById)
         .filter((o) => {
           if (customer.id && o.customerId === customer.id) return true;
           const phone = normPhone(customer.phone);

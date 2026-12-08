@@ -3,7 +3,13 @@
 import React, { useState } from "react";
 import { ConversationListColumn } from "@/components/conversations/ConversationListColumn";
 import { ChatMiddleColumn } from "@/components/conversations/ChatMiddleColumn";
-import { PosOrderRightColumn } from "@/components/conversations/PosOrderRightColumn";
+import dynamic from "next/dynamic";
+// Cot POS keo AddressPicker + JSON dia gioi: tach chunk rieng, khong
+// nam trong bundle ban dau cua danh sach/chat.
+const PosOrderRightColumn = dynamic(
+  () => import("@/components/conversations/PosOrderRightColumn").then((m) => m.PosOrderRightColumn),
+  { ssr: false }
+);
 
 export default function ConversationsPage() {
   // Mobile: chi hien 1 cot 1 luc (danh sach HOAC khung chat).

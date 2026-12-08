@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useEffect, useRef } from "react";
+import React, { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -19,9 +19,215 @@ import {
   Globe,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
-import { Tag } from "@/types";
+import { useShallow } from "zustand/react/shallow";
+import { Conversation, Tag } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { formatListTime, formatMessageTooltip } from "@/lib/messageTime";
+
+
+// Hang hoi thoai memo: poll chi render lai hang co du lieu doi (conv
+// object moi), cac hang khac giu nguyen.
+const ConversationRow = React.memo(function ConversationRow({
+  conv,
+  isSelected,
+  density,
+  tagMap,
+  onSelect,
+  onToggleRead,
+}: {
+  conv: Conversation;
+  isSelected: boolean;
+  density: "comfortable" | "compact";
+  tagMap: Map<string, Tag>;
+  onSelect: (id: string) => void;
+  onToggleRead: (id: string) => void;
+}) {
+    const isUnread = (conv.unreadCount || 0) > 0;
+  // Tin cuoi la tin Trang gui va khach da doc toi moc do thi hien "Da xem"
+  const isSeen =
+    conv.lastMessageSenderType === "AGENT" &&
+    (conv.lastReadAt || 0) > 0 &&
+    (conv.lastAgentMessageAt || 0) > 0 &&
+    (conv.lastReadAt || 0) >= (conv.lastAgentMessageAt || 0);
+
+  return (
+    <div
+      onClick={() => onSelect(conv.id)}
+      role="button"
+      tabIndex={0}
+      aria-label={`Mở hội thoại ${conv.customerName || "Khách Facebook"}`}
+      aria-current={isSelected ? "true" : undefined}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect(conv.id);
+        }
+      }}
+      className={`group relative transition-colors cursor-pointer border-l-4 max-md:border-l-transparent ${
+        density === "compact" ? "max-md:py-1.5 max-md:px-3 md:p-3" : "p-3"
+      } ${
+        isSelected
+          ? "bg-[#F5F5F7] border-l-slate-300"
+          : isUnread
+          ? "max-md:bg-[#E8F4FD] md:bg-[#F5F5F7]/25 md:hover:bg-[#F5F5F7]/60 border-l-slate-300"
+          : "bg-white md:hover:bg-[#F5F5F7] border-l-transparent"
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center space-x-2.5 min-w-0">
+          <div className="relative shrink-0">
+            <CustomerAvatar
+              name={conv.customerName}
+              avatar={conv.customerAvatar}
+              customerId={conv.customerId}
+              fbProfileUrl={conv.customerFbProfileUrl}
+              fbThreadUrl={conv.customerFbThreadUrl}
+              channelId={conv.channelId}
+              sizeClassName={
+                density === "compact" ? "w-9 h-9 md:w-10 md:h-10" : "w-12 h-12 md:w-10 md:h-10"
+              }
+              iconSizeClassName="w-3.5 h-3.5"
+              showBadge={true}
+              // Khong cho avatar chan tap: bam vao avatar cung phai
+              // chon hoi thoai nhu bam cho khac trong hang (truoc
+              // day avatar mo tab Facebook moi, chet 1 vung 40px).
+              clickable={false}
+            />
+            {isUnread && (
+              <span
+                className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-[#0071E3] rounded-full ring-2 ring-white shrink-0 max-md:hidden"
+                title="Tin nhắn mới chưa đọc"
+              />
+            )}
+          </div>
+
+          <div className="min-w-0 leading-tight">
+            <h4
+              className={`text-sm max-md:text-base truncate flex items-center gap-1.5 font-medium max-md:font-bold ${
+                isUnread ? "text-[#1D1D1F]" : "text-[#515154]"
+              }`}
+            >
+              {conv.kind === "comment" && (
+                <MessageSquare
+                  className="w-3.5 h-3.5 shrink-0 text-[#0071E3]"
+                  aria-label="Bình luận trên bài viết"
+                />
+              )}
+              <span className="truncate">{conv.customerName || "Khách Facebook"}</span>
+            </h4>
+            <p
+              className={`text-xs truncate mt-0.5 max-md:flex max-md:items-center max-md:gap-1.5 max-md:text-[13px] ${
+                isUnread ? "font-normal text-[#515154]" : "text-[#6E6E73] font-normal"
+              }`}
+            >
+              <Reply className="w-3.5 h-3.5 shrink-0 text-[#86868B] md:hidden" />
+              <span className="truncate min-w-0">{conv.snippet || "(Chưa có tin nhắn)"}</span>
+            </p>
+          </div>
+        </div>
+
+        {/* Right column: Time, Unread pill badge, & Hover Action */}
+        <div className="flex flex-col items-end shrink-0 pt-0.5 space-y-1">
+          <span
+            className="text-xs tabular-nums text-[#86868B] font-normal"
+            title={formatMessageTooltip(conv.lastMessageAt || conv.updatedAt) || undefined}
+          >
+            {formatListTime(conv.lastMessageAt || conv.updatedAt || conv.lastMessageTime)}
+          </span>
+
+          {isSeen && (
+            <span className="text-[10px] text-[#86868B] tabular-nums">✓✓ Đã xem</span>
+          )}
+
+          {/* Mobile kieu Pancake: badge do tron + phong bi
+              (cam = chua doc, xam = da doc) + dien thoai xanh la
+              neu co SDT (bam goi tel: that). */}
+          <div className="md:hidden flex flex-col items-end gap-1">
+            {isUnread && (
+              <span className="min-w-6 h-6 px-1.5 rounded-full bg-[#FF3B30] text-white text-xs font-semibold flex items-center justify-center">
+                {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
+              </span>
+            )}
+            <span className="flex items-center gap-1.5">
+              {conv.customerPhone && (
+                <a
+                  href={`tel:${conv.customerPhone.replace(/[^+\d]/g, "")}`}
+                  onClick={(e) => e.stopPropagation()}
+                  title={`Gọi ${conv.customerPhone}`}
+                  className="flex items-center justify-center active:scale-90"
+                >
+                  <Phone className="w-5 h-5 text-[#22C55E]" fill="currentColor" />
+                </a>
+              )}
+              <Mail
+                className={`w-5 h-5 ${isUnread ? "text-[#F97316]" : "text-[#9CA3AF]"}`}
+                fill="currentColor"
+              />
+            </span>
+          </div>
+
+          <div className="flex items-center space-x-1 min-h-[20px] max-md:hidden">
+            {isUnread && (
+              <span className="w-2 h-2 rounded-full bg-[#0071E3] shrink-0" title="Chưa đọc" />
+            )}
+
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleRead(conv.id);
+              }}
+              // Chi hien tren desktop (hien khi hover). Tren dien
+              // thoai khong co hover nen nut nay vo hinh nhung
+              // van chiem 36x36px va chan tap mo hoi thoai.
+              className="opacity-0 group-hover:opacity-100 w-9 h-9 hidden md:flex items-center justify-center hover:bg-zinc-200/80 text-[#86868B] hover:text-[#424245] rounded-full transition-all cursor-pointer"
+              title={isUnread ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"}
+            >
+              {isUnread ? (
+                <CheckCheck className="w-4 h-4 text-[#424245]" />
+              ) : (
+                <Mail className="w-4 h-4 text-[#6E6E73]" />
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Badges / Tags — mobile chi giu chip "Binh luan" va "Da tao don"
+          (SĐT da co icon dien thoai xanh o cot phai, tag chi hien desktop). */}
+      <div className="flex items-center space-x-1.5 mt-1.5 pl-12 empty:hidden">
+        {conv.kind === "comment" && (
+          <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-[#E8F1FC] text-[#0071E3] font-medium whitespace-nowrap">
+            <MessageSquare className="w-3 h-3" />
+            Bình luận
+          </span>
+        )}
+        {conv.customerPhone && (
+          <span className="text-[10px] text-[#86868B] tabular-nums max-md:hidden">
+            {conv.customerPhone}
+          </span>
+        )}
+        {conv.hasOrder && (
+          <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+            Đã tạo đơn
+          </span>
+        )}
+        {conv.tagIds?.map((tId) => {
+          const tag = tagMap.get(tId);
+          if (!tag) return null;
+          return (
+            <span
+              key={tag.id}
+              className="text-xs px-2 py-0.5 rounded-md bg-[#F5F5F7] text-[#515154] max-md:hidden"
+            >
+              {tag.name}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
 
 export function ConversationListColumn({
   className,
@@ -33,38 +239,9 @@ export function ConversationListColumn({
   // full man hinh tren mobile). Khong thay doi logic chon hoi thoai.
   onSelectConversation?: () => void;
 }) {
-  const {
-    conversations,
-    selectedConversationId,
-    selectConversation,
-    toggleConversationReadStatus,
-    markAllConversationsAsRead,
-    searchQuery,
-    setSearchQuery,
-    searchResults,
-    searchResultsQuery,
-    isSearchingConversations,
-    searchConversationsRemote,
-    clearConversationSearch,
-    filterType,
-    setFilterType,
-    filterKind,
-    setFilterKind,
-    filterTagId,
-    setFilterTagId,
-    selectedChannelId,
-    setSelectedChannelId,
-    channels,
-    fetchChannels,
-    tags,
-    isSyncingFacebook,
-    facebookConnectedPage,
-    fetchRealFacebookConversations,
-    syncRealFacebookNow,
-    hasMoreConversations,
-    isLoadingMoreConversations,
-    loadMoreConversations,
-  } = useCrmStore();
+  const { conversations, selectedConversationId, selectConversation, toggleConversationReadStatus, markAllConversationsAsRead, searchQuery, setSearchQuery, searchResults, searchResultsQuery, isSearchingConversations, searchConversationsRemote, clearConversationSearch, filterType, setFilterType, filterKind, setFilterKind, filterTagId, setFilterTagId, selectedChannelId, setSelectedChannelId, channels, fetchChannels, tags, isSyncingFacebook, facebookConnectedPage, fetchRealFacebookConversations, syncRealFacebookNow, hasMoreConversations, isLoadingMoreConversations, loadMoreConversations } = useCrmStore(
+    useShallow((s) => ({ conversations: s.conversations, selectedConversationId: s.selectedConversationId, selectConversation: s.selectConversation, toggleConversationReadStatus: s.toggleConversationReadStatus, markAllConversationsAsRead: s.markAllConversationsAsRead, searchQuery: s.searchQuery, setSearchQuery: s.setSearchQuery, searchResults: s.searchResults, searchResultsQuery: s.searchResultsQuery, isSearchingConversations: s.isSearchingConversations, searchConversationsRemote: s.searchConversationsRemote, clearConversationSearch: s.clearConversationSearch, filterType: s.filterType, setFilterType: s.setFilterType, filterKind: s.filterKind, setFilterKind: s.setFilterKind, filterTagId: s.filterTagId, setFilterTagId: s.setFilterTagId, selectedChannelId: s.selectedChannelId, setSelectedChannelId: s.setSelectedChannelId, channels: s.channels, fetchChannels: s.fetchChannels, tags: s.tags, isSyncingFacebook: s.isSyncingFacebook, facebookConnectedPage: s.facebookConnectedPage, fetchRealFacebookConversations: s.fetchRealFacebookConversations, syncRealFacebookNow: s.syncRealFacebookNow, hasMoreConversations: s.hasMoreConversations, isLoadingMoreConversations: s.isLoadingMoreConversations, loadMoreConversations: s.loadMoreConversations }))
+  );
 
   const [syncAlert, setSyncAlert] = useState<string | null>(null);
   const [displayCount, setDisplayCount] = useState(35);
@@ -230,6 +407,13 @@ export function ConversationListColumn({
     return map;
   }, [tags]);
 
+  const handleSelectRow = useCallback(
+    (id: string) => {
+      selectConversation(id);
+      onSelectConversation?.();
+    },
+    [selectConversation, onSelectConversation]
+  );
   const totalUnreadCount = useMemo(() => {
     return conversations.filter((c) => (c.unreadCount || 0) > 0).length;
   }, [conversations]);
@@ -559,188 +743,17 @@ export function ConversationListColumn({
           </div>
         ) : (
           <>
-            {filteredConversations.slice(0, displayCount).map((conv) => {
-              const isSelected = conv.id === selectedConversationId;
-              const isUnread = (conv.unreadCount || 0) > 0;
-              // Tin cuoi la tin Trang gui va khach da doc toi moc do thi hien "Da xem"
-              const isSeen =
-                conv.lastMessageSenderType === "AGENT" &&
-                (conv.lastReadAt || 0) > 0 &&
-                (conv.lastAgentMessageAt || 0) > 0 &&
-                (conv.lastReadAt || 0) >= (conv.lastAgentMessageAt || 0);
-
-              return (
-                <div
-                  key={conv.id}
-                  onClick={() => {
-                    selectConversation(conv.id);
-                    onSelectConversation?.();
-                  }}
-                  className={`group relative transition-colors cursor-pointer border-l-4 max-md:border-l-transparent ${
-                    density === "compact" ? "max-md:py-1.5 max-md:px-3 md:p-3" : "p-3"
-                  } ${
-                    isSelected
-                      ? "bg-[#F5F5F7] border-l-slate-300"
-                      : isUnread
-                      ? "max-md:bg-[#E8F4FD] md:bg-[#F5F5F7]/25 md:hover:bg-[#F5F5F7]/60 border-l-slate-300"
-                      : "bg-white md:hover:bg-[#F5F5F7] border-l-transparent"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center space-x-2.5 min-w-0">
-                      <div className="relative shrink-0">
-                        <CustomerAvatar
-                          name={conv.customerName}
-                          avatar={conv.customerAvatar}
-                          customerId={conv.customerId}
-                          fbProfileUrl={conv.customerFbProfileUrl}
-                          fbThreadUrl={conv.customerFbThreadUrl}
-                          channelId={conv.channelId}
-                          sizeClassName={
-                            density === "compact" ? "w-9 h-9 md:w-10 md:h-10" : "w-12 h-12 md:w-10 md:h-10"
-                          }
-                          iconSizeClassName="w-3.5 h-3.5"
-                          showBadge={true}
-                          // Khong cho avatar chan tap: bam vao avatar cung phai
-                          // chon hoi thoai nhu bam cho khac trong hang (truoc
-                          // day avatar mo tab Facebook moi, chet 1 vung 40px).
-                          clickable={false}
-                        />
-                        {isUnread && (
-                          <span
-                            className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-[#0071E3] rounded-full ring-2 ring-white shrink-0 max-md:hidden"
-                            title="Tin nhắn mới chưa đọc"
-                          />
-                        )}
-                      </div>
-
-                      <div className="min-w-0 leading-tight">
-                        <h4
-                          className={`text-sm max-md:text-base truncate flex items-center gap-1.5 font-medium max-md:font-bold ${
-                            isUnread ? "text-[#1D1D1F]" : "text-[#515154]"
-                          }`}
-                        >
-                          {conv.kind === "comment" && (
-                            <MessageSquare
-                              className="w-3.5 h-3.5 shrink-0 text-[#0071E3]"
-                              title="Bình luận trên bài viết"
-                            />
-                          )}
-                          <span className="truncate">{conv.customerName || "Khách Facebook"}</span>
-                        </h4>
-                        <p
-                          className={`text-xs truncate mt-0.5 max-md:flex max-md:items-center max-md:gap-1.5 max-md:text-[13px] ${
-                            isUnread ? "font-normal text-[#515154]" : "text-[#6E6E73] font-normal"
-                          }`}
-                        >
-                          <Reply className="w-3.5 h-3.5 shrink-0 text-[#86868B] md:hidden" />
-                          <span className="truncate min-w-0">{conv.snippet || "(Chưa có tin nhắn)"}</span>
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Right column: Time, Unread pill badge, & Hover Action */}
-                    <div className="flex flex-col items-end shrink-0 pt-0.5 space-y-1">
-                      <span
-                        className="text-xs tabular-nums text-[#86868B] font-normal"
-                        title={formatMessageTooltip(conv.lastMessageAt || conv.updatedAt) || undefined}
-                      >
-                        {formatListTime(conv.lastMessageAt || conv.updatedAt || conv.lastMessageTime)}
-                      </span>
-
-                      {isSeen && (
-                        <span className="text-[10px] text-[#86868B] tabular-nums">✓✓ Đã xem</span>
-                      )}
-
-                      {/* Mobile kieu Pancake: badge do tron + phong bi
-                          (cam = chua doc, xam = da doc) + dien thoai xanh la
-                          neu co SDT (bam goi tel: that). */}
-                      <div className="md:hidden flex flex-col items-end gap-1">
-                        {isUnread && (
-                          <span className="min-w-6 h-6 px-1.5 rounded-full bg-[#FF3B30] text-white text-xs font-semibold flex items-center justify-center">
-                            {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
-                          </span>
-                        )}
-                        <span className="flex items-center gap-1.5">
-                          {conv.customerPhone && (
-                            <a
-                              href={`tel:${conv.customerPhone.replace(/[^+\d]/g, "")}`}
-                              onClick={(e) => e.stopPropagation()}
-                              title={`Gọi ${conv.customerPhone}`}
-                              className="flex items-center justify-center active:scale-90"
-                            >
-                              <Phone className="w-5 h-5 text-[#22C55E]" fill="currentColor" />
-                            </a>
-                          )}
-                          <Mail
-                            className={`w-5 h-5 ${isUnread ? "text-[#F97316]" : "text-[#9CA3AF]"}`}
-                            fill="currentColor"
-                          />
-                        </span>
-                      </div>
-
-                      <div className="flex items-center space-x-1 min-h-[20px] max-md:hidden">
-                        {isUnread && (
-                          <span className="w-2 h-2 rounded-full bg-[#0071E3] shrink-0" title="Chưa đọc" />
-                        )}
-
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleConversationReadStatus(conv.id);
-                          }}
-                          // Chi hien tren desktop (hien khi hover). Tren dien
-                          // thoai khong co hover nen nut nay vo hinh nhung
-                          // van chiem 36x36px va chan tap mo hoi thoai.
-                          className="opacity-0 group-hover:opacity-100 w-9 h-9 hidden md:flex items-center justify-center hover:bg-zinc-200/80 text-[#86868B] hover:text-[#424245] rounded-full transition-all cursor-pointer"
-                          title={isUnread ? "Đánh dấu đã đọc" : "Đánh dấu chưa đọc"}
-                        >
-                          {isUnread ? (
-                            <CheckCheck className="w-4 h-4 text-[#424245]" />
-                          ) : (
-                            <Mail className="w-4 h-4 text-[#6E6E73]" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Badges / Tags — mobile chi giu chip "Binh luan" va "Da tao don"
-                      (SĐT da co icon dien thoai xanh o cot phai, tag chi hien desktop). */}
-                  <div className="flex items-center space-x-1.5 mt-1.5 pl-12 empty:hidden">
-                    {conv.kind === "comment" && (
-                      <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-[#E8F1FC] text-[#0071E3] font-medium whitespace-nowrap">
-                        <MessageSquare className="w-3 h-3" />
-                        Bình luận
-                      </span>
-                    )}
-                    {conv.customerPhone && (
-                      <span className="text-[10px] text-[#86868B] tabular-nums max-md:hidden">
-                        {conv.customerPhone}
-                      </span>
-                    )}
-                    {conv.hasOrder && (
-                      <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                        Đã tạo đơn
-                      </span>
-                    )}
-                    {conv.tagIds?.map((tId) => {
-                      const tag = tagMap.get(tId);
-                      if (!tag) return null;
-                      return (
-                        <span
-                          key={tag.id}
-                          className="text-xs px-2 py-0.5 rounded-md bg-[#F5F5F7] text-[#515154] max-md:hidden"
-                        >
-                          {tag.name}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
+            {filteredConversations.slice(0, displayCount).map((conv) => (
+              <ConversationRow
+                key={conv.id}
+                conv={conv}
+                isSelected={conv.id === selectedConversationId}
+                density={density}
+                tagMap={tagMap}
+                onSelect={handleSelectRow}
+                onToggleRead={toggleConversationReadStatus}
+              />
+            ))}
 
           {displayCount < filteredConversations.length && (
             <div className="p-3 text-center text-xs text-[#86868B] bg-[#F5F5F7]/50">

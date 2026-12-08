@@ -425,8 +425,8 @@ export class MetaFacebookClient {
     // tra binh luan goc. Hop thu can ca reply cua Trang nen dung stream.
     const filter = includeReplies ? "&filter=stream" : "";
     const url = `${this.baseUrl}/${this.apiVersion}/${postId}/comments?fields=${fields}${filter}&order=reverse_chronological&limit=${limit}&access_token=${pageAccessToken}`;
-    const res = await fetch(url);
-    const data = await res.json();
+    const res: Response = await fetch(url);
+    const data: any = await res.json();
     if (!res.ok) {
       throw new Error(data.error?.message || "Không đọc được bình luận từ Facebook");
     }

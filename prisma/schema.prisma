@@ -413,6 +413,11 @@ model Order {
   reconciled          Boolean         @default(false)
   reconciledAt        DateTime?
 
+  // Số lần in nhãn SPX (audit 08/12: thay data/spx_label_print_counts.json
+  // trên filesystem — Vercel chỉ đọc nên số lần in mất/không tăng được).
+  labelPrintCount     Int             @default(0)
+  labelPrintedAt      DateTime?
+
   // Tên nhân viên hiển thị (JSON lưu chuỗi tên; assignedSaleId nối User khi có)
   assignedSaleName    String?
 
@@ -421,6 +426,11 @@ model Order {
   updatedAt           DateTime        @updatedAt
 
   @@index([status, createdAt])
+  @@index([status, customerId])
+  @@index([status, customerPhone])
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@index([channelId, createdAt(sort: Desc)])
+  @@index([warehouseId, createdAt(sort: Desc)])
   @@index([customerId])
   @@index([carrierTrackingCode])
   @@map("orders")
@@ -442,6 +452,8 @@ model OrderItem {
   totalPrice  Decimal         @db.Decimal(12, 2)
   weightGrams Int             @default(0) // Khoi luong 1 don vi (g) theo bien the da chon — snapshot de tinh cuoc DVVC (100g/200g)
 
+  @@index([orderId])
+  @@index([productId])
   @@map("order_items")
 }
 
@@ -559,4 +571,28 @@ model PostState {
   updatedAt        DateTime @updatedAt
 
   @@map("post_states")
+}
+
+// -------------------------------------------------------------
+// 13. File tải lên (audit 08/12: thay public/uploads trên filesystem).
+//     Nội dung lưu thẳng trong Neon (Bytes); tải xuống qua
+//     /api/upload/[id]?token=... với token ngẫu nhiên có hạn —
+//     DB chỉ giữ SHA-256 của token, không giữ token trần. Meta
+//     fetch URL này khi gửi đính kèm; hết hạn thì link chết.
+// -------------------------------------------------------------
+model UploadedFile {
+  id              String    @id @default(uuid())
+  originalName    String
+  contentType     String
+  sizeBytes       Int
+  sha256          String
+  data            Bytes
+  accessTokenHash String    @unique
+  expiresAt       DateTime
+  lastAccessedAt  DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([expiresAt])
+  @@index([sha256])
+  @@map("uploaded_files")
 }

@@ -4,9 +4,9 @@ import { saveFbWebhookConfig, addOrUpdateConnectedPage } from "@/lib/webhookConf
 
 export async function POST(req: NextRequest) {
   try {
-    const { pageAccessToken } = await req.json();
+    const { pageAccessToken } = await req.json().catch(() => ({}));
 
-    if (!pageAccessToken || !pageAccessToken.trim()) {
+    if (typeof pageAccessToken !== "string" || !pageAccessToken.trim()) {
       return NextResponse.json(
         { error: "Vui lòng nhập Page Access Token" },
         { status: 400 }
@@ -16,8 +16,9 @@ export async function POST(req: NextRequest) {
     const trimmedToken = pageAccessToken.trim();
     const page = await metaClient.getPageProfile(trimmedToken);
 
-    // Lưu cấu hình Page vào danh sách nhiều trang và facebook_webhook_config.json
-    addOrUpdateConnectedPage({
+    // Lưu cấu hình Page vào Neon (Channel) — await để lỗi lưu không bị nuốt
+    // và response không báo thành công trước khi ghi xong.
+    await addOrUpdateConnectedPage({
       pageId: page.id,
       pageName: page.name,
       pageAccessToken: trimmedToken,
@@ -46,7 +47,7 @@ export async function POST(req: NextRequest) {
       webhookSubscribed,
       subscribeNotice,
     });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error) {
+    return NextResponse.json({ success: false, error: error instanceof Error ? error.message : "Lỗi kiểm tra token" }, { status: 500 });
   }
 }

@@ -10,6 +10,7 @@
 // - app-id + app-secret (header, dung tinh check-sign): lay o trang quan tri ung dung
 //   tren nen tang mo SPX. Day la dinh danh cua APP tich hop (FB CRM).
 import { getPrisma } from "./prisma";
+import { Prisma } from "@prisma/client";
 
 export interface SpxSenderInfo {
   name: string;
@@ -91,9 +92,9 @@ export async function saveSpxConfig(
       settings: {
         appSecret: updated.appSecret,
         payer: updated.payer,
-        sender: updated.sender || null,
+        sender: updated.sender ? { ...updated.sender } : null,
         useTestHost: !!updated.useTestHost,
-      },
+      } as Prisma.InputJsonValue,
     },
     update: {
       apiToken: updated.secretKey,
@@ -104,9 +105,9 @@ export async function saveSpxConfig(
       settings: {
         appSecret: updated.appSecret,
         payer: updated.payer,
-        sender: updated.sender || null,
+        sender: updated.sender ? { ...updated.sender } : null,
         useTestHost: !!updated.useTestHost,
-      },
+      } as Prisma.InputJsonValue,
     },
   });
   return updated;

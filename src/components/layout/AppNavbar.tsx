@@ -16,6 +16,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import dynamic from "next/dynamic";
 
 const ConnectChannelModal = dynamic(
@@ -27,12 +28,20 @@ import { ChannelSelect } from "@/components/layout/ChannelSelect";
 export function AppNavbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { channels, selectedChannelId, setSelectedChannelId, loadAllInitialData } = useCrmStore();
+  const { channels, selectedChannelId, setSelectedChannelId, loadAllInitialData } = useCrmStore(
+    useShallow((s) => ({ channels: s.channels, selectedChannelId: s.selectedChannelId, setSelectedChannelId: s.setSelectedChannelId, loadAllInitialData: s.loadAllInitialData }))
+  );
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
 
   useEffect(() => {
     if (pathname === "/login") return;
-    loadAllInitialData();
+    // Chi tai hoi thoai o trang can; don hang khong tai o bootstrap.
+    loadAllInitialData(false, {
+      includeConversations:
+        pathname.startsWith("/conversations") ||
+        pathname.startsWith("/dashboard") ||
+        pathname.startsWith("/customers"),
+    });
   }, [loadAllInitialData, pathname]);
 
   async function handleLogout() {
@@ -142,6 +151,8 @@ export function AppNavbar() {
               Admin
             </span>
             <button
+              type="button"
+              aria-label="Đăng xuất"
               onClick={handleLogout}
               title="Đăng xuất"
               className="h-9 w-9 rounded-full bg-[#F5F5F7] hover:bg-[#E8E8ED] text-[#6E6E73] hover:text-[#1D1D1F] transition-colors active:scale-[0.98] cursor-pointer flex items-center justify-center"

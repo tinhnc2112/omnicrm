@@ -1,4 +1,3 @@
-import { TelecomCarrier } from "@/types";
 import {
   findDistrictInProvince,
   findWardInProvince,
@@ -7,68 +6,16 @@ import {
   findUniqueDistrictNationwide,
   listProvinces,
 } from "./vietnamAddressGazetteer";
+import { VIETNAMESE_PHONE_REGEX } from "./phoneHelpers";
 
-// Regex chuẩn nhận diện số điện thoại Việt Nam (10 chữ số)
-// Hỗ trợ dấu cách, dấu chấm, dấu gạch nối, tiền tố +84
-export const VIETNAMESE_PHONE_REGEX =
-  /(?<!\d)(?:(?:\+84|0084|0)[\s.-]?[35789])(?:[\s./-]?[0-9]){8}(?!\d)/g;
-
-/**
- * Nhận diện nhà mạng viễn thông từ đầu số Việt Nam
- */
-export function detectCarrier(phone: string): TelecomCarrier {
-  const cleaned = phone.replace(/\D/g, "");
-  let normalized = cleaned;
-  if (normalized.startsWith("84")) {
-    normalized = "0" + normalized.slice(2);
-  }
-
-  const prefix3 = normalized.slice(0, 3);
-
-  const viettelPrefixes = [
-    "086", "096", "097", "098", "032", "033", "034", "035", "036", "037", "038", "039",
-  ];
-  const mobiPrefixes = ["089", "090", "093", "070", "079", "077", "076", "078"];
-  const vinaPrefixes = ["088", "091", "094", "081", "082", "083", "084", "085"];
-  const vnmPrefixes = ["092", "056", "058"];
-
-  if (viettelPrefixes.includes(prefix3)) return "Viettel";
-  if (mobiPrefixes.includes(prefix3)) return "Mobifone";
-  if (vinaPrefixes.includes(prefix3)) return "Vinaphone";
-  if (vnmPrefixes.includes(prefix3)) return "Vietnamobile";
-
-  return "Khác";
-}
-
-/**
- * Trích xuất tất cả số điện thoại trong một đoạn văn bản
- */
-export function extractPhonesFromText(text: string): string[] {
-  const matches = text.match(VIETNAMESE_PHONE_REGEX);
-  if (!matches) return [];
-
-  // Lọc trùng lặp & chuẩn hóa
-  const uniquePhones = Array.from(new Set(matches.map((p) => p.replace(/\s+/g, ""))));
-  return uniquePhones;
-}
-
-/**
- * Chuan hoa SDT VN ve dang 0XXXXXXXXX (10 so, dau 03/05/07/08/09).
- * Chap nhan +84 / 0084 / 0, dau cach / cham / gach noi giua cac so.
- * Tra ve null neu khong phai SDT di dong VN hop le.
- * (extractPhonesFromText chi cat chuoi tho — co the con dau cham/gach noi;
- * ham nay loai het ky tu khong phai so truoc khi kiem tra.)
- */
-export function normalizeVietnamesePhone(raw: string): string | null {
-  if (!raw) return null;
-  const digits = raw.replace(/\D/g, "");
-  let n = digits;
-  if (n.startsWith("0084")) n = n.slice(4);
-  else if (n.startsWith("84")) n = n.slice(2);
-  if (!n.startsWith("0")) n = "0" + n;
-  if (!/^0[35789]\d{8}$/.test(n)) return null;
-  return n;
-}
+// SDT/nha mang nam o phoneHelpers (nhe, khong keo JSON dia gioi);
+// re-export de cac import cu tu parser van dung duoc.
+export {
+  VIETNAMESE_PHONE_REGEX,
+  detectCarrier,
+  extractPhonesFromText,
+  normalizeVietnamesePhone,
+} from "./phoneHelpers";
 
 export interface ParsedAddress {
   original: string;
@@ -410,7 +357,7 @@ function earliestMatch(text: string, patterns: RegExp[]): SpanMatch | null {
   return best;
 }
 
-function removeSpan(text: string, span: SpanMatch): string {
+function removeSpan(text: string, span: Pick<SpanMatch, "start" | "end">): string {
   return (text.slice(0, span.start) + " " + text.slice(span.end))
     .replace(/,\s*,/g, ",")
     .replace(/^,|,$/g, "")

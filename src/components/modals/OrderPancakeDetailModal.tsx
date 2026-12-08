@@ -34,8 +34,11 @@ import {
   Warehouse,
 } from "lucide-react";
 import { useCrmStore, canCancelOrder } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import { Order, OrderItem, OrderStatus, CarrierProvider, Product } from "@/types";
-import { detectCarrier, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
+import { detectCarrier } from "@/lib/phoneHelpers";
+import { safeHttpsUrl } from "@/lib/facebookUrlHelper";
+import { parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
 import {
   AddressPicker,
@@ -124,17 +127,9 @@ export function OrderPancakeDetailModal({
   onSave,
   onPrintSpxLabel,
 }: OrderPancakeDetailModalProps) {
-  const {
-    products,
-    channels,
-    customers,
-    conversations,
-    messages,
-    selectedConversationId,
-    fetchConversationMessages,
-    updateOrderInfo,
-    updateCustomer,
-  } = useCrmStore();
+  const { products, channels, customers, conversations, messages, selectedConversationId, fetchConversationMessages, updateOrderInfo, updateCustomer } = useCrmStore(
+    useShallow((s) => ({ products: s.products, channels: s.channels, customers: s.customers, conversations: s.conversations, messages: s.messages, selectedConversationId: s.selectedConversationId, fetchConversationMessages: s.fetchConversationMessages, updateOrderInfo: s.updateOrderInfo, updateCustomer: s.updateCustomer }))
+  );
 
   // In don = in NHAN VAN DON SPX theo mau Pancake (gom, kho 100mm).
   // Khi mo tu tab Don hang thi onPrintSpxLabel co san; khi mo tu POS
@@ -310,8 +305,9 @@ export function OrderPancakeDetailModal({
         }
         setSpxMessage({ ok: true, text: "Đã tải hành trình mới nhất từ SPX." });
       } else if (action === "waybill") {
-        if (j.data.waybill_url) {
-          window.open(j.data.waybill_url, "_blank");
+        const safeWaybillUrl = safeHttpsUrl(j.data.waybill_url);
+        if (safeWaybillUrl) {
+          window.open(safeWaybillUrl, "_blank", "noopener,noreferrer");
           setSpxMessage({
             ok: true,
             text: "Đã mở vận đơn SPX (link hết hạn sau 7 ngày, mở tối đa 3 lần).",
@@ -853,7 +849,7 @@ export function OrderPancakeDetailModal({
         totalAmount,
         codAmount,
         isPaid: paymentSummary.isPaid,
-        carrierProvider,
+        carrierProvider: carrierProvider || undefined,
         carrierTrackingCode: carrierTrackingCode.trim(),
         carrierFee,
         internalNote,
@@ -2756,11 +2752,11 @@ export function OrderPancakeDetailModal({
                     <p className="text-xs text-muted-foreground">
                       Trạng thái SPX:{" "}
                       <span className="font-medium text-foreground">{spxStatusText}</span>
-                      {spxTrackingLink && (
+                      {safeHttpsUrl(spxTrackingLink) && (
                         <>
                           {" · "}
                           <a
-                            href={spxTrackingLink}
+                            href={safeHttpsUrl(spxTrackingLink) || undefined}
                             target="_blank"
                             rel="noreferrer"
                             className="text-blue-600"

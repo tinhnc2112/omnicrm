@@ -9,13 +9,12 @@ import {
   toggleConnectedPage,
 } from "@/lib/webhookConfig";
 import { buildFacebookWebhookUrl, isCompleteWebhookUrl, normalizePublicDomain } from "@/lib/facebookWebhookUrl";
+import { validatePublicDomain } from "@/lib/securityUtils";
 
 export async function GET(req: NextRequest) {
   const config = await getFbWebhookConfig();
   const domain = config.publicDomain || req.nextUrl.origin;
   const webhookUrl = buildFacebookWebhookUrl(domain, req.nextUrl.origin);
-  const connectedPages = await getAllConnectedPages();
-
   return NextResponse.json({
     // Bao mat: khong bao gio tra Verify Token ve frontend; chi bao da luu hay chua.
     hasVerifyToken: Boolean(config.verifyToken),
@@ -26,7 +25,7 @@ export async function GET(req: NextRequest) {
     pageName: config.pageName,
     pageAvatar: config.pageAvatar,
     connectedAt: config.connectedAt,
-    connectedPages: await publicConnectedPages(),
+    connectedPages: await publicConnectedPages(config.connectedPages),
     webhookUrl,
   });
 }
@@ -61,6 +60,12 @@ export async function POST(req: NextRequest) {
     }
 
     const { verifyToken, publicDomain, pageAccessToken, pageId: pId, pageName, pageAvatar, appSecret } = body;
+    if (publicDomain && !validatePublicDomain(publicDomain)) {
+      return NextResponse.json(
+        { success: false, error: "Tên miền công khai phải dùng HTTPS (chỉ localhost mới được dùng HTTP)." },
+        { status: 400 }
+      );
+    }
 
     const updated = await saveFbWebhookConfig({
       verifyToken: verifyToken ? verifyToken.trim() : undefined,
@@ -113,7 +118,7 @@ export async function POST(req: NextRequest) {
       success: true,
       config: {
         ...safeConfig,
-        connectedPages: await publicConnectedPages(),
+        connectedPages: await publicConnectedPages(updated.connectedPages),
         webhookUrl,
       },
     });

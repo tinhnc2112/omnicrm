@@ -7,7 +7,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "prisma:generate": "prisma generate"
+    "prisma:generate": "prisma generate",
+    "test:audit-backend": "node --test scripts/audit-backend.test.mjs"
   },
   "keywords": [],
   "author": "",

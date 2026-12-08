@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { saveOrder, getProducts } from "@/lib/dataStorage";
+import { saveOrder, getProductsForOrderItems, ORDER_SELECT } from "@/lib/dataStorage";
 import { getPrisma } from "@/lib/prisma";
 import { toOrder } from "@/lib/mappers";
 import { getSpxConfig, saveSpxConfig, publicSpxConfig } from "@/lib/spxConfig";
@@ -125,7 +125,7 @@ async function getSingleOrder(orderId: string) {
   const prisma = getPrisma();
   const row = await prisma.order.findUnique({
     where: { id: orderId },
-    include: { items: true, customer: true, channel: true, warehouse: true },
+    select: ORDER_SELECT,
   });
   return row ? toOrder(row) : null;
 }
@@ -169,7 +169,7 @@ async function handleSpxCookieAction(
     // 15000). Trước đây action này rơi xuống lỗi SPX_COOKIE_LIMITED.
     const s = await senderOrThrow();
     const d = resolveDeliverAddress(order);
-    const products = await getProducts();
+    const products = await getProductsForOrderItems(order.items || []);
     const grams = await resolveWeightGrams(order, products);
     const pickupTime = nextPickupTimestamp();
     const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
@@ -229,7 +229,7 @@ async function handleSpxCookieAction(
     }
     const s = await senderOrThrow();
     const d = resolveDeliverAddress(order);
-    const products = await getProducts();
+    const products = await getProductsForOrderItems(order.items || []);
     const grams = await resolveWeightGrams(order, products);
     const pickupTime = nextPickupTimestamp();
     const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
@@ -496,7 +496,7 @@ export async function POST(req: NextRequest) {
     if (action === "fee") {
       const s = await senderOrThrow();
       const d = resolveDeliverAddress(order);
-      const grams = await resolveWeightGrams(order, await getProducts());
+      const grams = await resolveWeightGrams(order, await getProductsForOrderItems(order.items || []));
       const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
       const data = await spxCheckFee({
         pickupState: s.state,
@@ -536,7 +536,7 @@ export async function POST(req: NextRequest) {
       }
       const config = await getSpxConfig();
       const d = resolveDeliverAddress(order);
-      const products = await getProducts();
+      const products = await getProductsForOrderItems(order.items || []);
       const grams = await resolveWeightGrams(order, products);
       const pickupTime = nextPickupTimestamp();
       const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
@@ -639,7 +639,7 @@ export async function POST(req: NextRequest) {
       const config = await getSpxConfig();
       const s = await senderOrThrow();
       const d = resolveDeliverAddress(order);
-      const products = await getProducts();
+      const products = await getProductsForOrderItems(order.items || []);
       const grams = await resolveWeightGrams(order, products);
       const items = await resolveOrderItemsWithWeight(order, products);
       const itemNames = items.map((it: any) => `${it.name} x${it.quantity}`).join(", ");

@@ -34,27 +34,16 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import { CarrierConfigModal } from "@/components/modals/CarrierConfigModal";
 import { CarrierProvider, QuickReply, Tag } from "@/types";
 import { buildFacebookWebhookUrl } from "@/lib/facebookWebhookUrl";
 import { TAG_COLOR_OPTIONS, tagColorClasses } from "@/lib/tagColors";
 
 export default function SettingsPage() {
-  const {
-    channels,
-    tags,
-    fetchTags,
-    addTag,
-    updateTag,
-    deleteTag,
-    quickReplies,
-    fetchQuickReplies,
-    addQuickReply,
-    updateQuickReply,
-    deleteQuickReply,
-    isQuickReplyAutoSend,
-    setIsQuickReplyAutoSend,
-  } = useCrmStore();
+  const { channels, tags, fetchTags, addTag, updateTag, deleteTag, quickReplies, fetchQuickReplies, addQuickReply, updateQuickReply, deleteQuickReply, isQuickReplyAutoSend, setIsQuickReplyAutoSend } = useCrmStore(
+    useShallow((s) => ({ channels: s.channels, tags: s.tags, fetchTags: s.fetchTags, addTag: s.addTag, updateTag: s.updateTag, deleteTag: s.deleteTag, quickReplies: s.quickReplies, fetchQuickReplies: s.fetchQuickReplies, addQuickReply: s.addQuickReply, updateQuickReply: s.updateQuickReply, deleteQuickReply: s.deleteQuickReply, isQuickReplyAutoSend: s.isQuickReplyAutoSend, setIsQuickReplyAutoSend: s.setIsQuickReplyAutoSend }))
+  );
   const router = useRouter();
 
   // Dang xuat — topbar desktop da an tren dien thoai tu man 2 nen nut
@@ -1842,6 +1831,7 @@ export default function SettingsPage() {
               )}
               {!labelPreviewLoading && labelPreviewHtml && (
                 <iframe
+                  sandbox=""
                   title="Xem trước mẫu in vận đơn SPX"
                   srcDoc={labelPreviewHtml}
                   className="border border-border rounded-lg bg-white block mx-auto"

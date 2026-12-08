@@ -16,9 +16,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import { Customer, Order } from "@/types";
 import { CustomerAvatar } from "@/components/conversations/CustomerAvatar";
-import { detectCarrier } from "@/lib/vietnameseAddressParser";
+import { detectCarrier } from "@/lib/phoneHelpers";
+import { safeFacebookUrl } from "@/lib/facebookUrlHelper";
 
 const formatVND = (n?: number) => `${(n ?? 0).toLocaleString("vi-VN")}đ`;
 
@@ -46,7 +48,9 @@ const FILTERS: { key: FilterKey; label: string }[] = [
 ];
 
 export default function CustomersPage() {
-  const { customers, orders, loadAllInitialData, updateCustomer } = useCrmStore();
+  const { customers, orders, loadAllInitialData, updateCustomer, fetchOrders } = useCrmStore(
+    useShallow((s) => ({ customers: s.customers, orders: s.orders, loadAllInitialData: s.loadAllInitialData, updateCustomer: s.updateCustomer, fetchOrders: s.fetchOrders }))
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [filter, setFilter] = useState<FilterKey>("ALL");
   const [sort, setSort] = useState<SortKey>("RECENT");
@@ -63,8 +67,9 @@ export default function CustomersPage() {
   const [editBadReason, setEditBadReason] = useState("");
 
   useEffect(() => {
-    loadAllInitialData();
-  }, [loadAllInitialData]);
+    loadAllInitialData(false, { includeConversations: true });
+    void fetchOrders();
+  }, [loadAllInitialData, fetchOrders]);
 
   const customerList = useMemo(() => Object.values(customers), [customers]);
 
@@ -288,9 +293,9 @@ export default function CustomersPage() {
                               </span>
                             )}
                           </div>
-                          {c.fbProfileUrl && (
+                          {safeFacebookUrl(c.fbProfileUrl) && (
                             <a
-                              href={c.fbProfileUrl}
+                              href={safeFacebookUrl(c.fbProfileUrl) || undefined}
                               target="_blank"
                               rel="noreferrer"
                               onClick={(e) => e.stopPropagation()}

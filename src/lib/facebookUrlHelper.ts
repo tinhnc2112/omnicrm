@@ -14,6 +14,38 @@
  *    - Trang cá nhân tùy chỉnh: Chỉ dùng khi khách hàng đã có username thật (không phải dãy số thuần PSID).
  */
 
+/**
+ * Chi chap nhan URL https tren domain facebook.com (ke ca subdomain
+ * www/m/business/graph). Tra ve URL da chuan hoa hoac null. Dung truoc
+ * moi href/window.open voi fbProfileUrl den tu du lieu ngoai (DB/API/
+ * extension) de chan javascript:/data:/domain gia mao.
+ */
+export function safeFacebookUrl(url?: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "facebook.com" && !host.endsWith(".facebook.com")) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Chi chap nhan URL https (khong credentials) cho link ngoai nhu SPX. */
+export function safeHttpsUrl(url?: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 export function isPureNumericPsid(urlOrId?: string): boolean {
   if (!urlOrId) return false;
   // Link inbox thread thì hợp lệ, không phải numeric PSID profile
@@ -33,8 +65,11 @@ export function getFacebookInboxThreadUrl(
   threadUrl?: string,
   channelId?: string
 ): string {
-  if (threadUrl && threadUrl.startsWith("http")) return threadUrl;
-  if (threadUrl && threadUrl.startsWith("/")) return `https://www.facebook.com${threadUrl}`;
+  const safeThreadUrl = safeFacebookUrl(threadUrl);
+  if (safeThreadUrl) return safeThreadUrl;
+  if (threadUrl && threadUrl.startsWith("/") && !threadUrl.startsWith("//")) {
+    return `https://www.facebook.com${threadUrl}`;
+  }
 
   // Trích xuất pageId từ channelId (VD: fb_1268198526371807 -> 1268198526371807)
   const pageId = channelId ? channelId.replace(/^fb_/, "") : "";
@@ -50,12 +85,9 @@ export function getFacebookProfileOrSearchUrl(
   customerName?: string
 ): string {
   // Nếu có profileUrl và KHÔNG phải link dãy số nội bộ PSID thì dùng
-  if (
-    profileUrl &&
-    !isPureNumericPsid(profileUrl) &&
-    profileUrl.startsWith("http")
-  ) {
-    return profileUrl;
+  const safeProfileUrl = safeFacebookUrl(profileUrl);
+  if (safeProfileUrl && !isPureNumericPsid(safeProfileUrl)) {
+    return safeProfileUrl;
   }
 
   const cleanName = customerName?.trim() || "Khách Hàng Facebook";

@@ -73,11 +73,11 @@ function buildUnits(
 }
 
 const provinces: Unit[] = buildUnits(
-  (gazData as { p: Array<[number, string]> }).p as unknown as Array<[number, number, string]>,
+  (gazData as unknown as { p: Array<[number, string]> }).p as unknown as Array<[number, number, string]>,
   false
 );
-const districts: Unit[] = buildUnits((gazData as { d: Array<[number, number, string]> }).d, true);
-const wards: Unit[] = buildUnits((gazData as { w: Array<[number, number, string]> }).w, true);
+const districts: Unit[] = buildUnits((gazData as unknown as { d: Array<[number, number, string]> }).d, true);
+const wards: Unit[] = buildUnits((gazData as unknown as { w: Array<[number, number, string]> }).w, true);
 
 const districtsByProvince = new Map<number, Unit[]>();
 for (const d of districts) {

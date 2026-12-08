@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { X, AlertTriangle, Trash2 } from "lucide-react";
 import { Order } from "@/types";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 
 interface CancelOrderModalProps {
   order: Order;
@@ -12,7 +13,9 @@ interface CancelOrderModalProps {
 }
 
 export function CancelOrderModal({ order, onClose, onDone }: CancelOrderModalProps) {
-  const { cancelOrder } = useCrmStore();
+  const { cancelOrder } = useCrmStore(
+    useShallow((s) => ({ cancelOrder: s.cancelOrder }))
+  );
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ spxAttempted: boolean; spxOk: boolean; spxError?: string } | null>(null);

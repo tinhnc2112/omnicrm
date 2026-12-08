@@ -9,7 +9,8 @@ import {
   syncCommentsFromMeta,
   syncConversationsFromMeta,
 } from "@/lib/realConversationsStore";
-import { getFbWebhookConfig, getAllConnectedPages } from "@/lib/webhookConfig";
+import { getFbWebhookConfig, getAppConfigValues } from "@/lib/webhookConfig";
+import { RequestTiming } from "@/lib/timing";
 import { pullWorkerMessages } from "@/lib/fbWebhookPull";
 import { maybeReconcileMissingAutoOrders, RECONCILE_INTERVAL_MS } from "@/lib/autoOrderFromPhone";
 
@@ -28,17 +29,26 @@ export async function GET(req: NextRequest) {
     // goi getAllConnectedPages rieng — trung voi truy van channel trong
     // getFbWebhookConfig — va publicConnectedPages o cuoi ham goi lai
     // lan 3; moi lan deu phai doi 1 ket noi pool Neon chi co 5 ket noi).
-    const [config, lastSyncedAt, jobLastRun] = await Promise.all([
+    const timing = new RequestTiming();
+    // Config is cached (5s) in webhookConfig; the three gate timestamps
+    // come back in ONE AppConfig query instead of two separate ones.
+    const [config, gateValues] = await Promise.all([
       getFbWebhookConfig(),
-      getLastSyncedAtMs(),
-      // Moc chay cuoi cua 2 tac vu nen (1 truy van) — de gate after() o
-      // duoi truoc khi spawn, thay vi spawn moi lan poll roi de tac vu
-      // tu no-op ben trong.
-      getJobLastRunMs([
+      getAppConfigValues([
+        "fb_last_synced_at",
         "fb_comments_last_synced_at",
         "auto_order_reconcile_last_run_at",
-      ]),
+      ]).catch(() => ({}) as Record<string, string>),
     ]);
+    timing.mark("config");
+    const lastSyncedAt = gateValues.fb_last_synced_at
+      ? new Date(gateValues.fb_last_synced_at).getTime() || null
+      : null;
+    const jobLastRun = new Map<string, number>();
+    for (const key of ["fb_comments_last_synced_at", "auto_order_reconcile_last_run_at"]) {
+      const ms = gateValues[key] ? new Date(gateValues[key]).getTime() : NaN;
+      if (!Number.isNaN(ms)) jobLastRun.set(key, ms);
+    }
     const connectedPages = config.connectedPages || [];
     const { searchParams } = new URL(req.url);
     const forceSync = searchParams.get("sync") === "true";
@@ -199,7 +209,9 @@ export async function GET(req: NextRequest) {
         : await getInitialConversations(100);
     }
 
-    return NextResponse.json({
+    timing.mark("delta");
+    timing.log("conversations-poll");
+    const res = NextResponse.json({
       success: true,
       hasToken,
       serverTime: delta.serverTime,
@@ -227,49 +239,19 @@ export async function GET(req: NextRequest) {
       // Chi co y nghia o initial load (delta khong doi so hoi thoai cu).
       hasMore: isDelta ? undefined : delta.conversations.length >= 100,
     });
+    res.headers.set("Server-Timing", timing.header());
+    return res;
   } catch (error: any) {
     console.error("[conversations] GET loi:", error?.message || error);
     return NextResponse.json({ success: false, error: "Không tải được hội thoại" }, { status: 500 });
   }
 }
 
-async function getLastSyncedAtMs(): Promise<number | null> {
-  try {
-    const { getPrisma } = await import("@/lib/prisma");
-    const row = await getPrisma().appConfig.findUnique({
-      where: { key: "fb_last_synced_at" },
-    });
-    return row?.value ? new Date(row.value).getTime() : null;
-  } catch {
-    return null;
-  }
-}
-
-// Doc 1 lan moc chay cuoi cua cac tac vu nen (AppConfig) de route gate
-// after() truoc khi spawn. Loi doc -> tra Map rong (moi tac vu coi nhu
-// het han, spawn nhu cu) de khong bao gio mat tac vu vi loi doc.
-async function getJobLastRunMs(keys: string[]): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  try {
-    const { getPrisma } = await import("@/lib/prisma");
-    const rows = await getPrisma().appConfig.findMany({
-      where: { key: { in: keys } },
-      select: { key: true, value: true },
-    });
-    for (const row of rows) {
-      const ms = new Date(row.value).getTime();
-      if (!Number.isNaN(ms)) out.set(row.key, ms);
-    }
-  } catch {
-    // Giu Map rong — caller coi nhu het han.
-  }
-  return out;
-}
 
 export async function POST(req: NextRequest) {
   try {
     const config = await getFbWebhookConfig();
-    const connectedPages = await getAllConnectedPages();
+    const connectedPages = config.connectedPages || [];
     const canSync =
       (config.pageAccessToken && config.pageId) || connectedPages.length > 0;
 

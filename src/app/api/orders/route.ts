@@ -1,17 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getOrders } from "@/lib/dataStorage";
+import { getOrders, getOrdersPage } from "@/lib/dataStorage";
 import { getPrisma } from "@/lib/prisma";
 import { toOrder } from "@/lib/mappers";
 import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
 import { chooseReusableNewOrder, normalizePhoneKey } from "@/lib/orderReuse";
 import {
   creationSourceFromSystemNote,
-  getOrderPaymentSummary,
   sanitizeInternalNote,
 } from "@/lib/orderPayment";
 import { OrderStatus } from "@/types";
+import {
+  CARRIER_PROVIDERS,
+  ORDER_STATUSES,
+  PAYMENT_METHODS,
+  checkItemsAgainstCatalog,
+  computeOrderFinancials,
+  duplicateOrderWhere,
+  hasAddressPatch,
+  normalizeAddressPatch,
+  normalizeOrderItems,
+  parseMoneyField,
+  parseOrdersQuery,
+  type NormalizedOrderItem,
+} from "@/lib/orderApi";
+import { nextOrderCodeTx } from "@/lib/orderCode";
+import { normalizeVietnamesePhone, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 
-// Danh sach truong hop le duoc phep sua qua PATCH (Chong Mass Assignment)
+// Danh sach truong hop le duoc phep sua qua PATCH (Chong Mass Assignment).
+// totalAmount/codAmount/isPaid KHONG nam trong danh sach: server tu tinh
+// tu mon + phi ship + giam gia + phu thu + chuyen khoan, client gui len
+// cung bi bo qua (audit: truoc day PATCH nhan thang 3 truong nay).
 const ALLOWED_UPDATE_FIELDS = new Set([
   "status",
   "carrierProvider",
@@ -23,18 +41,19 @@ const ALLOWED_UPDATE_FIELDS = new Set([
   "district",
   "ward",
   "detailAddress",
+  "fullAddress",
+  "receiverName",
+  "receiverPhone",
+  "carrierNote",
   "printNote",
   "internalNote",
   "items",
   "shippingFee",
   "discount",
-  "totalAmount",
-  "codAmount",
   "paymentMethod",
   "assignedSale",
   "warehouseId",
   "warehouseName",
-  "isPaid",
   "isFreeShipping",
   "transferAmount",
   "surcharge",
@@ -158,9 +177,104 @@ async function restoreInventoryTx(tx: any, orderItems: any[], warehouseId: strin
   }
 }
 
-export async function GET() {
-  const orders = await getOrders();
-  return NextResponse.json({ success: true, data: orders });
+/** Kiem tra mon doi chieu danh muc: san pham ton tai, bien the ton tai
+    va thuoc dung san pham. 2 query doc song song, select hep. */
+async function validateItemsAgainstCatalog(
+  prisma: any,
+  items: NormalizedOrderItem[]
+): Promise<string | null> {
+  if (items.length === 0) return null;
+  const prodIds = [...new Set(items.map((it) => it.productId))];
+  const varIds = [...new Set(items.map((it) => it.variantId).filter(Boolean))] as string[];
+  const [products, variants] = await Promise.all([
+    prisma.product.findMany({ where: { id: { in: prodIds } }, select: { id: true } }),
+    varIds.length > 0
+      ? prisma.productVariant.findMany({
+          where: { id: { in: varIds } },
+          select: { id: true, productId: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  return checkItemsAgainstCatalog(items, products, variants);
+}
+
+function badRequest(error: string) {
+  return NextResponse.json({ success: false, error }, { status: 400 });
+}
+
+/**
+ * GET /api/orders
+ * - Khong tham so: tuong thich nguoc — tra toan bo don nhu cu (data la
+ *   mang don day du) kem meta { total, countsByStatus, summary }.
+ * - Co tham so (page/pageSize/cursor/q/status/dateFrom/dateTo/
+ *   channelId/warehouseId/customerId/carrierProvider): phan trang +
+ *   loc + tim kiem phia server. data la trang don (shape don giu
+ *   nguyen), meta { total, page, pageSize, totalPages, nextCursor,
+ *   countsByStatus (loc khong kem status, cho tab trang thai),
+ *   summary (tong hop theo loc: so don, tien hang, phi ship, giam
+ *   gia, phu thu, chuyen khoan, tong, COD, tong so luong mon) }.
+ *   Sap xep createdAt desc, id desc. cursor (tu nextCursor) thay cho
+ *   page de cuon on dinh khi co don moi chen vao.
+ */
+export async function GET(req: NextRequest) {
+  const query = parseOrdersQuery(req.nextUrl.searchParams);
+  if (query.error) return badRequest(query.error);
+  if (!query.paginated) {
+    const orders = await getOrders();
+    const countsByStatus: Record<string, number> = {};
+    const summary = {
+      orderCount: orders.length,
+      subtotal: 0,
+      shippingFee: 0,
+      discount: 0,
+      surcharge: 0,
+      transferAmount: 0,
+      totalAmount: 0,
+      codAmount: 0,
+      itemQuantity: 0,
+    };
+    for (const o of orders) {
+      countsByStatus[o.status] = (countsByStatus[o.status] || 0) + 1;
+      summary.subtotal += o.subtotal || 0;
+      summary.shippingFee += o.shippingFee || 0;
+      summary.discount += o.discount || 0;
+      summary.surcharge += o.surcharge || 0;
+      summary.transferAmount += o.transferAmount || 0;
+      summary.totalAmount += o.totalAmount || 0;
+      summary.codAmount += o.codAmount || 0;
+      summary.itemQuantity += (o.items || []).reduce(
+        (sum: number, it: any) => sum + (Number(it.quantity) || 0),
+        0
+      );
+    }
+    return NextResponse.json({
+      success: true,
+      data: orders,
+      meta: {
+        total: orders.length,
+        page: 1,
+        pageSize: orders.length,
+        totalPages: 1,
+        nextCursor: null,
+        countsByStatus,
+        summary,
+      },
+    });
+  }
+  const result = await getOrdersPage(query);
+  return NextResponse.json({
+    success: true,
+    data: result.orders,
+    meta: {
+      total: result.total,
+      page: result.page,
+      pageSize: result.pageSize,
+      totalPages: result.totalPages,
+      nextCursor: result.nextCursor,
+      countsByStatus: result.countsByStatus,
+      summary: result.summary,
+    },
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -197,39 +311,98 @@ export async function POST(req: NextRequest) {
       creationSource,
     } = body;
 
-    // Dia chi co cau truc tu picker (submitCreateOrder gui kem chuoi
-    // dia chi): "" khi khong chon — khong mac dinh tinh, khong doan.
-    const addrProvince = (province || "").trim();
-    const addrDistrict = (district || "").trim();
-    const addrWard = (ward || "").trim();
-    const addrDetail = (detailAddress || "").trim();
+    // Validate mon + tien truoc khi cham DB: so luong nguyen >= 1, don
+    // gia/phi ship/giam gia/phu thu/chuyen khoan huu han >= 0. Tong,
+    // COD, isPaid do server tinh (computeOrderFinancials), khong nhan
+    // tu client.
+    const normalizedItems = normalizeOrderItems(items === undefined ? [] : items);
+    if (!normalizedItems.ok) return badRequest(normalizedItems.error);
+    const orderItems = normalizedItems.items;
+    const moneyFields: Record<string, number> = {};
+    for (const [key, value] of Object.entries({
+      shippingFee,
+      discount,
+      surcharge,
+      transferAmount,
+    })) {
+      if (value === undefined) {
+        moneyFields[key] = 0;
+        continue;
+      }
+      const parsed = parseMoneyField(value);
+      if (parsed === null) return badRequest(`Giá trị ${key} không hợp lệ.`);
+      moneyFields[key] = parsed;
+    }
+    if (
+      paymentMethod !== undefined &&
+      !(PAYMENT_METHODS as readonly string[]).includes(paymentMethod)
+    ) {
+      return badRequest("Phương thức thanh toán không hợp lệ.");
+    }
+    if (
+      carrierProvider &&
+      !(CARRIER_PROVIDERS as readonly string[]).includes(carrierProvider)
+    ) {
+      return badRequest("Hãng vận chuyển không hợp lệ.");
+    }
+    if (
+      (customerName !== undefined && typeof customerName !== "string") ||
+      (customerPhone !== undefined && typeof customerPhone !== "string")
+    ) {
+      return badRequest("Tên khách hàng / số điện thoại không hợp lệ.");
+    }
+
+    // Dia chi mot nguon nhat quan: co cau truc picker thi cau truc
+    // thang (full/customerAddress ghep tu detail+ward+district+
+    // province); chi co chuoi tho thi tach lai de dien cau truc.
+    const normalizedAddress = normalizeAddressPatch(
+      {},
+      { customerAddress, fullAddress: body.fullAddress, province, district, ward, detailAddress },
+      parseVietnameseAddress
+    ) || {
+      shippingProvince: "",
+      shippingDistrict: "",
+      shippingWard: "",
+      shippingAddress: "",
+      fullAddress: "",
+      customerAddress: null,
+    };
+    const addrProvince = normalizedAddress.shippingProvince;
+    const addrDistrict = normalizedAddress.shippingDistrict;
+    const addrWard = normalizedAddress.shippingWard;
+    const addrDetail = normalizedAddress.shippingAddress;
     const finalCustomerName = customerName && customerName.trim() ? customerName.trim() : "Khách Facebook";
     const rawPageId = pageId || (channelId ? channelId.replace(/^fb_/, "") : "");
     const finalPageName = pageName || channelName || "Fanpage Facebook";
-    const orderItems = Array.isArray(items) ? items : [];
 
-    const subtotalAmount = Math.max(
-      0,
-      orderItems.reduce(
-        (sum: number, it: any) =>
-          sum + Math.max(0, Number(it.price || it.unitPrice || it.totalPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
-        0
-      )
-    );
     const freeShipping = isFreeShipping === true;
-    const ship = freeShipping ? 0 : Math.max(0, Number(shippingFee) || 0);
-    const disc = Math.max(0, Number(discount) || 0);
-    const surchargeAmount = Math.max(0, Number(surcharge) || 0);
-    const totalAmount = Math.max(0, subtotalAmount + ship + surchargeAmount - disc);
+    const preliminary = computeOrderFinancials({
+      items: orderItems,
+      shippingFee: moneyFields.shippingFee,
+      discount: moneyFields.discount,
+      surcharge: moneyFields.surcharge,
+      transferAmount: 0,
+      isFreeShipping: freeShipping,
+    });
     const transferAmountValue =
       transferAmount === undefined && paymentMethod === "BANK_TRANSFER"
-        ? totalAmount
-        : Math.max(0, Number(transferAmount) || 0);
-    const paymentSummary = getOrderPaymentSummary({
-      totalAmount,
+        ? preliminary.totalAmount
+        : moneyFields.transferAmount;
+    const financials = computeOrderFinancials({
+      items: orderItems,
+      shippingFee: moneyFields.shippingFee,
+      discount: moneyFields.discount,
+      surcharge: moneyFields.surcharge,
       transferAmount: transferAmountValue,
+      isFreeShipping: freeShipping,
     });
-    const codAmount = paymentSummary.remainingCodAmount;
+    const subtotalAmount = financials.subtotal;
+    const ship = financials.shippingFee;
+    const disc = financials.discount;
+    const surchargeAmount = financials.surcharge;
+    const totalAmount = financials.totalAmount;
+    const paymentSummary = { isPaid: financials.isPaid };
+    const codAmount = financials.codAmount;
     const cleanInternalNote = sanitizeInternalNote(
       typeof internalNote === "string" ? internalNote : null
     );
@@ -237,57 +410,11 @@ export async function POST(req: NextRequest) {
 
     const prisma = getPrisma();
 
-    // Kiem tra productId/variantId co that trong Neon truoc khi tao don —
-    // bao loi ro ten san pham thay vi loi Prisma FK tho
-    // ("order_items_productId_fkey"). Don co bien the tung bi gui
-    // productId ghep "prodId_variantId" nen can chan o day.
-    if (orderItems.length > 0) {
-      const missingId = orderItems.find((it: any) => !it.productId);
-      if (missingId) {
-        return NextResponse.json(
-          { error: `Dòng sản phẩm "${missingId.productName || "không tên"}" thiếu mã sản phẩm, vui lòng chọn lại sản phẩm.` },
-          { status: 400 }
-        );
-      }
-      const prodIds = [...new Set(orderItems.map((it: any) => String(it.productId)))];
-      const varIds = [
-        ...new Set(orderItems.map((it: any) => it.variantId).filter(Boolean).map(String)),
-      ];
-      // 2 doc doc lap (san pham / bien the) chay song song thay cho
-      // 2 await noi tiep — thu tu kiem tra loi giu nguyen ben duoi.
-      const [existingProds, existingVars] = await Promise.all([
-        prisma.product.findMany({
-          where: { id: { in: prodIds } },
-          select: { id: true },
-        }),
-        varIds.length > 0
-          ? prisma.productVariant.findMany({
-              where: { id: { in: varIds } },
-              select: { id: true },
-            })
-          : Promise.resolve([] as { id: string }[]),
-      ]);
-      const existingProdIds = new Set(existingProds.map((p) => p.id));
-      const badProd = orderItems.find((it: any) => !existingProdIds.has(String(it.productId)));
-      if (badProd) {
-        return NextResponse.json(
-          { error: `Sản phẩm "${badProd.productName || badProd.productId}" không còn trong danh mục, vui lòng chọn lại sản phẩm.` },
-          { status: 400 }
-        );
-      }
-      if (varIds.length > 0) {
-        const existingVarIds = new Set(existingVars.map((v) => v.id));
-        const badVar = orderItems.find(
-          (it: any) => it.variantId && !existingVarIds.has(String(it.variantId))
-        );
-        if (badVar) {
-          return NextResponse.json(
-            { error: `Phiên bản "${badVar.productName || badVar.variantId}" không còn trong danh mục, vui lòng chọn lại sản phẩm.` },
-            { status: 400 }
-          );
-        }
-      }
-    }
+    // Kiem tra productId/variantId co that va bien the thuoc dung san
+    // pham truoc khi tao don — bao loi ro ten san pham thay vi loi
+    // Prisma FK tho ("order_items_productId_fkey").
+    const catalogError = await validateItemsAgainstCatalog(prisma, orderItems);
+    if (catalogError) return badRequest(catalogError);
 
     // Kho mac dinh: uu tien warehouseId gui len (map id legacy wh_default /
     // wh_kinh_mon ve kho mac dinh), roi moi den kho mac dinh, kho dau tien.
@@ -347,18 +474,17 @@ export async function POST(req: NextRequest) {
 
     // Địa chỉ trong payload là snapshot của đơn. Không ghi ngược thành
     // địa chỉ mặc định của hồ sơ khách nếu không có xác nhận riêng.
-    const orderItemCreateData = orderItems.map((it: any) => ({
-      id: it.id || undefined,
+    const orderItemCreateData = orderItems.map((it) => ({
+      id: it.id,
       productId: it.productId,
-      variantId: it.variantId || null,
-      productName: it.productName || "",
-      sku: it.sku || "",
-      quantity: Math.max(1, Number(it.quantity) || 1),
-      unitPrice: Number(it.unitPrice ?? it.price ?? 0) || 0,
-      discount: Number(it.discount) || 0,
-      totalPrice:
-        (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
-      weightGrams: Number(it.weightGrams) || 0,
+      variantId: it.variantId,
+      productName: it.productName,
+      sku: it.sku,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+      discount: it.discount,
+      totalPrice: it.totalPrice,
+      weightGrams: it.weightGrams,
     }));
     const shouldReuseOpenNewOrder = reuseOpenNewOrder === true;
     const requestedCreationSource =
@@ -404,11 +530,20 @@ export async function POST(req: NextRequest) {
       // khong sinh don trung. Tao tay o tab Don hang va nhan ban don
       // khong gui co nay nen van tao don moi nhu truoc.
       if (shouldReuseOpenNewOrder) {
-        const candidates = await tx.order.findMany({
-          where: { status: "NEW" },
-          include: { items: true },
-          orderBy: { createdAt: "desc" },
-        });
+        // Chi doc ung vien theo customerId/SDT (WHERE), khong doc toan
+        // bo don NEW. chooseReusableNewOrder doi chieu lai SDT da chuan
+        // hoa nen ung vien endsWith trung gia bi loai.
+        const dupWhere = duplicateOrderWhere(
+          finalCustomerId,
+          normalizeVietnamesePhone(customerPhone || "") || customerPhone
+        );
+        const candidates: any[] = dupWhere
+          ? await tx.order.findMany({
+              where: { status: "NEW", ...dupWhere },
+              include: { items: true },
+              orderBy: { createdAt: "desc" },
+            })
+          : [];
         const target = chooseReusableNewOrder(candidates, finalCustomerId, customerPhone);
         if (target) {
           if (target.items.length > 0) {
@@ -440,11 +575,17 @@ export async function POST(req: NextRequest) {
               codAmount,
               customerName: finalCustomerName,
               customerPhone: customerPhone ? customerPhone.trim() : target.customerPhone,
-              shippingProvince: addrProvince || target.shippingProvince,
-              shippingDistrict: addrDistrict || target.shippingDistrict,
-              shippingWard: addrWard || target.shippingWard,
-              shippingAddress: addrDetail || target.shippingAddress,
-              fullAddress: customerAddress?.trim() ? customerAddress.trim() : target.fullAddress,
+              shippingProvince: normalizedAddress.fullAddress
+                ? addrProvince
+                : target.shippingProvince,
+              shippingDistrict: normalizedAddress.fullAddress
+                ? addrDistrict
+                : target.shippingDistrict,
+              shippingWard: normalizedAddress.fullAddress ? addrWard : target.shippingWard,
+              shippingAddress: normalizedAddress.fullAddress
+                ? addrDetail
+                : target.shippingAddress,
+              fullAddress: normalizedAddress.fullAddress || target.fullAddress,
               internalNote:
                 cleanInternalNote?.trim()
                   ? cleanInternalNote
@@ -454,9 +595,7 @@ export async function POST(req: NextRequest) {
               tags: mergedTags,
               pageId: rawPageId || target.pageId,
               pageName: rawPageId ? finalPageName : target.pageName,
-              customerAddress: customerAddress?.trim()
-                ? customerAddress.trim()
-                : target.customerAddress,
+              customerAddress: normalizedAddress.customerAddress || target.customerAddress,
               items: { create: orderItemCreateData },
             },
             include: { items: true, customer: true, channel: true, warehouse: true },
@@ -466,14 +605,7 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"omnicrm:order-code"}))`;
-      const allCodes = await tx.order.findMany({ select: { code: true } });
-      let maxNum = 0;
-      for (const r of allCodes) {
-        const n = /^\d+$/.test(r.code || "") ? parseInt(r.code, 10) : 0;
-        if (n > maxNum) maxNum = n;
-      }
-      const orderCode = String(maxNum + 1).padStart(4, "0");
+      const orderCode = await nextOrderCodeTx(tx);
       const order = await tx.order.create({
         data: {
           id: `order_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -500,14 +632,14 @@ export async function POST(req: NextRequest) {
           shippingDistrict: addrDistrict,
           shippingWard: addrWard,
           shippingAddress: addrDetail,
-          fullAddress: customerAddress ? customerAddress.trim() : "",
+          fullAddress: normalizedAddress.fullAddress,
           internalNote: cleanInternalNote,
           printNote: printNote || null,
           carrierProvider: carrierProvider || null,
           tags: Array.isArray(tags) ? tags.map((t: any) => String(t).trim()).filter(Boolean) : [],
           pageId: rawPageId || null,
           pageName: finalPageName,
-          customerAddress: customerAddress ? customerAddress.trim() : null,
+          customerAddress: normalizedAddress.customerAddress,
           items: { create: orderItemCreateData },
         },
         include: { items: true, customer: true, channel: true, warehouse: true },
@@ -535,25 +667,117 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     const { orderIds, orderId } = body;
 
-    const targetIds = Array.isArray(orderIds) && orderIds.length > 0 ? orderIds : orderId ? [orderId] : [];
+    const rawTargetIds =
+      Array.isArray(orderIds) && orderIds.length > 0 ? orderIds : orderId ? [orderId] : [];
+    const targetIds = [
+      ...new Set(rawTargetIds.filter((id: unknown) => typeof id === "string" && id)),
+    ] as string[];
 
     if (targetIds.length === 0) {
-      return NextResponse.json({ error: "Chưa chọn đơn hàng" }, { status: 400 });
+      return badRequest("Chưa chọn đơn hàng");
+    }
+    if (targetIds.length > 500) {
+      return badRequest("Quá nhiều đơn hàng trong một lần cập nhật.");
+    }
+
+    // Whitelist chong mass assignment. totalAmount/codAmount/isPaid
+    // client gui len bi bo qua hoan toan — server tu tinh lai o duoi.
+    const patch: Record<string, any> = {};
+    for (const key of Object.keys(body)) {
+      if (ALLOWED_UPDATE_FIELDS.has(key)) patch[key] = body[key];
+    }
+    const clientSentDerivedTotals =
+      body.totalAmount !== undefined || body.codAmount !== undefined || body.isPaid !== undefined;
+
+    // Validate truong enum/so/chuoi truoc khi cham DB.
+    if (
+      patch.status !== undefined &&
+      !(ORDER_STATUSES as readonly string[]).includes(patch.status)
+    ) {
+      return badRequest("Trạng thái đơn không hợp lệ.");
+    }
+    if (
+      patch.paymentMethod !== undefined &&
+      !(PAYMENT_METHODS as readonly string[]).includes(patch.paymentMethod)
+    ) {
+      return badRequest("Phương thức thanh toán không hợp lệ.");
+    }
+    const carrierValue = patch.carrierProvider !== undefined ? patch.carrierProvider : patch.carrier;
+    if (
+      carrierValue !== undefined &&
+      carrierValue !== "" &&
+      carrierValue !== null &&
+      !(CARRIER_PROVIDERS as readonly string[]).includes(carrierValue)
+    ) {
+      return badRequest("Hãng vận chuyển không hợp lệ.");
+    }
+    for (const key of [
+      "customerName",
+      "customerPhone",
+      "customerAddress",
+      "fullAddress",
+      "province",
+      "district",
+      "ward",
+      "detailAddress",
+      "receiverName",
+      "receiverPhone",
+      "carrierNote",
+      "printNote",
+      "internalNote",
+      "assignedSale",
+      "warehouseId",
+    ]) {
+      const nullable = ["receiverName", "receiverPhone", "carrierNote", "printNote", "internalNote", "assignedSale"].includes(key);
+      if (
+        patch[key] !== undefined &&
+        ((patch[key] === null && !nullable) ||
+          (patch[key] !== null && typeof patch[key] !== "string"))
+      ) {
+        return badRequest(`Giá trị ${key} không hợp lệ.`);
+      }
+    }
+    const moneyPatch: Record<string, number> = {};
+    for (const key of ["shippingFee", "discount", "surcharge", "transferAmount"]) {
+      if (patch[key] === undefined) continue;
+      const parsed = parseMoneyField(patch[key]);
+      if (parsed === null) return badRequest(`Giá trị ${key} không hợp lệ.`);
+      moneyPatch[key] = parsed;
+    }
+    if (patch.isFreeShipping !== undefined && typeof patch.isFreeShipping !== "boolean") {
+      return badRequest("Giá trị isFreeShipping không hợp lệ.");
+    }
+
+    let normalizedItems: NormalizedOrderItem[] | null = null;
+    if (patch.items !== undefined) {
+      const normalized = normalizeOrderItems(patch.items);
+      if (!normalized.ok) return badRequest(normalized.error);
+      normalizedItems = normalized.items;
     }
 
     const prisma = getPrisma();
-    // Chi doc cac don can sua (kem items) thay cho getOrders() doc TOAN BO
-    // don kem full relations — PATCH chay sau moi lan day don / sua trang
-    // thai nen chi phi cu tang tuyen tinh theo tong so don. Map qua toOrder
-    // de giu dung shape cu (province/district/ward/detailAddress,
-    // customerPhone fallback) ma validateOrderForCarrier va logic duoi day
-    // van dung; thu tu createdAt desc giu nhu getOrders() cu.
+    if (normalizedItems) {
+      const catalogError = await validateItemsAgainstCatalog(prisma, normalizedItems);
+      if (catalogError) return badRequest(catalogError);
+    }
+    if (patch.warehouseId) {
+      const warehouse = await prisma.warehouse.findUnique({
+        where: { id: patch.warehouseId },
+        select: { id: true },
+      });
+      if (!warehouse) return badRequest("Kho hàng không tồn tại.");
+    }
+
+    // Chi doc cac don can sua (kem items) — select hep, khong keo
+    // customer/channel/warehouse relations. Map qua toOrder de giu
+    // dung shape cu (province/district/ward/detailAddress) ma
+    // validateOrderForCarrier va logic duoi day van dung.
     const targetRows = await prisma.order.findMany({
       where: { id: { in: targetIds } },
       include: { items: true },
       orderBy: { createdAt: "desc" },
     });
-    const currentOrders = targetRows.map((r: any) => toOrder(r));
+    const currentOrders: ReturnType<typeof toOrder>[] = targetRows.map((r: any) => toOrder(r));
     const isPush = !!body.carrier;
     const pushed: Array<{ orderId: string; code: string }> = [];
     const blocked: Array<{
@@ -564,11 +788,42 @@ export async function PATCH(req: NextRequest) {
     }> = [];
     const orderCodeOf = (o: any) => o.code || o.orderCode || o.id;
 
-    // Day don sang DVVC: chi day don du SDT + dia chi + san pham.
+    // Dia chi chuan hoa theo tung don (nguon duy nhat) — tinh truoc de
+    // gate day DVVC kiem tra trang thai SAU patch, khong phai truoc.
+    const addressByOrderId = new Map<string, ReturnType<typeof normalizeAddressPatch>>();
+    for (const o of currentOrders) {
+      addressByOrderId.set(
+        o.id,
+        hasAddressPatch(patch)
+          ? normalizeAddressPatch(o, patch, parseVietnameseAddress)
+          : null
+      );
+    }
+
+    // Day don sang DVVC: chi day don du SDT + dia chi + san pham (theo
+    // du lieu sau patch neu patch co sua cac truong do).
     if (isPush) {
       for (const o of currentOrders) {
-        if (!targetIds.includes(o.id)) continue;
-        const check = validateOrderForCarrier(o);
+        const address = addressByOrderId.get(o.id);
+        const merged = {
+          ...o,
+          customerPhone:
+            patch.customerPhone !== undefined ? patch.customerPhone.trim() : o.customerPhone,
+          receiverPhone:
+            patch.receiverPhone !== undefined ? patch.receiverPhone : o.receiverPhone,
+          items: normalizedItems ?? o.items,
+          ...(address
+            ? {
+                province: address.shippingProvince,
+                district: address.shippingDistrict,
+                ward: address.shippingWard,
+                detailAddress: address.shippingAddress,
+                fullAddress: address.fullAddress,
+                customerAddress: address.customerAddress || undefined,
+              }
+            : {}),
+        };
+        const check = validateOrderForCarrier(merged);
         if (!check.ok) {
           blocked.push({
             orderId: o.id,
@@ -581,14 +836,22 @@ export async function PATCH(req: NextRequest) {
     }
 
     const toUpdate = currentOrders.filter(
-      (o) => targetIds.includes(o.id) && !blocked.some((b) => b.orderId === o.id)
+      (o) => !blocked.some((b) => b.orderId === o.id)
     );
+    const updatedSummaries: Array<{
+      orderId: string;
+      code: string;
+      subtotal: number;
+      totalAmount: number;
+      codAmount: number;
+      isPaid: boolean;
+    }> = [];
 
     // Cap nhat tung don trong 1 transaction chung (doi trang thai + hoan/tru kho).
     await prisma.$transaction(async (tx: any) => {
       for (const o of toUpdate) {
         const oldStatus = o.status;
-        const newStatus = body.status as OrderStatus | undefined;
+        const newStatus = patch.status as OrderStatus | undefined;
 
         if (newStatus && newStatus !== oldStatus) {
           if (!CANCELLED_OR_RETURNED.has(oldStatus) && CANCELLED_OR_RETURNED.has(newStatus)) {
@@ -598,50 +861,29 @@ export async function PATCH(req: NextRequest) {
           }
         }
 
-        const patch: any = {};
-        Object.keys(body).forEach((key) => {
-          if (ALLOWED_UPDATE_FIELDS.has(key)) patch[key] = body[key];
-        });
-        // Map ten truong JSON -> Prisma.
         const data: any = {};
         if (patch.status !== undefined) data.status = patch.status;
-        if (patch.carrierProvider !== undefined)
+        if (carrierValue !== undefined) {
           // "" cung coi nhu xoa hang (ve null) — client gui "" khi muon
           // de trong cot VC; Prisma enum khong nhan "" nen phai doi null.
-          data.carrierProvider = patch.carrierProvider || null;
-        // bulkPushToCarrier gui "carrier" (khong phai "carrierProvider"):
-        // phai map sang carrierProvider thi hang anh chon moi luu vao DB
-        // (truoc day bi bo qua, don giu nguyen GHN mac dinh luc tao).
-        else if (patch.carrier !== undefined) data.carrierProvider = patch.carrier;
-        if (patch.customerName !== undefined) data.customerName = patch.customerName;
-        if (patch.customerPhone !== undefined) data.customerPhone = patch.customerPhone;
-        if (patch.customerAddress !== undefined) {
-          data.customerAddress = patch.customerAddress;
-          data.shippingAddress = patch.customerAddress;
+          // bulkPushToCarrier gui "carrier" thay vi "carrierProvider".
+          data.carrierProvider = carrierValue || null;
         }
-        // Dia chi co cau truc (POS ghi don NEW co san len draft): chi 4
-        // truong nay duoc them vao whitelist — khong them truong van don
-        // hay hang van chuyen. shippingAddress lay phan chi tiet thang
-        // phan chi tiet trong customerAddress o tren.
-        if (patch.province !== undefined) data.shippingProvince = patch.province || "";
-        if (patch.district !== undefined) data.shippingDistrict = patch.district || "";
-        if (patch.ward !== undefined) data.shippingWard = patch.ward || "";
-        if (patch.detailAddress !== undefined) data.shippingAddress = patch.detailAddress || "";
-        if (
-          patch.province !== undefined ||
-          patch.district !== undefined ||
-          patch.ward !== undefined ||
-          patch.detailAddress !== undefined
-        ) {
-          const fa = [
-            patch.detailAddress !== undefined ? patch.detailAddress : o.detailAddress,
-            patch.ward !== undefined ? patch.ward : o.ward,
-            patch.district !== undefined ? patch.district : o.district,
-            patch.province !== undefined ? patch.province : o.province,
-          ]
-            .filter(Boolean)
-            .join(", ");
-          data.fullAddress = fa;
+        if (patch.customerName !== undefined) data.customerName = patch.customerName.trim();
+        if (patch.customerPhone !== undefined) data.customerPhone = patch.customerPhone.trim();
+        if (patch.receiverName !== undefined)
+          data.receiverName = patch.receiverName?.trim() || null;
+        if (patch.receiverPhone !== undefined)
+          data.receiverPhone = patch.receiverPhone?.trim() || null;
+        if (patch.carrierNote !== undefined) data.carrierNote = patch.carrierNote || null;
+        const address = addressByOrderId.get(o.id);
+        if (address) {
+          data.shippingProvince = address.shippingProvince;
+          data.shippingDistrict = address.shippingDistrict;
+          data.shippingWard = address.shippingWard;
+          data.shippingAddress = address.shippingAddress;
+          data.fullAddress = address.fullAddress;
+          data.customerAddress = address.customerAddress;
         }
         if (patch.printNote !== undefined) data.printNote = patch.printNote;
         if (patch.internalNote !== undefined) {
@@ -651,24 +893,14 @@ export async function PATCH(req: NextRequest) {
           const inferredSource = creationSourceFromSystemNote(patch.internalNote);
           if (inferredSource && !o.creationSource) data.creationSource = inferredSource;
         }
-        if (patch.shippingFee !== undefined) data.shippingFee = Math.max(0, Number(patch.shippingFee) || 0);
-        if (patch.discount !== undefined) data.discount = Math.max(0, Number(patch.discount) || 0);
-        if (patch.surcharge !== undefined) data.surcharge = Math.max(0, Number(patch.surcharge) || 0);
-        if (patch.transferAmount !== undefined)
-          data.transferAmount = Math.max(0, Number(patch.transferAmount) || 0);
-        if (patch.isFreeShipping !== undefined) data.isFreeShipping = !!patch.isFreeShipping;
-        if (patch.totalAmount !== undefined) data.totalAmount = Number(patch.totalAmount) || 0;
-        if (patch.codAmount !== undefined) data.codAmount = Number(patch.codAmount) || 0;
         if (patch.paymentMethod !== undefined) data.paymentMethod = patch.paymentMethod;
         if (patch.assignedSale !== undefined) data.assignedSaleName = patch.assignedSale;
         if (patch.warehouseId !== undefined) data.warehouseId = patch.warehouseId;
-        if (patch.isPaid !== undefined) data.isPaid = !!patch.isPaid;
-        // items: thay toan bo chi tiet don (chi khi body gui items).
-        // 1 createMany thay cho 1 create / dong.
-        if (Array.isArray(patch.items)) {
-          // Thay mon phai hoan kho mon cu + tru kho mon moi. Truoc day
-          // PATCH chi thay order_items nen don tu tao trong (chua tru
-          // kho) khi POS ghi mon len thi ton kho khong giam. Neu trang
+
+        // items: thay toan bo chi tiet don (chi khi body gui items, da
+        // validate + doi chieu danh muc o tren).
+        if (normalizedItems) {
+          // Thay mon phai hoan kho mon cu + tru kho mon moi. Neu trang
           // thai cuoi la huy/hoan thi nhanh doi trang thai o tren da
           // hoan kho, khong dieu chinh them de tranh hoan 2 lan.
           const finalStatus = newStatus || oldStatus;
@@ -677,90 +909,93 @@ export async function PATCH(req: NextRequest) {
             await restoreInventoryTx(tx, o.items, o.warehouseId);
           }
           await tx.orderItem.deleteMany({ where: { orderId: o.id } });
-          if (patch.items.length > 0) {
+          if (normalizedItems.length > 0) {
             await tx.orderItem.createMany({
-              data: patch.items.map((it: any) => ({
+              data: normalizedItems.map((it) => ({
                 orderId: o.id,
                 productId: it.productId,
-                variantId: it.variantId || null,
-                productName: it.productName || "",
-                sku: it.sku || "",
-                quantity: Math.max(1, Number(it.quantity) || 1),
-                unitPrice: Number(it.unitPrice ?? it.price ?? 0) || 0,
-                discount: Number(it.discount) || 0,
-                totalPrice:
-                  (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
-                weightGrams: Number(it.weightGrams) || 0,
+                variantId: it.variantId,
+                productName: it.productName,
+                sku: it.sku,
+                quantity: it.quantity,
+                unitPrice: it.unitPrice,
+                discount: it.discount,
+                totalPrice: it.totalPrice,
+                weightGrams: it.weightGrams,
               })),
             });
           }
-          // Tinh lai subtotal/totalAmount khi doi items (giu cac khoan
-          // thanh toan hien tai neu patch khong gui lai).
-          const itemsTotal = patch.items.reduce(
-            (s: number, it: any) =>
-              s + (Number(it.unitPrice ?? it.price ?? 0) || 0) * Math.max(1, Number(it.quantity) || 1),
-            0
-          );
-          data.subtotal = itemsTotal;
-          if (shouldAdjustItemInventory && patch.items.length > 0) {
-            await deductInventoryTx(tx, patch.items, patch.warehouseId || o.warehouseId);
+          if (shouldAdjustItemInventory && normalizedItems.length > 0) {
+            await deductInventoryTx(tx, normalizedItems, patch.warehouseId || o.warehouseId);
           }
         }
+
+        // Tien: server tu tinh lai khi bat ky dau vao tai chinh nao
+        // thay doi, hoac khi client co gui tong/COD/isPaid (gia tri
+        // client bi bo qua, ghi de bang so server tinh tu du lieu that).
         const hasFinancialPatch =
-          Array.isArray(patch.items) ||
-          patch.shippingFee !== undefined ||
-          patch.discount !== undefined ||
-          patch.surcharge !== undefined ||
-          patch.transferAmount !== undefined ||
-          patch.isFreeShipping !== undefined;
+          normalizedItems !== null ||
+          moneyPatch.shippingFee !== undefined ||
+          moneyPatch.discount !== undefined ||
+          moneyPatch.surcharge !== undefined ||
+          moneyPatch.transferAmount !== undefined ||
+          patch.isFreeShipping !== undefined ||
+          clientSentDerivedTotals;
+        let financials: ReturnType<typeof computeOrderFinancials> | null = null;
         if (hasFinancialPatch) {
-          const subtotalAmount =
-            data.subtotal !== undefined ? Number(data.subtotal) || 0 : Number(o.subtotal) || 0;
-          const freeShipping =
-            data.isFreeShipping !== undefined ? !!data.isFreeShipping : !!o.isFreeShipping;
-          const shipFee = freeShipping
-            ? 0
-            : data.shippingFee !== undefined
-              ? Number(data.shippingFee) || 0
-              : Number(o.shippingFee) || 0;
-          const disc =
-            data.discount !== undefined ? Number(data.discount) || 0 : Number(o.discount) || 0;
-          const surchargeAmount =
-            data.surcharge !== undefined ? Number(data.surcharge) || 0 : Number(o.surcharge) || 0;
-          const totalAmount = Math.max(
-            0,
-            subtotalAmount + shipFee + surchargeAmount - disc
-          );
           let transferAmountValue =
-            data.transferAmount !== undefined
-              ? Number(data.transferAmount) || 0
+            moneyPatch.transferAmount !== undefined
+              ? moneyPatch.transferAmount
               : Number(o.transferAmount) || 0;
           // Don cu chi co isPaid, chua co transferAmount: coi nhu da
           // chuyen khoan du tong cu, nhung neu tong moi tang thi phan
           // chenh lech thanh COD con lai thay vi tu coi la da tra du.
           if (
-            data.transferAmount === undefined &&
+            moneyPatch.transferAmount === undefined &&
             transferAmountValue === 0 &&
             o.isPaid &&
             Number(o.totalAmount) > 0
           ) {
             transferAmountValue = Number(o.totalAmount) || 0;
           }
-          const paymentSummary = getOrderPaymentSummary({
-            totalAmount,
+          financials = computeOrderFinancials({
+            items: normalizedItems,
+            currentSubtotal: Number(o.subtotal) || 0,
+            shippingFee:
+              moneyPatch.shippingFee !== undefined
+                ? moneyPatch.shippingFee
+                : Number(o.shippingFee) || 0,
+            discount:
+              moneyPatch.discount !== undefined ? moneyPatch.discount : Number(o.discount) || 0,
+            surcharge:
+              moneyPatch.surcharge !== undefined
+                ? moneyPatch.surcharge
+                : Number(o.surcharge) || 0,
             transferAmount: transferAmountValue,
+            isFreeShipping:
+              patch.isFreeShipping !== undefined ? patch.isFreeShipping : !!o.isFreeShipping,
           });
-          data.shippingFee = shipFee;
-          data.discount = disc;
-          data.surcharge = surchargeAmount;
-          data.transferAmount = transferAmountValue;
-          data.totalAmount = totalAmount;
-          data.codAmount = paymentSummary.remainingCodAmount;
-          data.isPaid = paymentSummary.isPaid;
+          data.subtotal = financials.subtotal;
+          data.shippingFee = financials.shippingFee;
+          data.discount = financials.discount;
+          data.surcharge = financials.surcharge;
+          data.transferAmount = financials.transferAmount;
+          data.isFreeShipping = financials.isFreeShipping;
+          data.totalAmount = financials.totalAmount;
+          data.codAmount = financials.codAmount;
+          data.isPaid = financials.isPaid;
         }
         if (Object.keys(data).length > 0) {
           await tx.order.update({ where: { id: o.id }, data });
         }
+        updatedSummaries.push({
+          orderId: o.id,
+          code: orderCodeOf(o),
+          subtotal: financials ? financials.subtotal : Number(o.subtotal) || 0,
+          totalAmount: financials ? financials.totalAmount : Number(o.totalAmount) || 0,
+          codAmount: financials ? financials.codAmount : Number(o.codAmount) || 0,
+          isPaid: financials ? financials.isPaid : !!o.isPaid,
+        });
         if (isPush) pushed.push({ orderId: o.id, code: orderCodeOf(o) });
         // Doi trang thai sang WAITING_SHIPPER khi day don thanh cong.
         if (isPush && data.status === undefined) {
@@ -783,9 +1018,19 @@ export async function PATCH(req: NextRequest) {
           });
         }
       }
-      return NextResponse.json({ success: true, count: pushed.length, pushed, blocked });
+      return NextResponse.json({
+        success: true,
+        count: pushed.length,
+        pushed,
+        blocked,
+        updated: updatedSummaries,
+      });
     }
-    return NextResponse.json({ success: true, count: toUpdate.length });
+    return NextResponse.json({
+      success: true,
+      count: toUpdate.length,
+      updated: updatedSummaries,
+    });
   } catch (error: any) {
     return orderErrorResponse("update", error);
   }

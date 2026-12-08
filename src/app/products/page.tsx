@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import { Product, ProductVariant, Warehouse } from "@/types";
 import { TransferStockModal, TransferLine } from "@/components/products/TransferStockModal";
 
@@ -62,16 +63,9 @@ function ToggleSwitch({
 }
 
 export default function ProductsPage() {
-  const {
-    products,
-    warehouses,
-    createProduct,
-    deleteProduct,
-    createWarehouse,
-    updateWarehouse,
-    deleteWarehouse,
-    fetchProducts,
-  } = useCrmStore();
+  const { products, warehouses, createProduct, deleteProduct, createWarehouse, updateWarehouse, deleteWarehouse, fetchProducts } = useCrmStore(
+    useShallow((s) => ({ products: s.products, warehouses: s.warehouses, createProduct: s.createProduct, deleteProduct: s.deleteProduct, createWarehouse: s.createWarehouse, updateWarehouse: s.updateWarehouse, deleteWarehouse: s.deleteWarehouse, fetchProducts: s.fetchProducts }))
+  );
 
   const [activeTab, setActiveTab] = useState<"PRODUCTS" | "WAREHOUSES">("PRODUCTS");
   const [filterStockStatus, setFilterStockStatus] = useState<"ALL" | "OUT_OF_STOCK" | "LOW_STOCK">("ALL");

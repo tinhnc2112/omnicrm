@@ -38,49 +38,23 @@ import { toNewProvince, OLD_PROVINCE_SPLIT } from "@/lib/vietnamAddressMerger202
 import {
   formatAddressCandidateTime,
   type AddressCandidate,
-} from "@/lib/addressCandidates";
+} from "@/lib/addressCandidateTypes";
+import {
+  EMPTY_ADDRESS,
+  buildFullAddress,
+  hasAddressPickerValue,
+  sameAddressPickerValue,
+  type AddressEra,
+  type AddressPickerValue,
+} from "./addressPickerValue";
 
-export type AddressEra = "old" | "new";
-
-export interface AddressPickerValue {
-  era: AddressEra;
-  province: string; // ten hien thi kieu bo tach, vd "Ha Nam", "TP. Ha Noi"
-  district: string; // chi che do cu, che do moi de ""
-  ward: string; // ten day du kem loai don vi, vd "Xa Tien Thang"
-  detail: string; // so nha, duong, thon/xom (gom ca hamlet neu co)
-}
-
-export const EMPTY_ADDRESS: AddressPickerValue = {
-  era: "old",
-  province: "",
-  district: "",
-  ward: "",
-  detail: "",
+export {
+  EMPTY_ADDRESS,
+  buildFullAddress,
+  hasAddressPickerValue,
+  sameAddressPickerValue,
 };
-
-// Ghep 4 phan thanh chuoi dia chi day du (kieu cu: detail, ward,
-// district, province) — dung lam fullAddress / customerAddress.
-export function buildFullAddress(v: AddressPickerValue): string {
-  return [v.detail, v.ward, v.district, v.province].filter(Boolean).join(", ");
-}
-
-export function hasAddressPickerValue(v?: Partial<AddressPickerValue> | null): boolean {
-  return !!(v?.province || v?.district || v?.ward || v?.detail);
-}
-
-export function sameAddressPickerValue(
-  a?: Partial<AddressPickerValue> | null,
-  b?: Partial<AddressPickerValue> | null
-): boolean {
-  const norm = (x?: string) => (x || "").trim().toLowerCase();
-  return (
-    (a?.era || "old") === (b?.era || "old") &&
-    norm(a?.province) === norm(b?.province) &&
-    norm(a?.district) === norm(b?.district) &&
-    norm(a?.ward) === norm(b?.ward) &&
-    norm(a?.detail) === norm(b?.detail)
-  );
-}
+export type { AddressEra, AddressPickerValue };
 
 export function inferAddressEra(parts?: {
   province?: string;

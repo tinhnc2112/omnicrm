@@ -36,9 +36,9 @@ import {
   Scale,
 } from "lucide-react";
 import { useCrmStore, canCancelOrder } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import { CarrierProvider, Order, OrderItem, OrderStatus, Product, ProductVariant } from "@/types";
-import { detectCarrier } from "@/lib/vietnameseAddressParser";
-import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
+import { detectCarrier } from "@/lib/phoneHelpers";
 import {
   getOrderPaymentSummary,
   sanitizeInternalNote,
@@ -56,7 +56,8 @@ const CancelOrderModal = dynamic(
   () => import("@/components/orders/CancelOrderModal").then((m) => m.CancelOrderModal),
   { ssr: false }
 );
-import { AddressPicker, EMPTY_ADDRESS, buildFullAddress, type AddressPickerValue } from "@/components/orders/AddressPicker";
+import { AddressPicker } from "@/components/orders/LazyAddressPicker";
+import { EMPTY_ADDRESS, buildFullAddress, type AddressPickerValue } from "@/components/orders/addressPickerValue";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge, badgeVariants } from "@/components/ui/badge";
@@ -347,7 +348,7 @@ const formatVND = (n?: number) => `${(n ?? 0).toLocaleString("vi-VN")}đ`;
 
 // Biểu tượng kênh bán của đơn: Facebook = logo f gradient, Zalo = ô xanh chữ Z, TikTok = ô đen chữ t.
 // Kênh suy ra từ channelId (fb_ / zalo_ / tiktok_) hoặc channelName; mặc định là Facebook vì mọi đơn hiện tại đều từ Fanpage.
-function OrderChannelIcon({
+const OrderChannelIcon = React.memo(function OrderChannelIcon({
   channelId,
   channelName,
 }: {
@@ -387,7 +388,7 @@ function OrderChannelIcon({
       />
     </svg>
   );
-}
+});
 
 // Nhan nguon don cho file xuat Excel: ten Trang Facebook that, "Zalo",
 // "TikTok"; khong ro nguon thi de trong, khong bia.
@@ -407,20 +408,9 @@ function orderSourceLabel(o: {
 }
 
 export default function OrdersPage() {
-  const {
-    orders,
-    customers,
-    products,
-    warehouses,
-    channels,
-    updateOrderStatus,
-    updateOrderInfo,
-    updateCustomer,
-    bulkUpdateOrdersStatus,
-    bulkPushToCarrier,
-    deleteOrder,
-    fetchOrders,
-  } = useCrmStore();
+  const { ordersPageItems: orders, ordersPageMeta, ordersById, customers, products, warehouses, channels, updateOrderStatus, updateOrderInfo, updateCustomer, bulkUpdateOrdersStatus, bulkPushToCarrier, deleteOrder, fetchOrdersPage } = useCrmStore(
+    useShallow((s) => ({ ordersPageItems: s.ordersPageItems, ordersPageMeta: s.ordersPageMeta, ordersById: s.ordersById, customers: s.customers, products: s.products, warehouses: s.warehouses, channels: s.channels, updateOrderStatus: s.updateOrderStatus, updateOrderInfo: s.updateOrderInfo, updateCustomer: s.updateCustomer, bulkUpdateOrdersStatus: s.bulkUpdateOrdersStatus, bulkPushToCarrier: s.bulkPushToCarrier, deleteOrder: s.deleteOrder, fetchOrdersPage: s.fetchOrdersPage }))
+  );
 
   const [activeStatusTab, setActiveStatusTab] = useState<string>("ALL");
   // Loc nguon ban kieu Poscake: Tat ca / Ban tai quay / Online. Don cua app deu
@@ -429,6 +419,13 @@ export default function OrdersPage() {
   // Tab phu kieu Poscake: "Don hang" (tat ca) / "Can xu ly" (don Moi chua xu ly).
   const [activeSubTab, setActiveSubTab] = useState<"ORDERS" | "NEED_ACTION">("ORDERS");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [ordersPageSize, setOrdersPageSize] = useState(50);
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearchQuery(searchQuery.trim()), 350);
+    return () => window.clearTimeout(t);
+  }, [searchQuery]);
   // Mobile kieu Pancake: o tim an mac dinh (mo bang icon kinh lup o header),
   // hang loc trang thai hien mac dinh (an/hien bang icon loc o header).
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -755,90 +752,63 @@ export default function OrdersPage() {
     return TIME_RANGE_OPTIONS.find((o) => o.key === timeRange)?.label || "Toàn thời gian";
   }, [timeRange, startDate, endDate]);
 
+  // Trang thai/tu khoa/khoang ngay loc phia server (fetchOrdersPage);
+  // o day chi loc nguon ban (POS/Online) tren trang dang xem vi hop dong
+  // server khong co tham so nguon.
   const filteredOrders = useMemo(() => {
-    const { from, to } = getActiveDateRange();
+    if (activeSource === "ALL") return orders;
     return orders.filter((order) => {
-      // 0. Lọc theo khoảng ngày (dựa vào ngày tạo đơn; đơn thiếu/không đọc được ngày thì vẫn hiện)
-      if (from || to) {
-        const created = order.createdAt ? new Date(order.createdAt) : null;
-        if (created && !isNaN(created.getTime())) {
-          if (from && created < from) return false;
-          if (to && created > to) return false;
-        }
-      }
-
-      // 0b. Loc theo tab phu "Can xu ly": chi don Moi chua xu ly.
-      if (activeSubTab === "NEED_ACTION" && order.status !== "NEW") return false;
-
-      // 0c. Loc theo nguon ban: Ban tai quay = kenh POS/quay; Online = cac kenh online.
-      if (activeSource !== "ALL") {
-        const ch = `${order.channelId || ""} ${order.channelName || ""}`.toLowerCase();
-        const isPos = ch.includes("pos") || ch.includes("quầy") || ch.includes("quay");
-        if (activeSource === "POS" && !isPos) return false;
-        if (activeSource === "ONLINE" && isPos) return false;
-      }
-
-      // 1. Lọc theo trạng thái đơn
-      if (activeStatusTab !== "ALL") {
-        if (activeStatusTab === "NEW" && order.status !== "NEW") return false;
-        if (activeStatusTab === "SHIPPED" && order.status !== "SHIPPED") return false;
-        if (activeStatusTab === "CONFIRMED" && order.status !== "CONFIRMED") return false;
-        if (activeStatusTab === "PACKING" && order.status !== "PACKING") return false;
-        if (activeStatusTab === "DELIVERED" && order.status !== "DELIVERED") return false;
-        if (activeStatusTab === "RETURNED" && order.status !== "RETURNED") return false;
-        if (activeStatusTab === "PENDING_STOCK" && order.status !== "PENDING_STOCK") return false;
-        if (
-          !["NEW", "SHIPPED", "CONFIRMED", "PACKING", "DELIVERED", "RETURNED", "PENDING_STOCK"].includes(
-            activeStatusTab
-          ) &&
-          order.status !== activeStatusTab
-        ) {
-          return false;
-        }
-      }
-
-      // 2. Lọc theo từ khóa tìm kiếm
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const code = (order.code || (order as any).orderCode || "").toLowerCase();
-        const name = (order.customerName || "").toLowerCase();
-        const phone = order.customerPhone || "";
-        const channel = (order.channelName || "").toLowerCase();
-        const address = (order.customerAddress || order.fullAddress || "").toLowerCase();
-        if (
-          !code.includes(q) &&
-          !name.includes(q) &&
-          !phone.includes(q) &&
-          !channel.includes(q) &&
-          !address.includes(q)
-        ) {
-          return false;
-        }
-      }
-
-      return true;
+      const ch = `${order.channelId || ""} ${order.channelName || ""}`.toLowerCase();
+      const isPos = ch.includes("pos") || ch.includes("quầy") || ch.includes("quay");
+      return activeSource === "POS" ? isPos : !isPos;
     });
-  }, [orders, activeStatusTab, searchQuery, timeRange, startDate, endDate, activeSource, activeSubTab]);
+  }, [orders, activeSource]);
 
-  // Đếm số lượng theo trạng thái
+  const effectiveStatus =
+    activeSubTab === "NEED_ACTION" ? "NEW" : activeStatusTab;
+  const buildOrdersParams = useCallback(
+    (pageOverride?: number, pageSizeOverride?: number) => {
+      const { from, to } = getActiveDateRange();
+      return {
+        page: pageOverride ?? ordersPage,
+        pageSize: pageSizeOverride ?? ordersPageSize,
+        q: debouncedSearchQuery || undefined,
+        status: effectiveStatus,
+        dateFrom: from ? from.toISOString() : undefined,
+        dateTo: to ? to.toISOString() : undefined,
+      };
+    },
+    // getActiveDateRange doc timeRange/startDate/endDate tu closure
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ordersPage, ordersPageSize, debouncedSearchQuery, effectiveStatus, timeRange, startDate, endDate]
+  );
+  const refetchOrdersPage = useCallback(() => {
+    void fetchOrdersPage(buildOrdersParams());
+  }, [fetchOrdersPage, buildOrdersParams]);
+
+  // Doi bo loc -> ve trang 1 (giu nguyen don da chon xuyen trang/loc).
+  useEffect(() => {
+    setOrdersPage(1);
+  }, [effectiveStatus, debouncedSearchQuery, timeRange, startDate, endDate, ordersPageSize]);
+
+  useEffect(() => {
+    // Debounce ngan de lan doi loc + reset trang khong ban 2 request.
+    const t = window.setTimeout(() => {
+      void fetchOrdersPage(buildOrdersParams());
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [fetchOrdersPage, buildOrdersParams]);
+
+  // Dem theo trang thai tu metadata server; backend cu chua co thi dem
+  // tren trang dang xem (duong lui tuong thich).
   const countsByStatus = useMemo(() => {
-    const counts: Record<string, number> = { ALL: orders.length };
-    ALL_STATUS_TABS.forEach((t) => {
-      if (t.key !== "ALL") counts[t.key] = 0;
-    });
-
-    orders.forEach((o) => {
-      if (o.status === "NEW") counts["NEW"] = (counts["NEW"] || 0) + 1;
-      else if (o.status === "SHIPPED") counts["SHIPPED"] = (counts["SHIPPED"] || 0) + 1;
-      else if (o.status === "CONFIRMED") counts["CONFIRMED"] = (counts["CONFIRMED"] || 0) + 1;
-      else if (o.status === "PACKING") counts["PACKING"] = (counts["PACKING"] || 0) + 1;
-      else if (o.status === "DELIVERED") counts["DELIVERED"] = (counts["DELIVERED"] || 0) + 1;
-      else if (o.status === "RETURNED") counts["RETURNED"] = (counts["RETURNED"] || 0) + 1;
-      else if (counts[o.status] !== undefined) counts[o.status] += 1;
-    });
-
+    if (Object.keys(ordersPageMeta.counts).length > 0) {
+      return { ALL: ordersPageMeta.total, ...ordersPageMeta.counts };
+    }
+    const counts: Record<string, number> = { ALL: ordersPageMeta.total || orders.length };
+    for (const o of orders) counts[o.status] = (counts[o.status] || 0) + 1;
     return counts;
-  }, [orders]);
+  }, [orders, ordersPageMeta.counts, ordersPageMeta.total]);
 
   const selectedOrderIdSet = useMemo(
     () => new Set(selectedOrderIds),
@@ -846,9 +816,14 @@ export default function OrdersPage() {
   );
   // Chỉ đếm/xử lý các ID còn tồn tại trong dữ liệu đơn hiện tại. Lựa chọn
   // không bị mất khi lọc/tìm kiếm khiến một số đơn đã chọn tạm thời ẩn đi.
+  // Don da chon lay tu cache theo id: chon xuyen trang/loc, refresh
+  // trang khong lam mat don dang chon de day/in.
   const selectedOrders = useMemo(
-    () => orders.filter((o) => selectedOrderIdSet.has(o.id)),
-    [orders, selectedOrderIdSet]
+    () =>
+      selectedOrderIds
+        .map((id) => ordersById[id])
+        .filter((o): o is Order => !!o),
+    [selectedOrderIds, ordersById]
   );
   const selectedCount = selectedOrders.length;
   const selectedFilteredCount = filteredOrders.filter((o) =>
@@ -907,9 +882,25 @@ export default function OrdersPage() {
 
   // Kiem tra du thong tin day don (SDT + dia chi + san pham) cho tung don
   // dang chon — hien ngay trong modal truoc khi bam xac nhan.
+  const [validateOrderForCarrier, setValidateOrderForCarrier] = useState<
+    | ((o: Order) => { ok: boolean; missing: string[]; missingLabels: string[] })
+    | null
+  >(null);
+  useEffect(() => {
+    if (selectedCount === 0 || validateOrderForCarrier) return;
+    let cancelled = false;
+    void import("@/lib/orderShippingValidation").then((m) => {
+      if (!cancelled) setValidateOrderForCarrier(() => m.validateOrderForCarrier);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCount, validateOrderForCarrier]);
   const pushChecks = selectedOrders.map((o) => ({
     order: o,
-    check: validateOrderForCarrier(o),
+    check: validateOrderForCarrier
+      ? validateOrderForCarrier(o)
+      : { ok: true, missing: [] as string[], missingLabels: [] as string[] },
   }));
   const pushableCount = pushChecks.filter(({ check }) => check.ok).length;
 
@@ -1101,8 +1092,8 @@ export default function OrdersPage() {
       const newOrder = json.data as Order;
       // POST mặc định carrierProvider = GHN — đơn mới chưa đẩy ĐVVC nên
       // xóa hãng VC để cột VC không hiện logo nhầm.
-      await updateOrderInfo(newOrder.id, { carrierProvider: "" } as Partial<Order>);
-      await fetchOrders();
+      await updateOrderInfo(newOrder.id, { carrierProvider: undefined });
+      refetchOrdersPage();
       const newCode = newOrder.orderCode || (newOrder as any).code || newOrder.id;
       setOrderToDuplicate(null);
       setSelectedOrderToEdit({ ...newOrder, carrierProvider: undefined });
@@ -1361,8 +1352,8 @@ export default function OrdersPage() {
         throw new Error(json.error || "Không tạo được đơn hàng");
       }
       const newOrder = json.data as Order;
-      await updateOrderInfo(newOrder.id, { carrierProvider: "" } as Partial<Order>);
-      await fetchOrders();
+      await updateOrderInfo(newOrder.id, { carrierProvider: undefined });
+      refetchOrdersPage();
       const newCode = newOrder.orderCode || (newOrder as any).code || newOrder.id;
       setIsModalOpen(false);
       resetCreateForm();
@@ -1377,12 +1368,17 @@ export default function OrdersPage() {
 
   // Xuất file Excel tất cả thông tin đơn hàng
   const handleExportExcel = async () => {
-    if (filteredOrders.length === 0) {
+    // Xuat theo bo loc server (toi da 200 don dau), khong chi trang dang xem.
+    const exportOrders = await fetchOrdersPage(buildOrdersParams(1, 200), {
+      mergeOnly: true,
+    });
+    const rowsSource = exportOrders.length > 0 ? exportOrders : filteredOrders;
+    if (rowsSource.length === 0) {
       alert("Không có đơn hàng nào trong bộ lọc hiện tại để xuất Excel!");
       return;
     }
 
-    const exportRows = filteredOrders.map((o) => {
+    const exportRows = rowsSource.map((o) => {
       const code = o.code || (o as any).orderCode || `#DH-${o.id.slice(-4)}`;
       return {
         "Mã đơn hàng": code,
@@ -1466,6 +1462,7 @@ export default function OrdersPage() {
             iframe.style.cssText =
               "position:fixed;left:0;top:0;width:0;height:0;border:0;visibility:hidden;";
             iframe.title = "In hóa đơn 80mm";
+            iframe.setAttribute("sandbox", "allow-same-origin allow-modals");
             iframe.onload = () => {
               const win = iframe?.contentWindow;
               if (!win) return;
@@ -1796,7 +1793,8 @@ export default function OrdersPage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm đơn hàng"
+            aria-label="Tìm đơn hàng"
+          placeholder="Tìm đơn hàng"
             autoFocus
             className="h-10 pr-9 text-[14px] bg-card"
           />
@@ -1853,18 +1851,20 @@ export default function OrdersPage() {
         style={{ scrollbarWidth: "none" }}
       >
         {(() => {
-          const codTotal = filteredOrders.reduce(
-            (s, o) => s + (o.codAmount ?? o.totalAmount ?? 0),
-            0
-          );
-          const prepaidTotal = filteredOrders.reduce(
-            (s, o) => s + (o.paymentMethod === "BANK_TRANSFER" ? (o.totalAmount ?? 0) : 0),
-            0
-          );
-          const shipTotal = filteredOrders.reduce(
-            (s, o) => s + (o.shippingFee ?? 0),
-            0
-          );
+          const summary = ordersPageMeta.summary;
+          const codTotal =
+            summary?.codTotal ??
+            filteredOrders.reduce((s, o) => s + (o.codAmount ?? o.totalAmount ?? 0), 0);
+          const prepaidTotal =
+            summary?.prepaidTotal ??
+            filteredOrders.reduce(
+              (s, o) => s + (o.paymentMethod === "BANK_TRANSFER" ? (o.totalAmount ?? 0) : 0),
+              0
+            );
+          const shipTotal =
+            summary?.shippingTotal ??
+            summary?.shipTotal ??
+            filteredOrders.reduce((s, o) => s + (o.shippingFee ?? 0), 0);
           const cards = [
             { icon: <Package className="w-5 h-5 text-[#14B8A6]" />, label: "COD", value: formatVND(codTotal) },
             { icon: <Coins className="w-5 h-5 text-[#3B82F6]" />, label: "Trả trước", value: formatVND(prepaidTotal) },
@@ -1893,6 +1893,7 @@ export default function OrdersPage() {
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
+          aria-label="Tìm đơn hàng"
           placeholder="Tìm đơn hàng"
           className="h-9 pr-9 text-[13px]"
         />
@@ -2031,7 +2032,7 @@ export default function OrdersPage() {
             <Button
               variant="outline"
               size="icon"
-              onClick={() => fetchOrders()}
+              onClick={refetchOrdersPage}
               title="Tải lại danh sách"
               className="h-8 w-8"
             >
@@ -2832,14 +2833,14 @@ export default function OrdersPage() {
       {(() => {
         const summaryOrders =
           selectedCount > 0 ? selectedOrders : filteredOrders;
-        const codTotal = summaryOrders.reduce(
-          (s, o) => s + (o.codAmount ?? o.totalAmount ?? 0),
-          0
-        );
-        const shipTotal = summaryOrders.reduce(
-          (s, o) => s + (o.shippingFee ?? 0),
-          0
-        );
+        const serverSummary = selectedCount > 0 ? null : ordersPageMeta.summary;
+        const codTotal =
+          serverSummary?.codTotal ??
+          summaryOrders.reduce((s, o) => s + (o.codAmount ?? o.totalAmount ?? 0), 0);
+        const shipTotal =
+          serverSummary?.shippingTotal ??
+          serverSummary?.shipTotal ??
+          summaryOrders.reduce((s, o) => s + (o.shippingFee ?? 0), 0);
         return (
           <div className="bg-card border-t border-border px-3 md:px-4 py-2.5 hidden md:flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] text-muted-foreground shrink-0 tabular-nums">
             <span>
@@ -2851,11 +2852,57 @@ export default function OrdersPage() {
             <span className="text-muted-foreground">
               {selectedCount > 0
                 ? `(${selectedCount} đơn đã chọn)`
-                : `(${filteredOrders.length} đơn đang lọc)`}
+                : `(${ordersPageMeta.total} đơn đang lọc)`}
             </span>
           </div>
         );
       })()}
+      {/* Phan trang server: giu don da chon khi chuyen trang */}
+      <div className="bg-card border-t border-border px-3 md:px-4 py-2 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground shrink-0">
+        <span aria-live="polite">
+          {ordersPageMeta.isLoading
+            ? "Đang tải đơn…"
+            : ordersPageMeta.error
+              ? `Lỗi tải đơn: ${ordersPageMeta.error}`
+              : `Trang ${ordersPageMeta.page}/${Math.max(1, Math.ceil(ordersPageMeta.total / ordersPageMeta.pageSize))} · ${ordersPageMeta.total} đơn${selectedCount > 0 ? ` · đã chọn ${selectedCount}` : ""}`}
+        </span>
+        <div className="ml-auto flex items-center gap-1.5">
+          <label className="flex items-center gap-1">
+            <span className="hidden sm:inline">Mỗi trang</span>
+            <select
+              aria-label="Số đơn mỗi trang"
+              value={ordersPageSize}
+              onChange={(e) => setOrdersPageSize(Number(e.target.value))}
+              className="h-8 rounded-md border border-border bg-card px-1.5 text-[13px]"
+            >
+              {[20, 50, 100].map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            aria-label="Trang trước"
+            disabled={ordersPage <= 1 || ordersPageMeta.isLoading}
+            onClick={() => setOrdersPage((p) => Math.max(1, p - 1))}
+            className="h-8 w-8 flex items-center justify-center rounded-md border border-border disabled:opacity-40 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Trang sau"
+            disabled={
+              ordersPageMeta.isLoading ||
+              ordersPage >= Math.ceil(ordersPageMeta.total / ordersPageMeta.pageSize)
+            }
+            onClick={() => setOrdersPage((p) => p + 1)}
+            className="h-8 w-8 flex items-center justify-center rounded-md border border-border disabled:opacity-40 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
       </div>
       {/* 5. Dialog: Gửi đơn hàng sang Đơn vị vận chuyển (ĐVVC) */}
       {isCarrierModalOpen && (

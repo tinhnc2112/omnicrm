@@ -112,7 +112,7 @@ export function pullWorkerMessages(): Promise<PullResult> {
         }
         if (row.type !== "message") continue;
         if (!row.id || existingIds.has(row.id)) continue;
-        const ok = await mergeWorkerRow(row);
+        const ok = await mergeWorkerRow(row, cfg);
         if (ok) {
           added++;
           existingIds.add(row.id);
@@ -139,8 +139,11 @@ export function pullWorkerMessages(): Promise<PullResult> {
 }
 
 /** Hop nhat 1 dong tin tu Worker vao kho. Tra ve true neu da ghi them tin moi. */
-async function mergeWorkerRow(row: WorkerRow): Promise<boolean> {
-  const cfg = await getFbWebhookConfig();
+async function mergeWorkerRow(
+  row: WorkerRow,
+  cfg: Awaited<ReturnType<typeof getFbWebhookConfig>>
+): Promise<boolean> {
+  // cfg is loaded once per pull batch, not once per row.
   const pageId = row.page_id || "";
   let senderId = row.sender_id || "";
   let recipientId = "";

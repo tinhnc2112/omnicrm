@@ -7,8 +7,9 @@ import { Conversation, Customer, Message, MessageAttachment, TelecomCarrier } fr
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "./vietnameseAddressParser";
 import { maybeCreateOrderFromPhone, resolvePhoneCustomer } from "./autoOrderFromPhone";
 import { metaClient } from "./metaFacebookClient";
-import { getFbWebhookConfig, getAllConnectedPages } from "./webhookConfig";
+import { getFbWebhookConfig } from "./webhookConfig";
 import { getPrisma } from "./prisma";
+import { Prisma } from "@prisma/client";
 import { formatHHMM, formatLastMessageTime, toConversation, toCustomer, toMessage } from "./mappers";
 
 export interface StoredFacebookData {
@@ -24,7 +25,8 @@ const CONV_INCLUDE = {
   tags: true,
 } as const;
 
-const MSG_ORDER = [{ createdAt: "asc" }, { seq: "asc" }] as const;
+const MSG_ORDER: Prisma.MessageOrderByWithRelationInput[] = [{ createdAt: "asc" }, { seq: "asc" }];
+const toJsonValue = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 
 // ---------------------------------------------------------------------------
 // Doc toan bo store (tuong thich) — CHI dung cho luong khong nong
@@ -102,7 +104,7 @@ export async function saveStoredFacebookData(data: StoredFacebookData): Promise<
         create: {
           id: m.id, conversationId: convId, senderType: m.senderType as any,
           senderName: m.senderName || null, content: m.content || "",
-          attachments: m.attachments || null, reactions: m.reactions || null,
+          attachments: m.attachments ? toJsonValue(m.attachments) : Prisma.DbNull, reactions: m.reactions ? toJsonValue(m.reactions) : Prisma.DbNull,
           seq: 0, isPhoneDetected: (m.detectedPhones || []).length > 0,
           detectedPhones: m.detectedPhones || [],
           detectedAddress: m.detectedAddress ? JSON.stringify(m.detectedAddress) : null,
@@ -111,7 +113,7 @@ export async function saveStoredFacebookData(data: StoredFacebookData): Promise<
         },
         update: {
           content: m.content || "",
-          attachments: m.attachments || null,
+          attachments: m.attachments ? toJsonValue(m.attachments) : Prisma.DbNull,
         },
       });
     }
@@ -614,14 +616,15 @@ export async function handleIncomingWebhookMessage(event: {
   const legacyConvId = `fb_conv_${event.senderPsid}`;
   const customerId = `fb_cust_${event.senderPsid}`;
 
-  let existingConv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId);
+  // Lightweight lookup: only the fields used below, no joins.
+  let existingConv = await prisma.conversation.findFirst({
+    where: { OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }] },
+    select: { id: true, unreadCount: true },
+  });
   let conversationId = existingConv ? existingConv.id : pageConvId;
   if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
     conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
-    existingConv = await prisma.conversation.findUnique({
-      where: { id: conversationId },
-      include: CONV_INCLUDE,
-    });
+    existingConv = { id: conversationId, unreadCount: existingConv.unreadCount };
   }
 
   // 1. Kiem tra / Khoi tao Customer
@@ -700,7 +703,7 @@ export async function handleIncomingWebhookMessage(event: {
       senderType: "CUSTOMER",
       senderName: customer.name,
       content: defaultText,
-      attachments: event.attachments || null,
+      attachments: event.attachments ? toJsonValue(event.attachments) : Prisma.DbNull,
       seq,
       isPhoneDetected: phones.length > 0,
       detectedPhones: phones,
@@ -829,48 +832,51 @@ export async function appendSentFacebookMessage(opts: {
   const pageConvId = `fb_conv_${opts.pageId}_${opts.recipientPsid}`;
   const legacyConvId = `fb_conv_${opts.recipientPsid}`;
 
-  let existingConv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId);
+  // Lightweight lookup (id only): the send path does not need the
+  // customer/channel/tags join on every message.
+  let existingConv = await prisma.conversation.findFirst({
+    where: { OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }] },
+    select: { id: true },
+  });
   let conversationId = existingConv ? existingConv.id : pageConvId;
   if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
     conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
-    existingConv = await prisma.conversation.findUnique({
-      where: { id: conversationId },
-      include: CONV_INCLUDE,
-    });
+    existingConv = { id: conversationId };
   }
 
   const msgTime = new Date();
   const seq = await nextSeq(prisma, conversationId);
-  const saved = await prisma.message.upsert({
-    where: { id: opts.messageId },
-    create: {
-      id: opts.messageId,
-      conversationId,
-      senderType: "AGENT",
-      senderName: opts.pageName || "Sale",
-      content: opts.text,
-      attachments: opts.attachments || null,
-      seq,
-      isPhoneDetected: false,
-      detectedPhones: [],
-      externalMsgId: opts.messageId,
-      isRead: false,
-      createdAt: msgTime,
-    },
-    update: {},
-  });
-
-  if (existingConv) {
-    await prisma.conversation.update({
-      where: { id: conversationId },
-      data: {
-        snippet: opts.text,
-        lastMessageAt: msgTime,
-        lastAgentMessageAt: new Date(opts.timestamp || Date.now()),
-        lastMessageSenderType: "AGENT",
+  const [saved] = await Promise.all([
+    prisma.message.upsert({
+      where: { id: opts.messageId },
+      create: {
+        id: opts.messageId,
+        conversationId,
+        senderType: "AGENT",
+        senderName: opts.pageName || "Sale",
+        content: opts.text,
+        attachments: opts.attachments ? toJsonValue(opts.attachments) : Prisma.DbNull,
+        seq,
+        isPhoneDetected: false,
+        detectedPhones: [],
+        externalMsgId: opts.messageId,
+        isRead: false,
+        createdAt: msgTime,
       },
-    });
-  }
+      update: {},
+    }),
+    existingConv
+      ? prisma.conversation.update({
+          where: { id: conversationId },
+          data: {
+            snippet: opts.text,
+            lastMessageAt: msgTime,
+            lastAgentMessageAt: new Date(opts.timestamp || Date.now()),
+            lastMessageSenderType: "AGENT",
+          },
+        })
+      : Promise.resolve(null),
+  ]);
 
   return { conversationId, messageId: saved.id };
 }
@@ -979,14 +985,16 @@ async function mergeRawConversation(
   const pageConvId = `fb_conv_${page.pageId}_${customerPsid}`;
   const customerId = `fb_cust_${customerPsid}`;
 
-  let existingConv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId);
+  // Lightweight lookup (id only): the send path does not need the
+  // customer/channel/tags join on every message.
+  let existingConv = await prisma.conversation.findFirst({
+    where: { OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }] },
+    select: { id: true },
+  });
   let conversationId = existingConv ? existingConv.id : pageConvId;
   if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
     conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
-    existingConv = await prisma.conversation.findUnique({
-      where: { id: conversationId },
-      include: CONV_INCLUDE,
-    });
+    existingConv = { id: conversationId };
   }
 
   const customerName = customerPart?.name || "Khách Hàng Facebook";
@@ -1087,7 +1095,7 @@ async function mergeRawConversation(
         select: { id: true, content: true, attachments: true },
       })
     : [];
-  const existingMessageById = new Map(existingMessageRows.map((m: any) => [m.id, m]));
+  const existingMessageById = new Map<string, { id: string; content: string; attachments: unknown }>(existingMessageRows.map((m: any) => [m.id, m]));
   // Seq bat dau: tiep noi sau tin cuoi hien co.
   let seq = await nextSeq(prisma, conversationId);
   // Co chen tin moi that trong lan sync nay khong (de quyet dinh co can
@@ -1565,7 +1573,7 @@ export async function fastSyncLatestConversationsDetailed(
     }
     await setSyncState(prisma, "fb_sync_last_attempt_at", result.startedAt).catch(() => {});
     const config = await getFbWebhookConfig();
-    const allPages = (await getAllConnectedPages()).filter(
+    const allPages = (config.connectedPages || []).filter(
       (p) => p.isActive && p.pageAccessToken && p.pageId
     );
     const pagesToSync =
@@ -1762,7 +1770,7 @@ export async function syncConversationsFromMeta(
   const promise = (async () => {
     const prisma = getPrisma();
     const config = await getFbWebhookConfig();
-    const allPages = (await getAllConnectedPages()).filter(
+    const allPages = (config.connectedPages || []).filter(
       (p) => p.isActive && p.pageAccessToken && p.pageId
     );
     const pagesToSync =
@@ -1926,7 +1934,7 @@ async function getAlreadyMergedRawConversations(
         _count: { id: true },
       }),
     ]);
-    const convById = new Map(convRows.map((c: any) => [c.id, c]));
+    const convById = new Map<string, { id: string; lastMessageAt: Date | null }>(convRows.map((c: any) => [c.id, c]));
     const countByConvId = new Map(
       countRows.map((r: any) => [r.conversationId, r._count?.id || 0])
     );
@@ -1995,7 +2003,7 @@ export async function backfillConversationsPage(
   const cutoff = new Date(Date.now() - BACKFILL_DAYS * 24 * 60 * 60 * 1000);
   const prisma = getPrisma();
   const config = await getFbWebhookConfig();
-  const allPages = (await getAllConnectedPages()).filter(
+  const allPages = (config.connectedPages || []).filter(
     (p) => p.isActive && p.pageAccessToken && p.pageId
   );
   const pagesToSync =
@@ -2379,7 +2387,7 @@ export async function syncCommentsFromMeta(
   inFlightCommentsSyncPromise = (async () => {
     const prisma = getPrisma();
     const config = await getFbWebhookConfig();
-    const allPages = (await getAllConnectedPages()).filter(
+    const allPages = (config.connectedPages || []).filter(
       (p) => p.isActive && p.pageAccessToken && p.pageId
     );
     const pagesToSync =
@@ -2554,20 +2562,16 @@ export async function setConversationReadStatus(
   unreadCount = 1
 ): Promise<{ success: boolean; conversation?: Conversation }> {
   const prisma = getPrisma();
-  const conv = await prisma.conversation.findUnique({
+  const nextUnread = isRead ? 0 : Math.max(unreadCount, 1);
+  const res = await prisma.conversation.updateMany({
     where: { id: conversationId },
-    include: CONV_INCLUDE,
+    data: { unreadCount: nextUnread },
   });
-  if (!conv) return { success: false };
-  await prisma.conversation.update({
-    where: { id: conversationId },
-    data: { unreadCount: isRead ? 0 : Math.max(unreadCount, 1) },
-  });
-  const updated = await prisma.conversation.findUnique({
-    where: { id: conversationId },
-    include: CONV_INCLUDE,
-  });
-  return { success: true, conversation: updated ? toConversation(updated) : undefined };
+  if (res.count === 0) return { success: false };
+  return {
+    success: true,
+    conversation: { id: conversationId, unreadCount: nextUnread } as Conversation,
+  };
 }
 
 /**

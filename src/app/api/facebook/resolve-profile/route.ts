@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 import { getFbWebhookConfig } from "@/lib/webhookConfig";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
+import { validateFacebookProfileUrl } from "@/lib/securityUtils";
 
 // Giai ma profile Facebook cua khach (link truc tiep + UID toan cuc).
 // GĐ2: doc/ghi tu Neon (Prisma), khong doc file store nua.
@@ -42,14 +43,20 @@ export async function POST(req: Request) {
 
     // 0. Neu Client da giai ma duoc qua Extension va gui len de luu vinh vien.
     // Chi nhan avatarUrl neu la URL anh that tu fbcdn; loai URL graph va anh mac dinh.
-    if (directProfileUrl && customerId) {
-      const patch: any = { fbProfileUrl: directProfileUrl };
+    const validDirectProfileUrl = directProfileUrl
+      ? validateFacebookProfileUrl(directProfileUrl)
+      : null;
+    if (directProfileUrl && !validDirectProfileUrl) {
+      return NextResponse.json({ ok: false, error: "Link Facebook không hợp lệ" }, { status: 400 });
+    }
+    if (validDirectProfileUrl && customerId) {
+      const patch: any = { fbProfileUrl: validDirectProfileUrl };
       if (inputGlobalUid) patch.fbGlobalUid = inputGlobalUid;
       if (realAvatar) patch.avatar = realAvatar;
       await prisma.customer.updateMany({ where: { id: customerId }, data: patch });
       return NextResponse.json({
         ok: true,
-        profileUrl: directProfileUrl,
+        profileUrl: validDirectProfileUrl,
         globalUid: inputGlobalUid || null,
         avatarUrl: realAvatar,
         source: "saved_from_extension",

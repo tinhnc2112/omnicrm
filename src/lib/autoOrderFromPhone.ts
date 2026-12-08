@@ -23,6 +23,8 @@
  */
 import { getPrisma } from "./prisma";
 import { extractPhonesFromText, normalizeVietnamesePhone } from "./vietnameseAddressParser";
+import { duplicateOrderWhere } from "./orderApi";
+import { nextOrderCodeTx } from "./orderCode";
 
 /** Tin gui truoc thoi diem nay thi khong tu tao don (chan backfill/lich su cu hon 48 gio). */
 export const AUTO_ORDER_RECENT_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -90,10 +92,19 @@ export async function maybeCreateOrderFromPhone(
     const txResult = await prisma.$transaction(async (tx: any) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`omnicrm:auto-order:${phone}`}))`;
 
-      const openOrders = await tx.order.findMany({
-        where: { status: { notIn: [...AUTO_ORDER_CLOSED_STATUSES] } },
-        select: { id: true, code: true, customerId: true, customerPhone: true },
-      });
+      // Chi doc ung vien trung theo customerId/SDT bang WHERE (truoc
+      // day doc toan bo don dang mo roi loc trong bo nho). Doi chieu
+      // lai bang SDT chuan hoa o duoi de loai ung vien endsWith gia.
+      const dupWhere = duplicateOrderWhere(input.customerId, phone);
+      const openOrders = dupWhere
+        ? await tx.order.findMany({
+            where: {
+              status: { notIn: [...AUTO_ORDER_CLOSED_STATUSES] },
+              ...dupWhere,
+            },
+            select: { id: true, code: true, customerId: true, customerPhone: true },
+          })
+        : [];
       const clash = openOrders.find(
         (o: any) =>
           o.customerId === input.customerId ||
@@ -154,14 +165,7 @@ export async function maybeCreateOrderFromPhone(
         update: {},
       });
 
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"omnicrm:order-code"}))`;
-      const allCodes = await tx.order.findMany({ select: { code: true } });
-      let maxNum = 0;
-      for (const r of allCodes) {
-        const n = /^\d+$/.test(r.code || "") ? parseInt(r.code, 10) : 0;
-        if (n > maxNum) maxNum = n;
-      }
-      const orderCode = String(maxNum + 1).padStart(4, "0");
+      const orderCode = await nextOrderCodeTx(tx);
       const created = await tx.order.create({
         data: {
           id: `order_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -316,10 +320,11 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
     // cua moi khach se la tin tao don, giong hanh vi hook). Phan trang
     // theo (createdAt,id) thay vi take 1000 co dinh: qua 1000 tin thi
     // ban cu bo sot toan bo tin moi nhat o cuoi cua so.
-    const rows: any[] = [];
+    type ReconcileRow = { id: string; conversationId: string; content: string; createdAt: Date };
+    const rows: ReconcileRow[] = [];
     let cursor: { createdAt: Date; id: string } | null = null;
     while (rows.length < 10000) {
-      const batch = await prisma.message.findMany({
+      const batch: ReconcileRow[] = await prisma.message.findMany({
         where: {
           senderType: "CUSTOMER",
           createdAt: { gte: since },
@@ -338,7 +343,7 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
       });
       if (batch.length === 0) break;
       rows.push(...batch);
-      const last = batch[batch.length - 1];
+      const last: ReconcileRow = batch[batch.length - 1];
       cursor = { createdAt: last.createdAt, id: last.id };
       if (batch.length < 1000) break;
     }

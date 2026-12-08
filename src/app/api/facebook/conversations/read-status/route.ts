@@ -3,14 +3,18 @@ import {
   setConversationReadStatus,
   markAllConversationsAsRead,
 } from "@/lib/realConversationsStore";
+import { isValidEntityId } from "@/lib/securityUtils";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { action, conversationId, isRead, unreadCount, channelId } = body;
+    const body = await req.json().catch(() => ({}));
+    const { action, conversationId, isRead, unreadCount, channelId } = body ?? {};
 
     if (action === "MARK_ALL_READ") {
-      const res = markAllConversationsAsRead(channelId);
+      if (channelId !== undefined && channelId !== "ALL" && !isValidEntityId(channelId)) {
+        return NextResponse.json({ success: false, error: "channelId không hợp lệ" }, { status: 400 });
+      }
+      const res = await markAllConversationsAsRead(channelId);
       return NextResponse.json({
         success: true,
         count: res.count,
@@ -18,14 +22,17 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (!conversationId) {
+    if (!isValidEntityId(conversationId)) {
       return NextResponse.json(
-        { success: false, error: "Thiếu conversationId" },
+        { success: false, error: "Thiếu hoặc sai conversationId" },
         { status: 400 }
       );
     }
-
-    const res = setConversationReadStatus(conversationId, Boolean(isRead), unreadCount);
+    const safeUnread =
+      typeof unreadCount === "number" && Number.isFinite(unreadCount)
+        ? Math.min(9999, Math.max(0, Math.floor(unreadCount)))
+        : 1;
+    const res = await setConversationReadStatus(conversationId, Boolean(isRead), safeUnread);
     if (!res.success) {
       return NextResponse.json(
         { success: false, error: "Không tìm thấy cuộc trò chuyện" },
@@ -37,11 +44,11 @@ export async function POST(req: NextRequest) {
       success: true,
       conversationId,
       isRead: Boolean(isRead),
-      unreadCount: res.conversation?.unreadCount || 0,
+      unreadCount: res.conversation?.unreadCount ?? 0,
     });
-  } catch (error: any) {
+  } catch (error) {
     return NextResponse.json(
-      { success: false, error: error.message || "Lỗi xử lý" },
+      { success: false, error: error instanceof Error ? error.message : "Lỗi xử lý" },
       { status: 500 }
     );
   }

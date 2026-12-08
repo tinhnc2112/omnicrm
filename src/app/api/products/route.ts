@@ -1,10 +1,88 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getProducts, saveProducts, deleteProductById, getWarehouses, saveWarehouses } from "@/lib/dataStorage";
+import {
+  getProducts,
+  getProductById,
+  saveProduct,
+  deleteProductById,
+} from "@/lib/dataStorage";
+import { getPrisma } from "@/lib/prisma";
 import { Product } from "@/types";
+
+// Luu tung san pham: POST/PUT chi ghi dung san pham do (diff phia
+// server trong saveProduct), khong con doc + ghi lai toan bo danh muc
+// nhu saveProducts truoc day. DELETE chi doc dung san pham can xoa.
 
 export async function GET() {
   const products = await getProducts();
   return NextResponse.json({ success: true, data: products });
+}
+
+function badRequest(error: string) {
+  return NextResponse.json({ success: false, error }, { status: 400 });
+}
+
+/** So huu han >= 0; undefined thi dung fallback; khong hop le tra null. */
+function nonNegativeNumber(value: unknown, fallback: number): number | null {
+  if (value === undefined || value === null) return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function validateVariants(variants: unknown): string | null {
+  if (variants === undefined) return null;
+  if (!Array.isArray(variants)) return "Danh sách phiên bản không hợp lệ.";
+  const ids = new Set<string>();
+  for (const v of variants) {
+    if (!v || typeof v !== "object") return "Phiên bản sản phẩm không hợp lệ.";
+    const variant = v as Record<string, unknown>;
+    if (typeof variant.id !== "string" || !variant.id.trim()) {
+      return "Phiên bản sản phẩm thiếu mã.";
+    }
+    if (ids.has(variant.id)) return "Phiên bản sản phẩm bị trùng mã.";
+    ids.add(variant.id);
+    if (nonNegativeNumber(variant.price, 0) === null) {
+      return "Giá phiên bản không hợp lệ.";
+    }
+    if (
+      variant.stock !== undefined &&
+      (!Number.isInteger(Number(variant.stock)) || Number(variant.stock) < 0)
+    ) {
+      return "Tồn kho phiên bản phải là số nguyên không âm.";
+    }
+    if (variant.stockByWarehouse !== undefined) {
+      if (
+        !variant.stockByWarehouse ||
+        typeof variant.stockByWarehouse !== "object" ||
+        Array.isArray(variant.stockByWarehouse)
+      ) {
+        return "Tồn kho theo kho không hợp lệ.";
+      }
+      for (const qty of Object.values(variant.stockByWarehouse as Record<string, unknown>)) {
+        if (!Number.isInteger(Number(qty)) || Number(qty) < 0) {
+          return "Tồn kho theo kho phải là số nguyên không âm.";
+        }
+      }
+    }
+  }
+  return null;
+}
+
+async function resolveWarehouse(warehouseId: unknown) {
+  const prisma = getPrisma();
+  if (typeof warehouseId === "string" && warehouseId) {
+    const found = await prisma.warehouse.findUnique({
+      where: { id: warehouseId },
+      select: { id: true, name: true },
+    });
+    if (found) return found;
+  }
+  return (
+    (await prisma.warehouse.findFirst({
+      where: { isDefault: true },
+      select: { id: true, name: true },
+    })) ||
+    (await prisma.warehouse.findFirst({ select: { id: true, name: true } }))
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -30,16 +108,22 @@ export async function POST(req: NextRequest) {
       status,
     } = body;
 
-    if (!name || !name.trim()) {
-      return NextResponse.json({ error: "Tên sản phẩm không được để trống" }, { status: 400 });
+    if (!name || typeof name !== "string" || !name.trim()) {
+      return badRequest("Tên sản phẩm không được để trống");
+    }
+    const variantError = validateVariants(variants);
+    if (variantError) return badRequest(variantError);
+    const finalPrice = nonNegativeNumber(basePrice ?? price, 0);
+    const finalCostPrice = nonNegativeNumber(costPrice, 0);
+    const initialStock = nonNegativeNumber(stock, 0);
+    if (finalPrice === null || finalCostPrice === null || initialStock === null) {
+      return badRequest("Giá / tồn kho sản phẩm không hợp lệ.");
+    }
+    if (!Number.isInteger(initialStock)) {
+      return badRequest("Tồn kho phải là số nguyên không âm.");
     }
 
-    const current = await getProducts();
-    const warehouses = await getWarehouses();
-    const targetWh = warehouses.find((w) => w.id === warehouseId) || warehouses[0];
-    const initialStock = Number(stock) || 0;
-    const finalPrice = Number(basePrice ?? price) || 0;
-    const finalCostPrice = Number(costPrice) || 0;
+    const targetWh = await resolveWarehouse(warehouseId);
 
     const newProduct: Product = {
       id: `prod_${Date.now()}`,
@@ -77,8 +161,7 @@ export async function POST(req: NextRequest) {
       createdAt: new Date().toISOString(),
     };
 
-    current.unshift(newProduct);
-    await saveProducts(current);
+    await saveProduct(newProduct);
 
     return NextResponse.json({ success: true, data: newProduct });
   } catch (error: any) {
@@ -110,21 +193,28 @@ export async function PUT(req: NextRequest) {
       status,
     } = body;
 
-    if (!id) {
-      return NextResponse.json({ error: "Thiếu ID sản phẩm" }, { status: 400 });
+    if (!id || typeof id !== "string") {
+      return badRequest("Thiếu ID sản phẩm");
+    }
+    const variantError = validateVariants(variants);
+    if (variantError) return badRequest(variantError);
+
+    const prod = await getProductById(id);
+    if (!prod) {
+      return NextResponse.json({ success: false, error: "Không tìm thấy sản phẩm" }, { status: 404 });
     }
 
-    const current = await getProducts();
-    const index = current.findIndex((p) => p.id === id);
-    if (index === -1) {
-      return NextResponse.json({ error: "Không tìm thấy sản phẩm" }, { status: 404 });
+    const finalPrice = nonNegativeNumber(basePrice ?? price, prod.basePrice);
+    const finalCostPrice = nonNegativeNumber(costPrice, prod.costPrice ?? 0);
+    const finalStock = nonNegativeNumber(stock, prod.availableStock);
+    if (finalPrice === null || finalCostPrice === null || finalStock === null) {
+      return badRequest("Giá / tồn kho sản phẩm không hợp lệ.");
+    }
+    if (!Number.isInteger(finalStock)) {
+      return badRequest("Tồn kho phải là số nguyên không âm.");
     }
 
-    const prod = current[index];
-    const finalPrice = Number(basePrice ?? price ?? prod.basePrice) || 0;
-    const finalStock = stock !== undefined ? Number(stock) : prod.availableStock;
-
-    current[index] = {
+    const updated: Product = {
       ...prod,
       name: name ? name.trim() : prod.name,
       sku: sku ? sku.trim().toUpperCase() : prod.sku,
@@ -144,7 +234,7 @@ export async function PUT(req: NextRequest) {
       stockAlert: body.stockAlert !== undefined ? Boolean(body.stockAlert) : prod.stockAlert,
       unit: unit ? unit.trim() : prod.unit,
       basePrice: finalPrice,
-      costPrice: costPrice !== undefined ? Number(costPrice) : prod.costPrice,
+      costPrice: finalCostPrice,
       availableStock: finalStock,
       physicalStock: finalStock,
       weightGrams: weightGrams !== undefined ? Number(weightGrams) : prod.weightGrams,
@@ -157,8 +247,8 @@ export async function PUT(req: NextRequest) {
       status: status || prod.status,
     };
 
-    await saveProducts(current);
-    return NextResponse.json({ success: true, data: current[index] });
+    await saveProduct(updated);
+    return NextResponse.json({ success: true, data: updated });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
@@ -170,12 +260,16 @@ export async function DELETE(req: NextRequest) {
     const id = searchParams.get("id");
 
     if (!id) {
-      return NextResponse.json({ error: "Thiếu ID sản phẩm cần xóa" }, { status: 400 });
+      return badRequest("Thiếu ID sản phẩm cần xóa");
     }
 
-    const current = await getProducts();
-    if (!current.some((p) => p.id === id)) {
-      return NextResponse.json({ error: "Không tìm thấy sản phẩm" }, { status: 404 });
+    const prisma = getPrisma();
+    const existing = await prisma.product.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ success: false, error: "Không tìm thấy sản phẩm" }, { status: 404 });
     }
 
     // Xoa truc tiep (khong qua saveProducts): chan ro rang khi san pham da co

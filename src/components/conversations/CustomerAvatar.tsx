@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { ExternalLink } from "lucide-react";
-import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
+import { isPureNumericPsid, safeFacebookUrl } from "@/lib/facebookUrlHelper";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { platformOfChannelId } from "@/components/ChannelIcon";
 
@@ -53,7 +53,7 @@ function getGradientForName(name: string): string {
   return AVATAR_GRADIENTS[index];
 }
 
-export function CustomerAvatar({
+export const CustomerAvatar = React.memo(function CustomerAvatar({
   name,
   avatar,
   customerId,
@@ -95,12 +95,13 @@ export function CustomerAvatar({
     e.stopPropagation();
 
     // 1. Nếu đã có link trực tiếp hợp lệ (không phải link tìm kiếm và không phải số PSID)
+    const safeProfileUrl = safeFacebookUrl(fbProfileUrl);
     if (
-      fbProfileUrl &&
-      !fbProfileUrl.includes("search/people") &&
-      !isPureNumericPsid(fbProfileUrl)
+      safeProfileUrl &&
+      !safeProfileUrl.includes("search/people") &&
+      !isPureNumericPsid(safeProfileUrl)
     ) {
-      window.open(fbProfileUrl, "_blank", "noopener,noreferrer");
+      window.open(safeProfileUrl, "_blank", "noopener,noreferrer");
       return;
     }
 
@@ -119,10 +120,15 @@ export function CustomerAvatar({
         customerName: cleanName,
       });
 
+      const safeTargetUrl = safeFacebookUrl(targetUrl);
+      if (!safeTargetUrl) {
+        newTab?.close();
+        return;
+      }
       if (newTab) {
-        newTab.location.href = targetUrl;
+        newTab.location.href = safeTargetUrl;
       } else {
-        window.open(targetUrl, "_blank", "noopener,noreferrer");
+        window.open(safeTargetUrl, "_blank", "noopener,noreferrer");
       }
     } catch {
       const pageId = channelId ? channelId.replace(/^fb_/, "") : "1268198526371807";
@@ -139,6 +145,19 @@ export function CustomerAvatar({
   return (
     <div
       onClick={handleClick}
+      role={clickable ? "button" : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      aria-label={clickable ? `Mở trang Facebook của ${cleanName}` : undefined}
+      onKeyDown={
+        clickable
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                void handleClick(e as unknown as React.MouseEvent);
+              }
+            }
+          : undefined
+      }
       title={
         clickable
           ? `Bấm vào avatar để mở trang Facebook của ${cleanName}`
@@ -195,4 +214,4 @@ export function CustomerAvatar({
         })()}
     </div>
   );
-}
+});

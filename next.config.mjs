@@ -16,12 +16,6 @@ const nextConfig = {
   images: {
     formats: ["image/avif", "image/webp"],
   },
-  typescript: {
-    ignoreBuildErrors: true,
-  },
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
   // Bao mat (audit 03/12, M2): header bao mat co ban cho moi response.
   // - X-Frame-Options SAMEORIGIN: chong clickjacking (app khong duoc nhung
   //   vao iframe trang khac); iframe in nhan srcdoc CUNG origin nen van chay.
@@ -32,8 +26,9 @@ const nextConfig = {
   //   trang khac. Next.js dev can 'unsafe-inline' (script/style inline cua
   //   Next) va 'unsafe-eval' (webpack HMR) nen van giu 2 gia tri nay;
   //   gia tri CSP nam o gioi han nguon + object-src 'none' + frame-ancestors.
-  //   KHONG dung sandbox cho iframe in nhan (sandbox chan
-  //   contentWindow.print() — bai hoc audit H1); anh dai dien fbcdn can
+  //   Iframe in nhan dung sandbox allow-same-origin + allow-modals:
+  //   script trong mau nhan khong chay, contentWindow.print() van dung duoc.
+  //   Anh dai dien fbcdn can
   //   img-src https:, video can media-src https:/blob:.
   //   Luu y: header nay ap cho ca /api/* (chi la header, khong chan API).
   async headers() {

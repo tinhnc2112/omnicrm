@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { SESSION_COOKIE, sessionTokenHash } from "@/lib/authToken";
+import { SESSION_COOKIE, invalidateSessionCache, sessionTokenHash } from "@/lib/authToken";
 import { getPrisma } from "@/lib/prisma";
 
 export async function POST(req: NextRequest) {
@@ -9,6 +9,7 @@ export async function POST(req: NextRequest) {
   // chi xoa cookie; loi DB thi van xoa cookie va ghi log.
   const token = req.cookies.get(SESSION_COOKIE)?.value;
   if (token) {
+    await invalidateSessionCache(token).catch(() => {});
     try {
       const prisma = getPrisma();
       await prisma.session.updateMany({
@@ -20,11 +21,18 @@ export async function POST(req: NextRequest) {
     }
   }
   const res = NextResponse.json({ ok: true });
+  // Clear with the same flags the cookie was set with (verify-code):
+  // httpOnly + sameSite=lax + secure on HTTPS/production, expired now.
+  const isHttps =
+    req.nextUrl.protocol === "https:" ||
+    req.headers.get("x-forwarded-proto") === "https";
   res.cookies.set(SESSION_COOKIE, "", {
     httpOnly: true,
+    secure: isHttps || process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
     maxAge: 0,
+    expires: new Date(0),
   });
   return res;
 }

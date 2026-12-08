@@ -28,6 +28,8 @@
 // ~/workspace/fbcrm_probe/label75_fix/set_paper_75x80.ps1 (+.d.ps1).
 // Them break-inside:avoid cho khung nhan de phong nhan bi cat doi trang.
 
+import { sanitizeLabelHtml } from "./labelSanitize";
+
 export const SPX_LABEL_TEMPLATE_DEFAULT = `<style>
   .barcode-box img,
   .barcode-box svg,
@@ -111,7 +113,9 @@ export function fillSpxLabelTemplate(template: string, d: SpxLabelData): string 
     "{SORT_CODE}": escapeHtml(d.sortCode),
     "{TOTAL_PRODUCT_QUANTITY}": String(d.totalProductQuantity),
   };
-  let out = template;
+  // Sanitize the (user-editable) template before filling; generated
+  // barcode/QR/product HTML is inserted afterwards and stays intact.
+  let out = sanitizeLabelHtml(template);
   for (const [k, v] of Object.entries(map)) {
     out = out.split(k).join(v);
   }

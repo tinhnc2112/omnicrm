@@ -1,29 +1,17 @@
-// Mau in van don SPX (nhan giao hang) — xem/sua trong phan Cai dat.
-// GET: tra ve mau dang dung (ban sua neu co, khong thi ban mac dinh Pancake).
-// POST { html }: luu ban sua vao data/spx_label_template.json.
-// DELETE: xoa ban sua, tro ve mau mac dinh.
+// Mẫu in vận đơn SPX — xem/sửa trong phần Cài đặt.
+// Lưu bền trong Neon AppConfig (spxLabelStorage), không ghi file data/
+// nữa (filesystem Vercel chỉ đọc). Mẫu được sanitize trước khi lưu.
 import { NextRequest, NextResponse } from "next/server";
-import { promises as fs } from "fs";
-import path from "path";
 import { SPX_LABEL_TEMPLATE_DEFAULT } from "@/lib/spxLabelTemplate";
-
-const TEMPLATE_FILE = path.join(process.cwd(), "data", "spx_label_template.json");
-
-async function loadSaved(): Promise<{ html: string; isDefault: boolean }> {
-  try {
-    const raw = await fs.readFile(TEMPLATE_FILE, "utf8");
-    const j = JSON.parse(raw);
-    if (typeof j.html === "string" && j.html.trim()) {
-      return { html: j.html, isDefault: false };
-    }
-  } catch {
-    // Chua co ban sua.
-  }
-  return { html: SPX_LABEL_TEMPLATE_DEFAULT, isDefault: true };
-}
+import { MAX_LABEL_TEMPLATE_BYTES } from "@/lib/labelSanitize";
+import {
+  loadSpxLabelTemplate,
+  resetSpxLabelTemplate,
+  saveSpxLabelTemplate,
+} from "@/lib/spxLabelStorage";
 
 export async function GET() {
-  const { html, isDefault } = await loadSaved();
+  const { html, isDefault } = await loadSpxLabelTemplate();
   return NextResponse.json({ success: true, html, isDefault });
 }
 
@@ -37,6 +25,12 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    if (Buffer.byteLength(html, "utf8") > MAX_LABEL_TEMPLATE_BYTES) {
+      return NextResponse.json(
+        { success: false, error: "Mẫu in quá lớn (tối đa 100KB)." },
+        { status: 413 }
+      );
+    }
     if (!html.includes("{TRACKING_BARCODE}") || !html.includes("{TRACKING_QR}")) {
       return NextResponse.json(
         {
@@ -47,16 +41,11 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    await fs.mkdir(path.join(process.cwd(), "data"), { recursive: true });
-    await fs.writeFile(
-      TEMPLATE_FILE,
-      JSON.stringify({ html, updatedAt: new Date().toISOString() }, null, 2),
-      "utf8"
-    );
-    return NextResponse.json({ success: true });
-  } catch (e: any) {
+    const saved = await saveSpxLabelTemplate(html);
+    return NextResponse.json({ success: true, html: saved, isDefault: false });
+  } catch (e) {
     return NextResponse.json(
-      { success: false, error: e?.message || "Không lưu được mẫu in." },
+      { success: false, error: e instanceof Error ? e.message : "Không lưu được mẫu in." },
       { status: 500 }
     );
   }
@@ -64,15 +53,15 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE() {
   try {
-    await fs.unlink(TEMPLATE_FILE).catch(() => {});
+    await resetSpxLabelTemplate();
     return NextResponse.json({
       success: true,
       html: SPX_LABEL_TEMPLATE_DEFAULT,
       isDefault: true,
     });
-  } catch (e: any) {
+  } catch (e) {
     return NextResponse.json(
-      { success: false, error: e?.message || "Không khôi phục được mẫu mặc định." },
+      { success: false, error: e instanceof Error ? e.message : "Không khôi phục được mẫu mặc định." },
       { status: 500 }
     );
   }

@@ -27,6 +27,8 @@ import {
   Check,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { safeFacebookUrl } from "@/lib/facebookUrlHelper";
+import { useShallow } from "zustand/react/shallow";
 
 interface FbPost {
   id: string;
@@ -186,7 +188,9 @@ const SORTS: { value: string; label: string }[] = [
 ];
 
 export default function PostsPage() {
-  const { products, loadAllInitialData } = useCrmStore();
+  const { products, loadAllInitialData } = useCrmStore(
+    useShallow((s) => ({ products: s.products, loadAllInitialData: s.loadAllInitialData }))
+  );
   const [pages, setPages] = useState<ConnectedPage[]>([]);
   const [pageId, setPageId] = useState("");
   const [pageName, setPageName] = useState("");
@@ -1082,9 +1086,9 @@ export default function PostsPage() {
                                     Đã ẩn BL
                                   </span>
                                 )}
-                                {p.permalink_url && (
+                                {safeFacebookUrl(p.permalink_url) && (
                                   <a
-                                    href={p.permalink_url}
+                                    href={safeFacebookUrl(p.permalink_url) || undefined}
                                     target="_blank"
                                     rel="noreferrer"
                                     onClick={(e) => e.stopPropagation()}

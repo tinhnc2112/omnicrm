@@ -12,6 +12,7 @@
 // Dang xuat ghi revokedAt; phien khong co trong DB (cu, truoc dot nay) hoac
 // da bi thu hoi deu bi tu choi -> dang nhap lai 1 lan sau khi deploy.
 import { neon } from "@neondatabase/serverless";
+import { TtlCache } from "./securityUtils";
 
 export const SESSION_COOKIE = "omnicrm_session";
 export const SESSION_DAYS = 7;
@@ -97,17 +98,36 @@ export async function signSession(email: string, days = SESSION_DAYS): Promise<s
 // khong co dong trong DB, da bi thu hoi, hoac khong kiem tra duoc DB.
 // Fail closed: loi DB cung tu choi phien (app von phu thuoc Neon cho moi
 // du lieu; dang nhap lai duoc ngay khi Neon hoi phuc).
+// Positive revocation checks are cached for 5s per token hash so every
+// request does not pay a Neon round-trip in middleware. Revocation can
+// lag at most 5s on other instances; logout invalidates locally at once
+// (invalidateSessionCache). Negative results are never cached.
+const revocationCache = new TtlCache<boolean>(5000, 1000);
+let cachedNeonUrl = "";
+let cachedNeonSql: ReturnType<typeof neon> | null = null;
+
+export async function invalidateSessionCache(token: string): Promise<void> {
+  revocationCache.delete(await sessionTokenHash(token));
+}
+
 async function isSessionRevoked(token: string): Promise<boolean> {
   const url = process.env.DATABASE_URL;
   if (!url || !url.trim()) return true;
   try {
-    const sql = neon(url.trim());
+    if (!cachedNeonSql || cachedNeonUrl !== url.trim()) {
+      cachedNeonUrl = url.trim();
+      cachedNeonSql = neon(cachedNeonUrl);
+    }
+    const sql = cachedNeonSql;
     const hash = await sessionTokenHash(token);
+    if (revocationCache.get(hash) === false) return false;
     // Chu y: cot Prisma giu ten camelCase (tokenHash/revokedAt) nen phai
     // dung dau ngoac kep — viet revoked_at/token_hash se loi cot khong ton tai.
-    const rows = await sql`SELECT "revokedAt" FROM sessions WHERE "tokenHash" = ${hash} LIMIT 1`;
+    const rows = (await sql`SELECT "revokedAt" FROM sessions WHERE "tokenHash" = ${hash} LIMIT 1`) as Array<{ revokedAt?: unknown }>;
     if (!rows || rows.length === 0) return true;
-    return (rows[0] as any).revokedAt != null;
+    const revoked = rows[0].revokedAt != null;
+    if (!revoked) revocationCache.set(hash, false);
+    return revoked;
   } catch (e) {
     console.error("Lỗi kiểm tra thu hồi phiên:", e);
     return true;

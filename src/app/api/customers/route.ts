@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 import { toCustomer } from "@/lib/mappers";
+import { validateFacebookProfileUrl } from "@/lib/securityUtils";
 
 export async function GET() {
   const prisma = getPrisma();
@@ -30,8 +31,22 @@ export async function PATCH(req: NextRequest) {
     if (updates.dob !== undefined) data.dob = updates.dob ? new Date(updates.dob) : null;
     if (updates.gender !== undefined) data.gender = updates.gender || null;
     if (updates.fbGlobalUid !== undefined) data.fbGlobalUid = updates.fbGlobalUid || null;
-    if (updates.fbProfileUrl !== undefined) data.fbProfileUrl = updates.fbProfileUrl || null;
-    if (updates.fbThreadUrl !== undefined) data.fbThreadUrl = updates.fbThreadUrl || null;
+    if (updates.fbProfileUrl !== undefined) {
+      data.fbProfileUrl = updates.fbProfileUrl
+        ? validateFacebookProfileUrl(updates.fbProfileUrl)
+        : null;
+      if (updates.fbProfileUrl && !data.fbProfileUrl) {
+        return NextResponse.json({ success: false, error: "Link Facebook không hợp lệ" }, { status: 400 });
+      }
+    }
+    if (updates.fbThreadUrl !== undefined) {
+      data.fbThreadUrl = updates.fbThreadUrl
+        ? validateFacebookProfileUrl(updates.fbThreadUrl)
+        : null;
+      if (updates.fbThreadUrl && !data.fbThreadUrl) {
+        return NextResponse.json({ success: false, error: "Link hội thoại Facebook không hợp lệ" }, { status: 400 });
+      }
+    }
     if (updates.province !== undefined) data.province = updates.province || "";
     if (updates.district !== undefined) data.district = updates.district || "";
     if (updates.ward !== undefined) data.ward = updates.ward || "";

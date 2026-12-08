@@ -244,6 +244,7 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
             )}
             <iframe
               ref={iframeRef}
+              sandbox="allow-same-origin allow-modals"
               title="Xem trước nhãn vận đơn SPX"
               srcDoc={html}
               onLoad={() => setIframeReady(true)}

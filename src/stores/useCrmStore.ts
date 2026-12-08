@@ -14,8 +14,10 @@ import {
   Tag,
   Warehouse,
 } from "@/types";
-import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
-import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
+import { detectCarrier, extractPhonesFromText } from "@/lib/phoneHelpers";
+// parseVietnameseAddress + validateOrderForCarrier keo bang dia gioi JSON
+// (~425KB) nen chi dynamic-import khi that su can (gui tin co dia chi /
+// day don), khong nam trong bundle chung cua store.
 import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension, cancelBatchViaExtension, isHelperExtensionActive, isRealFbcdnAvatarUrl } from "@/lib/extensionBridge";
 import type { BatchProgress } from "@/lib/extensionBridge";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
@@ -53,6 +55,27 @@ export const DEFAULT_TAGS: Tag[] = [
   { id: "tag-4", name: "Đã gửi hàng", color: "#6366f1", bgColor: "bg-indigo-100", textColor: "text-indigo-800" },
 ];
 
+export interface OrdersPageParams {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  status?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  channelId?: string;
+  warehouseId?: string;
+}
+
+export interface OrdersPageMeta {
+  page: number;
+  pageSize: number;
+  total: number;
+  counts: Record<string, number>;
+  summary: Record<string, number> | null;
+  isLoading: boolean;
+  error: string | null;
+}
+
 interface CrmStore {
   // Global & Navigation
   channels: Channel[];
@@ -60,7 +83,14 @@ interface CrmStore {
   setSelectedChannelId: (id: string) => void;
   isLoadingInitialData: boolean;
   hasLoadedInitialData: boolean;
-  loadAllInitialData: (force?: boolean) => Promise<void>;
+  loadAllInitialData: (
+    force?: boolean,
+    options?: { includeConversations?: boolean }
+  ) => Promise<void>;
+  // Loi thao tac optimistic (tag/AI/emoji...) de UI hien toast ro rang
+  // thay vi gia thanh cong. UI doc roi clearActionError().
+  uiError: string | null;
+  clearActionError: () => void;
 
   // Channels Management
   fetchChannels: () => Promise<void>;
@@ -126,6 +156,7 @@ interface CrmStore {
   // thoai moi nhat). Khong co ham nay, hoi thoai cu mo len se trong rong.
   fetchConversationMessages: (conversationId: string) => Promise<void>;
   sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asOrderUpdate?: boolean }) => void;
+  retrySendMessage: (conversationId: string, messageId: string) => void;
   toggleMessageReaction: (conversationId: string, messageId: string, emoji: string) => void;
 
   // Quick Replies (Mẫu trả lời nhanh gõ / như Pancake)
@@ -181,6 +212,17 @@ interface CrmStore {
   // Orders Management
   orders: Order[];
   fetchOrders: () => Promise<void>;
+  // Trang don hang dung pagination server (worker B): ordersPageItems la
+  // trang dang xem, ordersById la cache moi don da tai (giu don da chon
+  // xuyen trang/loc de day/in). `orders` giu nguyen nghia danh sach day
+  // du cho dashboard/bao cao khi cac trang do tu tai.
+  ordersPageItems: Order[];
+  ordersPageMeta: OrdersPageMeta;
+  ordersById: Record<string, Order>;
+  fetchOrdersPage: (
+    params?: OrdersPageParams,
+    options?: { mergeOnly?: boolean }
+  ) => Promise<Order[]>;
   deleteOrder: (id: string) => Promise<boolean>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
   updateOrderInfo: (orderId: string, updates: Partial<Order>) => Promise<boolean>;
@@ -328,12 +370,272 @@ async function resolveAvatarsForFreshConversations(
 // Chi tang sau moi poll thanh cong; poll loi thi giu moc cu de lan sau lay bu.
 let lastPollAtMs = 0;
 
+
+// ---------- Helper dung chung (frontend) ----------
+
+// Chong goi trung cac fetch master data: nhieu component cung mount
+// (navbar + trang) chi tao 1 request dang bay cho moi khoa.
+const inflightByKey = new Map<string, Promise<unknown>>();
+function dedupeInflight<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const existing = inflightByKey.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const promise = run().finally(() => {
+    if (inflightByKey.get(key) === promise) inflightByKey.delete(key);
+  });
+  inflightByKey.set(key, promise);
+  return promise;
+}
+
+// Chay cac tac vu bootstrap voi gioi han song song de khong tranh pool DB.
+async function runWithConcurrency(
+  tasks: Array<() => Promise<unknown>>,
+  limit: number
+): Promise<void> {
+  let index = 0;
+  const workers = Array.from({ length: Math.min(limit, tasks.length) }, async () => {
+    while (index < tasks.length) {
+      const task = tasks[index++];
+      await task().catch(() => {});
+    }
+  });
+  await Promise.all(workers);
+}
+
+// Thao tac optimistic dang cho server xac nhan: poll khong duoc ghi de
+// tag/AI dang cho, va bam lap cung 1 thao tac bi bo qua (tranh rollback
+// de len nhau).
+const pendingTagKeys = new Set<string>();
+const pendingAiKeys = new Set<string>();
+const pendingReactionKeys = new Set<string>();
+const pendingConvIds = new Set<string>();
+
+async function readApiError(res: Response, fallback: string): Promise<string> {
+  const data = (await res.json().catch(() => null)) as
+    | { error?: string; message?: string }
+    | null;
+  return data?.error || data?.message || fallback;
+}
+
+// Gop tin server vao tin local ma khong lam mat tin optimistic:
+// - tin dang gui / gui loi luon giu lai (ke ca khi initial load thay the)
+// - tin optimistic da gui thanh cong ma server da co ban that (cung noi
+//   dung, cung ben gui, lech gio <= 2 phut) thi bo ban tam, tranh trung.
+function isTempMessage(m: Message): boolean {
+  return m.id.startsWith("msg-temp-") || m.id.startsWith("msg-");
+}
+function reconcileMessages(existing: Message[], incoming: Message[]): Message[] {
+  const incomingIds = new Set(incoming.map((m) => m.id));
+  const keptLocal = existing.filter((m) => {
+    if (incomingIds.has(m.id)) return false;
+    if (m.sendStatus === "sending" || m.sendStatus === "failed") return true;
+    if (!isTempMessage(m)) return true;
+    const tempTime = m.createdAt ? new Date(m.createdAt).getTime() : 0;
+    const hasServerCopy = incoming.some(
+      (srv) =>
+        srv.senderType === m.senderType &&
+        (srv.content || "") === (m.content || "") &&
+        (!tempTime ||
+          !srv.createdAt ||
+          Math.abs(new Date(srv.createdAt).getTime() - tempTime) <= 2 * 60 * 1000)
+    );
+    return !hasServerCopy;
+  });
+  return [...incoming, ...keptLocal].sort(
+    (a, b) =>
+      new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
+  );
+}
+
+// Cap nhat 1 don o moi noi dang giu no: danh sach day du, trang dang xem
+// va cache theo id (don da chon xuyen trang).
+function patchOrderEverywhere(
+  state: Pick<CrmStore, "orders" | "ordersPageItems" | "ordersById">,
+  orderId: string,
+  patch: Partial<Order>
+): Pick<CrmStore, "orders" | "ordersPageItems" | "ordersById"> {
+  const apply = (o: Order) => (o.id === orderId ? { ...o, ...patch } : o);
+  const cached = state.ordersById[orderId];
+  return {
+    orders: state.orders.map(apply),
+    ordersPageItems: state.ordersPageItems.map(apply),
+    ordersById: cached
+      ? { ...state.ordersById, [orderId]: { ...cached, ...patch } }
+      : state.ordersById,
+  };
+}
+
+function upsertOrdersIntoCache(
+  cache: Record<string, Order>,
+  list: Order[]
+): Record<string, Order> {
+  if (list.length === 0) return cache;
+  const next = { ...cache };
+  for (const o of list) next[o.id] = o;
+  return next;
+}
+
+let tempMessageCounter = 0;
+const messageTimeFormatter = new Intl.DateTimeFormat("vi-VN", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+let ordersPageRequestSeq = 0;
+let lastOrdersPageParams: OrdersPageParams = { page: 1, pageSize: 50 };
+const bootstrapLoadedAt = { master: 0, conversations: 0 };
+let bootstrapInFlight: Promise<void> | null = null;
+
+
+type StoreSet = (
+  partial:
+    | Partial<CrmStore>
+    | ((state: CrmStore) => Partial<CrmStore> | CrmStore)
+) => void;
+type StoreGet = () => CrmStore;
+
+// Gui that 1 tin optimistic (dung chung cho gui moi + thu lai). Thanh
+// cong: thay bang tin server neu API tra ve, khong thi danh dau sent
+// (poll se doi chieu va bo ban tam). Loi: giu nguyen tin + sendError de
+// UI hien nut thu lai, khong xoa tin, khong gia thanh cong.
+async function deliverMessage(
+  set: StoreSet,
+  get: StoreGet,
+  conversationId: string,
+  messageId: string
+): Promise<void> {
+  const msg = (get().messages[conversationId] || []).find((m) => m.id === messageId);
+  if (!msg) return;
+  const patchMessage = (patch: Partial<Message>) =>
+    set((state) => ({
+      messages: {
+        ...state.messages,
+        [conversationId]: (state.messages[conversationId] || []).map((m) =>
+          m.id === messageId ? { ...m, ...patch } : m
+        ),
+      },
+    }));
+  const markFailed = (error: string) =>
+    patchMessage({ sendStatus: "failed", sendError: error });
+  const markSent = (serverMessage?: Message) => {
+    if (serverMessage && serverMessage.id && serverMessage.id !== messageId) {
+      set((state) => {
+        const list = state.messages[conversationId] || [];
+        if (list.some((m) => m.id === serverMessage.id)) {
+          return {
+            messages: {
+              ...state.messages,
+              [conversationId]: list.filter((m) => m.id !== messageId),
+            },
+          };
+        }
+        return {
+          messages: {
+            ...state.messages,
+            [conversationId]: list.map((m) =>
+              m.id === messageId
+                ? {
+                    ...serverMessage,
+                    detectedPhones: m.detectedPhones,
+                    detectedAddress: m.detectedAddress,
+                    sendStatus: "sent" as const,
+                    sendError: undefined,
+                  }
+                : m
+            ),
+          },
+        };
+      });
+      return;
+    }
+    patchMessage({ sendStatus: "sent", sendError: undefined });
+  };
+
+  try {
+    if (conversationId.startsWith("fb_conv_")) {
+      const currentConv = get().conversations.find((c) => c.id === conversationId);
+      const cust = currentConv ? get().customers[currentConv.customerId] : null;
+      const convParts = conversationId.replace("fb_conv_", "").split("_");
+      const recipientPsid = cust?.fbUserPsid || convParts[convParts.length - 1];
+      if (!recipientPsid) {
+        markFailed("Không tìm thấy người nhận Facebook của hội thoại này");
+        return;
+      }
+      const res = await fetch("/api/facebook/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipientPsid,
+          channelId: currentConv?.channelId,
+          text: msg.content,
+          attachments:
+            msg.attachments && msg.attachments.length > 0 ? msg.attachments : undefined,
+          // Message Tag chi khi nguoi dung bat o hop thu; thu lai giu
+          // nguyen lua chon cua tin goc.
+          asOrderUpdate: msg.sendAsOrderUpdate === true ? true : undefined,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | {
+            success?: boolean;
+            error?: string;
+            message?: Message;
+            data?: Message | { message?: Message };
+          }
+        | null;
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || "Không gửi được tin nhắn qua Facebook");
+      }
+      const serverMessage =
+        data?.message ||
+        (data?.data && "message" in data.data ? data.data.message : undefined) ||
+        (data?.data && "id" in data.data ? (data.data as Message) : undefined);
+      markSent(serverMessage);
+      return;
+    }
+
+    if (
+      conversationId.startsWith("zalo_conv_") ||
+      conversationId.startsWith("zalo_group_")
+    ) {
+      const isGroup = conversationId.startsWith("zalo_group_");
+      const threadId = conversationId.replace(/^zalo_(conv|group)_/, "");
+      if (!threadId) {
+        markFailed("Không tìm thấy hội thoại Zalo");
+        return;
+      }
+      const res = await fetch("/api/zalo/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          threadId,
+          threadType: isGroup ? "group" : "user",
+          text: msg.content,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | { success?: boolean; error?: string }
+        | null;
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || "Không gửi được tin nhắn qua Zalo");
+      }
+      markSent();
+      return;
+    }
+
+    // Hoi thoai khac (vd binh luan): giu hanh vi cu, chi hien local.
+    markSent();
+  } catch (e) {
+    markFailed(e instanceof Error ? e.message : "Lỗi kết nối khi gửi tin");
+  }
+}
+
 export const useCrmStore = create<CrmStore>((set, get) => ({
   channels: [],
   selectedChannelId: "ALL",
   setSelectedChannelId: (id) => set({ selectedChannelId: id }),
   isLoadingInitialData: false,
   hasLoadedInitialData: false,
+  uiError: null,
+  clearActionError: () => set({ uiError: null }),
 
   conversations: [],
   selectedConversationId: "",
@@ -448,19 +750,17 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       const result = await res.json();
       const arr = result?.messages?.[conversationId] as any[] | undefined;
       if (result?.success && arr) {
-        set((state) => {
-          // Gop voi tin da co (poll co the dua tin moi ve trong luc tai):
-          // giu lai tin chua co trong mang tra ve, sap lai theo gio.
-          const prev = state.messages[conversationId] || [];
-          const seen = new Set(arr.map((m: any) => m.id));
-          const extra = prev.filter((m: any) => !seen.has(m.id));
-          const merged = [...arr, ...extra].sort((a: any, b: any) => {
-            const ta = new Date(a.createdAt || 0).getTime();
-            const tb = new Date(b.createdAt || 0).getTime();
-            return ta - tb;
-          });
-          return { messages: { ...state.messages, [conversationId]: merged } };
-        });
+        set((state) => ({
+          // Gop voi tin da co: giu tin dang gui/gui loi, bo ban tam khi
+          // ban that da co trong mang tra ve.
+          messages: {
+            ...state.messages,
+            [conversationId]: reconcileMessages(
+              state.messages[conversationId] || [],
+              arr as Message[]
+            ),
+          },
+        }));
         if (!loaded) (globalThis as any).__convMessagesLoaded = new Set<string>();
         (globalThis as any).__convMessagesLoaded.add(conversationId);
         if (!loadedAtMap) {
@@ -528,24 +828,113 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   toggleTagOnConversation: (conversationId, tagId) => {
-    set((state) => ({
-      conversations: state.conversations.map((conv) => {
-        if (conv.id !== conversationId) return conv;
-        const exists = conv.tagIds.includes(tagId);
-        const tagIds = exists
-          ? conv.tagIds.filter((t) => t !== tagId)
-          : [...conv.tagIds, tagId];
-        return { ...conv, tagIds };
-      }),
-    }));
+    const key = `${conversationId}:${tagId}`;
+    if (pendingTagKeys.has(key)) return;
+    const conv = get().conversations.find((c) => c.id === conversationId);
+    if (!conv) return;
+    const active = !conv.tagIds.includes(tagId);
+    const applyTag = (on: boolean) =>
+      set((state) => {
+        const patch = (c: Conversation): Conversation =>
+          c.id === conversationId
+            ? {
+                ...c,
+                tagIds: on
+                  ? Array.from(new Set([...c.tagIds, tagId]))
+                  : c.tagIds.filter((t) => t !== tagId),
+              }
+            : c;
+        return {
+          conversations: state.conversations.map(patch),
+          searchResults: state.searchResults.map(patch),
+        };
+      });
+    pendingTagKeys.add(key);
+    pendingConvIds.add(conversationId);
+    applyTag(active);
+    void (async () => {
+      try {
+        const res = await fetch("/api/facebook/conversations/state", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ conversationId, tagId, active }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { ok?: boolean; active?: boolean; error?: string }
+          | null;
+        if (!res.ok || data?.ok !== true) {
+          throw new Error(data?.error || "Máy chủ không lưu được thẻ hội thoại");
+        }
+        if (typeof data.active === "boolean" && data.active !== active) {
+          applyTag(data.active);
+        }
+      } catch (e) {
+        applyTag(!active);
+        set({
+          uiError: `Không ${active ? "gắn" : "gỡ"} được thẻ: ${
+            e instanceof Error ? e.message : "lỗi kết nối"
+          }. Đã khôi phục trạng thái cũ.`,
+        });
+      } finally {
+        pendingTagKeys.delete(key);
+        if (![...pendingTagKeys].some((k) => k.startsWith(`${conversationId}:`)) &&
+            !pendingAiKeys.has(conversationId)) {
+          pendingConvIds.delete(conversationId);
+        }
+      }
+    })();
   },
 
   toggleAiAgent: (conversationId) => {
-    set((state) => ({
-      conversations: state.conversations.map((conv) =>
-        conv.id === conversationId ? { ...conv, isAiActive: !conv.isAiActive } : conv
-      ),
-    }));
+    if (pendingAiKeys.has(conversationId)) return;
+    const conv = get().conversations.find((c) => c.id === conversationId);
+    if (!conv) return;
+    const isAiAgentActive = !conv.isAiActive;
+    const applyAi = (on: boolean) =>
+      set((state) => {
+        const patch = (c: Conversation): Conversation =>
+          c.id === conversationId ? { ...c, isAiActive: on } : c;
+        return {
+          conversations: state.conversations.map(patch),
+          searchResults: state.searchResults.map(patch),
+        };
+      });
+    pendingAiKeys.add(conversationId);
+    pendingConvIds.add(conversationId);
+    applyAi(isAiAgentActive);
+    void (async () => {
+      try {
+        const res = await fetch("/api/facebook/conversations/state", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ conversationId, isAiAgentActive }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { ok?: boolean; isAiAgentActive?: boolean; error?: string }
+          | null;
+        if (!res.ok || data?.ok !== true) {
+          throw new Error(data?.error || "Máy chủ không lưu được trạng thái AI");
+        }
+        if (
+          typeof data.isAiAgentActive === "boolean" &&
+          data.isAiAgentActive !== isAiAgentActive
+        ) {
+          applyAi(data.isAiAgentActive);
+        }
+      } catch (e) {
+        applyAi(!isAiAgentActive);
+        set({
+          uiError: `Không ${isAiAgentActive ? "bật" : "tắt"} được AI trả lời tự động: ${
+            e instanceof Error ? e.message : "lỗi kết nối"
+          }. Đã khôi phục trạng thái cũ.`,
+        });
+      } finally {
+        pendingAiKeys.delete(conversationId);
+        if (![...pendingTagKeys].some((k) => k.startsWith(`${conversationId}:`))) {
+          pendingConvIds.delete(conversationId);
+        }
+      }
+    })();
   },
 
   isSyncingFacebook: false,
@@ -598,6 +987,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               map.set(c.id, {
                 ...(prev || {}),
                 ...c,
+                // Tag/AI dang cho server xac nhan: giu ban optimistic,
+                // poll chua biet thay doi nay.
+                ...(prev && pendingConvIds.has(c.id)
+                  ? { tagIds: prev.tagIds, isAiActive: prev.isAiActive }
+                  : {}),
                 unreadCount: c.id === currentActiveId && !manuallyUnreadIds.has(c.id) ? 0 : (c.unreadCount ?? prev?.unreadCount ?? 0),
               });
             }
@@ -612,29 +1006,37 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             });
           } else {
             // Initial load: thay toan bo danh sach.
-            mergedConversations = convs.map((c: any) =>
-              c.id === currentActiveId && !manuallyUnreadIds.has(c.id) ? { ...c, unreadCount: 0 } : c
-            );
+            mergedConversations = convs.map((c: any) => {
+              const prev = prevById.get(c.id);
+              return {
+                ...c,
+                ...(prev && pendingConvIds.has(c.id)
+                  ? { tagIds: prev.tagIds, isAiActive: prev.isAiActive }
+                  : {}),
+                ...(c.id === currentActiveId && !manuallyUnreadIds.has(c.id)
+                  ? { unreadCount: 0 }
+                  : {}),
+              };
+            });
           }
           // Tin nhan: delta thi append tin moi (dedupe theo id);
           // initial load thi thay toan bo tin cua hoi thoai co trong payload.
           const nextMessages: Record<string, any[]> = { ...get().messages };
           if (msgs) {
             for (const [cid, arr] of Object.entries(msgs as Record<string, any[]>)) {
+              const existing = nextMessages[cid] || [];
               if (useDelta) {
-                const existing = nextMessages[cid] || [];
                 const seen = new Set(existing.map((m: any) => m.id));
                 const fresh = (arr as any[]).filter((m: any) => !seen.has(m.id));
-                // The SPX co createdAt la moc giao hang that, co the cu
-                // hon tin cuoi trong store. Phai sap lai theo thoi gian,
-                // khong append xuong cuoi timeline.
-                nextMessages[cid] = [...existing, ...fresh].sort(
-                  (a: any, b: any) =>
-                    new Date(a.createdAt || 0).getTime() -
-                    new Date(b.createdAt || 0).getTime()
-                );
+                // reconcileMessages sap lai theo thoi gian (the SPX co
+                // createdAt cu hon tin cuoi) va bo ban tam optimistic khi
+                // ban that da ve, giu tin dang gui/gui loi.
+                nextMessages[cid] = reconcileMessages(existing, [
+                  ...existing.filter((m: any) => !isTempMessage(m)),
+                  ...fresh,
+                ]);
               } else {
-                nextMessages[cid] = arr as any[];
+                nextMessages[cid] = reconcileMessages(existing, arr as any[]);
               }
             }
           }
@@ -1078,45 +1480,45 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   messages: {},
   sendMessage: (conversationId, content, attachments, options) => {
     if (!content.trim() && (!attachments || attachments.length === 0)) return;
+    // Chong gui trung (double-click / Enter lap): cung hoi thoai + cung
+    // noi dung dang gui thi bo qua lan sau cho toi khi lan truoc xong.
+    const alreadySending = (get().messages[conversationId] || []).some(
+      (m) =>
+        m.sendStatus === "sending" &&
+        m.content === content.trim() &&
+        (m.attachments?.length || 0) === (attachments?.length || 0)
+    );
+    if (alreadySending) return;
 
     const phones = extractPhonesFromText(content);
-    const parsedAddress = parseVietnameseAddress(content);
-
     let snippetText = content.trim();
     if (!snippetText && attachments && attachments.length > 0) {
       const firstType = attachments[0].type;
       snippetText = firstType === "STICKER" ? "[Nhãn dán]" : (firstType === "IMAGE" ? "[Hình ảnh]" : "[Tệp đính kèm]");
     }
 
+    const now = new Date();
     const newMsg: Message = {
-      id: `msg-${Date.now()}`,
+      id: `msg-temp-${now.getTime()}-${++tempMessageCounter}`,
       conversationId,
       senderType: "AGENT",
       senderName: "Sale",
       content: content.trim(),
       attachments: attachments && attachments.length > 0 ? attachments : undefined,
-      timestamp: new Intl.DateTimeFormat("vi-VN", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }).format(new Date()),
+      timestamp: messageTimeFormatter.format(now),
+      createdAt: now.toISOString(),
       detectedPhones: phones.length > 0 ? phones : undefined,
-      detectedAddress: parsedAddress
-        ? {
-            original: parsedAddress.original,
-            parsed: {
-              detail: parsedAddress.detail,
-              ward: parsedAddress.ward,
-              district: parsedAddress.district,
-              province: parsedAddress.province,
-            },
-            fullText: parsedAddress.fullText,
-          }
-        : undefined,
+      sendStatus: "sending",
+      sendAsOrderUpdate: options?.asOrderUpdate === true ? true : undefined,
     };
 
-    set((state) => {
-      const existing = state.messages[conversationId] || [];
-      const updatedConversations = state.conversations.map((c) =>
+    // Optimistic: hien ngay trong khung chat (khong cho poll/server).
+    set((state) => ({
+      messages: {
+        ...state.messages,
+        [conversationId]: [...(state.messages[conversationId] || []), newMsg],
+      },
+      conversations: state.conversations.map((c) =>
         c.id === conversationId
           ? {
               ...c,
@@ -1126,126 +1528,132 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               unreadCount: 0,
             }
           : c
-      );
+      ),
+    }));
 
-      return {
-        messages: {
-          ...state.messages,
-          [conversationId]: [...existing, newMsg],
-        },
-        conversations: updatedConversations,
-      };
-    });
-
-    if (conversationId.startsWith("fb_conv_")) {
-      const currentConv = get().conversations.find((c) => c.id === conversationId);
-      const cust = currentConv ? get().customers[currentConv.customerId] : null;
-      const convParts = conversationId.replace("fb_conv_", "").split("_");
-      const recipientPsid = cust?.fbUserPsid || convParts[convParts.length - 1];
-
-      if (recipientPsid) {
-        fetch("/api/facebook/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            recipientPsid,
-            channelId: currentConv?.channelId,
-            text: content.trim(),
-            attachments: attachments && attachments.length > 0 ? attachments : undefined,
-            // Gui dang cap nhat don hang (Message Tag): chi khi nguoi dung
-            // bat nut o hop thu; mac dinh gui dang tra loi thuong (RESPONSE).
-            asOrderUpdate: options?.asOrderUpdate === true ? true : undefined,
-          }),
+    // Tach dia chi trong tin: parser nang (JSON dia gioi) nen tai lazy,
+    // khong chan hien thi optimistic. Chi tach khi tin co dau hieu dia chi.
+    if (content.trim().length >= 10 && /[,/]/.test(content)) {
+      void import("@/lib/vietnameseAddressParser")
+        .then(({ parseVietnameseAddress }) => {
+          const parsedAddress = parseVietnameseAddress(content);
+          if (!parsedAddress) return;
+          set((state) => ({
+            messages: {
+              ...state.messages,
+              [conversationId]: (state.messages[conversationId] || []).map((m) =>
+                m.id === newMsg.id
+                  ? {
+                      ...m,
+                      detectedAddress: {
+                        original: parsedAddress.original,
+                        parsed: {
+                          detail: parsedAddress.detail,
+                          ward: parsedAddress.ward,
+                          district: parsedAddress.district,
+                          province: parsedAddress.province,
+                        },
+                        fullText: parsedAddress.fullText,
+                      },
+                    }
+                  : m
+              ),
+            },
+          }));
         })
-          .then(async (res) => {
-            const data = await res.json().catch(() => ({} as any));
-            if (!res.ok || data.success === false) {
-              throw new Error(data.error || "Không gửi được tin nhắn qua Facebook");
-            }
-          })
-          .catch((err) => {
-            console.error("Lỗi gửi tin nhắn trực tiếp đến Facebook:", err);
-            // Tin chưa đi thì gỡ tin vừa hiện trong khung chat + báo rõ lỗi,
-            // tránh trường hợp tin hiện như đã gửi rồi biến mất không lý do.
-            set((state) => ({
-              messages: {
-                ...state.messages,
-                [conversationId]: (state.messages[conversationId] || []).filter(
-                  (m) => m.id !== newMsg.id
-                ),
-              },
-            }));
-            alert("Không gửi được tin nhắn: " + (err?.message || "lỗi không rõ"));
-          });
-      }
+        .catch(() => {});
     }
 
-    // Zalo ca nhan: gui qua sidecar (phien Zalo Web), khong qua Meta.
-    // threadId lay tu id hoi thoai: zalo_conv_<userId> / zalo_group_<groupId>.
-    if (conversationId.startsWith("zalo_conv_") || conversationId.startsWith("zalo_group_")) {
-      const isGroup = conversationId.startsWith("zalo_group_");
-      const threadId = conversationId.replace(/^zalo_(conv|group)_/, "");
-      if (threadId) {
-        fetch("/api/zalo/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            threadId,
-            threadType: isGroup ? "group" : "user",
-            text: content.trim(),
-          }),
-        }).catch((err) => console.error("Lỗi gửi tin nhắn qua Zalo:", err));
-      }
-    }
+    void deliverMessage(set, get, conversationId, newMsg.id);
+  },
+
+  retrySendMessage: (conversationId, messageId) => {
+    const msg = (get().messages[conversationId] || []).find((m) => m.id === messageId);
+    if (!msg || msg.sendStatus === "sending") return;
+    set((state) => ({
+      messages: {
+        ...state.messages,
+        [conversationId]: (state.messages[conversationId] || []).map((m) =>
+          m.id === messageId
+            ? { ...m, sendStatus: "sending" as const, sendError: undefined }
+            : m
+        ),
+      },
+    }));
+    void deliverMessage(set, get, conversationId, messageId);
   },
 
   toggleMessageReaction: (conversationId, messageId, emoji) => {
-    set((state) => {
-      const convMsgs = state.messages[conversationId] || [];
-      const updatedMsgs = convMsgs.map((m) => {
-        if (m.id !== messageId) return m;
-
-        const currentReactions = m.reactions || [];
-        const existingIdx = currentReactions.findIndex((r) => r.emoji === emoji);
-
-        let newReactions = [...currentReactions];
-        if (existingIdx >= 0) {
-          // Gỡ reaction nếu đã thả emoji này
-          newReactions = newReactions.filter((r) => r.emoji !== emoji);
-        } else {
-          // Thêm reaction mới
-          newReactions.push({ emoji, count: 1, users: ["Bạn"] });
-        }
-
-        return {
-          ...m,
-          reactions: newReactions.length > 0 ? newReactions : undefined,
-        };
-      });
-
-      return {
+    const key = `${conversationId}:${messageId}`;
+    if (pendingReactionKeys.has(key)) return;
+    const msg = (get().messages[conversationId] || []).find((m) => m.id === messageId);
+    if (!msg) return;
+    const previousReactions = msg.reactions;
+    const alreadyReacted = (previousReactions || []).some((r) => r.emoji === emoji);
+    // Hop dong worker A: emoji=null de go reaction.
+    const nextEmoji: string | null = alreadyReacted ? null : emoji;
+    const applyReactions = (reactions: Message["reactions"]) =>
+      set((state) => ({
         messages: {
           ...state.messages,
-          [conversationId]: updatedMsgs,
+          [conversationId]: (state.messages[conversationId] || []).map((m) =>
+            m.id === messageId ? { ...m, reactions } : m
+          ),
         },
-      };
-    });
+      }));
+    const optimistic = alreadyReacted
+      ? (previousReactions || []).filter((r) => r.emoji !== emoji)
+      : [...(previousReactions || []), { emoji, count: 1, users: ["Bạn"] }];
+    pendingReactionKeys.add(key);
+    applyReactions(optimistic.length > 0 ? optimistic : undefined);
+    void (async () => {
+      try {
+        const res = await fetch("/api/facebook/messages/reaction", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messageId, emoji: nextEmoji }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | {
+              ok?: boolean;
+              reactions?: Array<{ emoji: string; count: number; users: string[] }>;
+              error?: string;
+            }
+          | null;
+        if (!res.ok || data?.ok !== true) {
+          throw new Error(data?.error || "Máy chủ không lưu được cảm xúc");
+        }
+        if (Array.isArray(data.reactions)) {
+          applyReactions(data.reactions.length > 0 ? data.reactions : undefined);
+        }
+      } catch (e) {
+        applyReactions(previousReactions);
+        set({
+          uiError: `Không thả được cảm xúc: ${
+            e instanceof Error ? e.message : "lỗi kết nối"
+          }. Đã khôi phục trạng thái cũ.`,
+        });
+      } finally {
+        pendingReactionKeys.delete(key);
+      }
+    })();
   },
 
   quickReplies: [],
   isQuickReplyAutoSend: false,
   setIsQuickReplyAutoSend: (isQuickReplyAutoSend) => set({ isQuickReplyAutoSend }),
-  fetchQuickReplies: async () => {
-    try {
-      const res = await fetch("/api/quick-replies");
-      const data = await res.json();
-      if (data.success && Array.isArray(data.data)) {
-        set({ quickReplies: data.data });
+  fetchQuickReplies: () =>
+    dedupeInflight("quick-replies", async () => {
+      try {
+        const res = await fetch("/api/quick-replies");
+        const data = await res.json();
+        if (data.success && Array.isArray(data.data)) {
+          set({ quickReplies: data.data });
+        }
+      } catch (e) {
+        console.error("Lỗi tải mẫu trả lời nhanh:", e);
       }
-    } catch (e) {
-      console.error("Lỗi tải mẫu trả lời nhanh:", e);
-    }
-  },
+    }),
   addQuickReply: async (reply) => {
     try {
       const res = await fetch("/api/quick-replies", {
@@ -1293,17 +1701,18 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   // The Tag (the hoi thoai) — luu o Neon (bang Tag), dung chung API /api/tags.
-  fetchTags: async () => {
-    try {
-      const res = await fetch("/api/tags");
-      const data = await res.json();
-      if (data.success && Array.isArray(data.data)) {
-        set({ tags: data.data });
+  fetchTags: () =>
+    dedupeInflight("tags", async () => {
+      try {
+        const res = await fetch("/api/tags");
+        const data = await res.json();
+        if (data.success && Array.isArray(data.data)) {
+          set({ tags: data.data });
+        }
+      } catch (e) {
+        console.error("Lỗi tải thẻ tag:", e);
       }
-    } catch (e) {
-      console.error("Lỗi tải thẻ tag:", e);
-    }
-  },
+    }),
   addTag: async (tag) => {
     try {
       const res = await fetch("/api/tags", {
@@ -1558,28 +1967,40 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   warehouses: [],
   products: [],
   orders: [],
-
-  fetchWarehouses: async () => {
-    try {
-      const res = await fetch("/api/warehouses");
-      const json = await res.json();
-      if (json.success) {
-        const warehouses = Array.isArray(json.data) ? json.data : [];
-        const fallback = warehouses.find((w: Warehouse) => w.isDefault) || warehouses[0];
-        set((state) => ({
-          warehouses,
-          draftOrder: {
-            ...state.draftOrder,
-            warehouseId: warehouses.some((w: Warehouse) => w.id === state.draftOrder.warehouseId)
-              ? state.draftOrder.warehouseId
-              : fallback?.id || "",
-          },
-        }));
-      }
-    } catch (e) {
-      console.error("Lỗi tải kho hàng:", e);
-    }
+  ordersPageItems: [],
+  ordersPageMeta: {
+    page: 1,
+    pageSize: 50,
+    total: 0,
+    counts: {},
+    summary: null,
+    isLoading: false,
+    error: null,
   },
+  ordersById: {},
+
+  fetchWarehouses: () =>
+    dedupeInflight("warehouses", async () => {
+      try {
+        const res = await fetch("/api/warehouses");
+        const json = await res.json();
+        if (json.success) {
+          const warehouses = Array.isArray(json.data) ? json.data : [];
+          const fallback = warehouses.find((w: Warehouse) => w.isDefault) || warehouses[0];
+          set((state) => ({
+            warehouses,
+            draftOrder: {
+              ...state.draftOrder,
+              warehouseId: warehouses.some((w: Warehouse) => w.id === state.draftOrder.warehouseId)
+                ? state.draftOrder.warehouseId
+                : fallback?.id || "",
+            },
+          }));
+        }
+      } catch (e) {
+        console.error("Lỗi tải kho hàng:", e);
+      }
+    }),
 
   createWarehouse: async (data) => {
     try {
@@ -1628,15 +2049,16 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
   },
 
-  fetchProducts: async () => {
-    try {
-      const res = await fetch("/api/products");
-      const json = await res.json();
-      if (json.success) set({ products: json.data });
-    } catch (e) {
-      console.error("Lỗi tải sản phẩm:", e);
-    }
-  },
+  fetchProducts: () =>
+    dedupeInflight("products", async () => {
+      try {
+        const res = await fetch("/api/products");
+        const json = await res.json();
+        if (json.success) set({ products: json.data });
+      } catch (e) {
+        console.error("Lỗi tải sản phẩm:", e);
+      }
+    }),
 
   createProduct: async (data) => {
     try {
@@ -1672,13 +2094,137 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
   },
 
-  fetchOrders: async () => {
+  // Danh sach day du: chi trang that su can (dashboard/bao cao/khach
+  // hang) moi goi. Bootstrap va trang don hang khong dung ham nay nua.
+  fetchOrders: () =>
+    dedupeInflight("orders-all", async () => {
+      try {
+        const res = await fetch("/api/orders");
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          const list = json.data as Order[];
+          set((state) => ({
+            orders: list,
+            ordersById: upsertOrdersIntoCache(state.ordersById, list),
+            // Dong bo ban sao trong trang dang xem, khong thay trang.
+            ordersPageItems: state.ordersPageItems.map(
+              (o) => list.find((x) => x.id === o.id) || o
+            ),
+          }));
+        }
+      } catch (e) {
+        console.error("Lỗi tải đơn hàng:", e);
+      }
+    }),
+
+  // Pagination/search/filter phia server (hop dong worker B). Tuong
+  // thich nguoc: backend cu chua co metadata thi data la toan bo danh
+  // sach, client tu cat trang + tinh counts/summary de UI van dung.
+  fetchOrdersPage: async (params = {}, options) => {
+    const page = Math.max(1, params.page || 1);
+    const pageSize = Math.min(200, Math.max(1, params.pageSize || 50));
+    const query = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    if (params.q?.trim()) query.set("q", params.q.trim());
+    if (params.status && params.status !== "ALL") query.set("status", params.status);
+    if (params.dateFrom) query.set("dateFrom", params.dateFrom);
+    if (params.dateTo) query.set("dateTo", params.dateTo);
+    if (params.channelId) query.set("channelId", params.channelId);
+    if (params.warehouseId) query.set("warehouseId", params.warehouseId);
+
+    const mergeOnly = options?.mergeOnly === true;
+    const seq = mergeOnly ? 0 : ++ordersPageRequestSeq;
+    if (!mergeOnly) {
+      lastOrdersPageParams = { ...params, page, pageSize };
+      set((state) => ({
+        ordersPageMeta: { ...state.ordersPageMeta, isLoading: true, error: null },
+      }));
+    }
     try {
-      const res = await fetch("/api/orders");
-      const json = await res.json();
-      if (json.success) set({ orders: json.data });
+      const res = await fetch(`/api/orders?${query.toString()}`);
+      const json = (await res.json().catch(() => null)) as
+        | {
+            success?: boolean;
+            data?: Order[];
+            total?: number;
+            counts?: Record<string, number>;
+            summary?: Record<string, number>;
+            meta?: {
+              total?: number;
+              counts?: Record<string, number>;
+              countsByStatus?: Record<string, number>;
+              summary?: Record<string, number>;
+            };
+            pagination?: { total?: number };
+            error?: string;
+          }
+        | null;
+      if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+        throw new Error(json?.error || "Không tải được danh sách đơn hàng");
+      }
+      const serverTotal =
+        json.total ?? json.meta?.total ?? json.pagination?.total;
+      let items = json.data;
+      let total = typeof serverTotal === "number" ? serverTotal : items.length;
+      let counts =
+        json.counts ?? json.meta?.counts ?? json.meta?.countsByStatus ?? null;
+      const rawSummary = json.summary ?? json.meta?.summary ?? null;
+      let summary = rawSummary
+        ? {
+            ...rawSummary,
+            codTotal: rawSummary.codTotal ?? rawSummary.codAmount ?? 0,
+            prepaidTotal:
+              rawSummary.prepaidTotal ?? rawSummary.transferAmount ?? 0,
+            shippingTotal:
+              rawSummary.shippingTotal ?? rawSummary.shippingFee ?? 0,
+          }
+        : null;
+      if (typeof serverTotal !== "number" && items.length > pageSize) {
+        // Backend cu tra toan bo: cat trang tai client (chi la duong lui
+        // tuong thich, backend moi phan trang that phia server).
+        counts = { ALL: items.length };
+        summary = {
+          codTotal: items.reduce((sum, o) => sum + (o.codAmount ?? o.totalAmount ?? 0), 0),
+          prepaidTotal: items.reduce(
+            (sum, o) => sum + (o.paymentMethod === "BANK_TRANSFER" ? o.totalAmount ?? 0 : 0),
+            0
+          ),
+          shippingTotal: items.reduce((sum, o) => sum + (o.shippingFee ?? 0), 0),
+        };
+        for (const o of items) counts[o.status] = (counts[o.status] || 0) + 1;
+        total = items.length;
+        items = items.slice((page - 1) * pageSize, page * pageSize);
+      }
+      set((state) => ({
+        ordersById: upsertOrdersIntoCache(state.ordersById, items),
+        ...(mergeOnly || seq !== ordersPageRequestSeq
+          ? {}
+          : {
+              ordersPageItems: items,
+              ordersPageMeta: {
+                page,
+                pageSize,
+                total,
+                counts: counts ?? state.ordersPageMeta.counts,
+                summary: summary ?? state.ordersPageMeta.summary,
+                isLoading: false,
+                error: null,
+              },
+            }),
+      }));
+      return items;
     } catch (e) {
-      console.error("Lỗi tải đơn hàng:", e);
+      const message = e instanceof Error ? e.message : "Không tải được đơn hàng";
+      if (!mergeOnly && seq === ordersPageRequestSeq) {
+        // Giu nguyen trang/don dang chon khi refresh loi.
+        set((state) => ({
+          ordersPageMeta: { ...state.ordersPageMeta, isLoading: false, error: message },
+        }));
+      }
+      console.error("Lỗi tải trang đơn hàng:", e);
+      return [];
     }
   },
 
@@ -1687,7 +2233,24 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       const res = await fetch(`/api/orders?id=${id}`, { method: "DELETE" });
       const json = await res.json();
       if (json.success) {
-        await get().fetchOrders();
+        set((state) => {
+          const ordersById = { ...state.ordersById };
+          delete ordersById[id];
+          return {
+            orders: state.orders.filter((o) => o.id !== id),
+            ordersPageItems: state.ordersPageItems.filter((o) => o.id !== id),
+            ordersById,
+            ordersPageMeta: {
+              ...state.ordersPageMeta,
+              total: Math.max(0, state.ordersPageMeta.total - 1),
+            },
+          };
+        });
+        // Nap lai dung trang dang xem de don ke tiep day len (khong tai
+        // toan bo danh sach nhu truoc).
+        if (get().ordersPageItems.length >= 0 && lastOrdersPageParams.page) {
+          void get().fetchOrdersPage(lastOrdersPageParams);
+        }
         return true;
       }
     } catch (e) {
@@ -1696,15 +2259,16 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     return false;
   },
 
-  fetchChannels: async () => {
-    try {
-      const res = await fetch("/api/channels");
-      const json = await res.json();
-      if (json.success) set({ channels: json.data });
-    } catch (e) {
-      console.error("Lỗi tải kênh:", e);
-    }
-  },
+  fetchChannels: () =>
+    dedupeInflight("channels", async () => {
+      try {
+        const res = await fetch("/api/channels");
+        const json = await res.json();
+        if (json.success) set({ channels: json.data });
+      } catch (e) {
+        console.error("Lỗi tải kênh:", e);
+      }
+    }),
 
   updateChannelConfig: async (channelId, defaultWarehouseId) => {
     try {
@@ -1732,33 +2296,101 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
   },
 
-  loadAllInitialData: async (force = false) => {
-    // Nếu đã tải dữ liệu rồi và không ép buộc làm mới -> Chuyển tab lập tức (0ms delay)
-    if (!force && get().hasLoadedInitialData) {
-      return;
-    }
+  // Bootstrap theo pham vi trang: master data (kenh/kho/san pham/the/
+  // mau tra loi nhanh) + hoi thoai chi khi trang can. KHONG tai toan bo
+  // don hang o day nua (trang don dung fetchOrdersPage, dashboard/bao
+  // cao tu goi fetchOrders). Chong goi trung khi navbar + trang cung
+  // mount, gioi han 3 request song song de khong tranh pool DB, cache
+  // 60s cho master data. Chua co endpoint bootstrap rieng o backend
+  // Master data lay bang 1 request /api/bootstrap.
+  loadAllInitialData: async (force = false, options) => {
+    if (bootstrapInFlight && !force) return bootstrapInFlight;
+    const now = Date.now();
+    const masterFresh =
+      !force && bootstrapLoadedAt.master > 0 && now - bootstrapLoadedAt.master < 60_000;
+    const conversationsFresh =
+      !force &&
+      bootstrapLoadedAt.conversations > 0 &&
+      now - bootstrapLoadedAt.conversations < 60_000;
+    const needConversations = options?.includeConversations === true;
+    if (masterFresh && (!needConversations || conversationsFresh)) return;
 
-    set({ isLoadingInitialData: true });
-    try {
-      await Promise.allSettled([
-        get().fetchChannels(),
-        get().fetchWarehouses(),
-        get().fetchProducts(),
-        get().fetchOrders(),
-        get().fetchRealFacebookConversations(),
-        get().fetchQuickReplies(),
-        get().fetchTags(),
-      ]);
-      // Chi danh dau da tai khi co du lieu (hoi thoai hoac don). Neu ca 2
-      // deu trong (vd pool ban lam ca 7 fetch loi) thi giu co false de
-      // lan chuyen tab / mo lai sau tu tai lai, thay vi ket dinh trang
-      // thai trong.
-      if (get().conversations.length > 0 || get().orders.length > 0) {
-        set({ hasLoadedInitialData: true });
+    const run = (async () => {
+      set({ isLoadingInitialData: true });
+      try {
+        const tasks: Array<() => Promise<unknown>> = [];
+        if (!masterFresh) {
+          tasks.push(async () => {
+            try {
+              const res = await fetch("/api/bootstrap");
+              const json = await res.json().catch(() => null);
+              const data = json?.data;
+              if (!res.ok || json?.success !== true || !data) {
+                throw new Error(json?.error || "Bootstrap failed");
+              }
+              const warehouses: Warehouse[] = Array.isArray(data.warehouses)
+                ? data.warehouses
+                : [];
+              const fallbackWarehouse =
+                warehouses.find((w) => w.isDefault) || warehouses[0];
+              set((state) => ({
+                channels: Array.isArray(data.channels) ? data.channels : state.channels,
+                warehouses,
+                products: Array.isArray(data.products) ? data.products : state.products,
+                tags: Array.isArray(data.tags) ? data.tags : state.tags,
+                quickReplies: Array.isArray(data.quickReplies)
+                  ? data.quickReplies
+                  : state.quickReplies,
+                draftOrder: {
+                  ...state.draftOrder,
+                  warehouseId: warehouses.some(
+                    (w) => w.id === state.draftOrder.warehouseId
+                  )
+                    ? state.draftOrder.warehouseId
+                    : fallbackWarehouse?.id || "",
+                },
+              }));
+            } catch {
+              // Fallback keeps initial load working if bootstrap is not
+              // deployed yet or one master query fails.
+              await runWithConcurrency(
+                [
+                  () => get().fetchChannels(),
+                  () => get().fetchWarehouses(),
+                  () => get().fetchProducts(),
+                  () => get().fetchQuickReplies(),
+                  () => get().fetchTags(),
+                ],
+                3
+              );
+            }
+          });
+        }
+        if (needConversations && !conversationsFresh) {
+          tasks.push(() => get().fetchRealFacebookConversations());
+        }
+        await runWithConcurrency(tasks, 3);
+        const state = get();
+        // Chi danh dau da tai khi co du lieu that; tat ca deu trong
+        // (pool ban) thi giu moc cu de lan sau tu tai lai.
+        if (
+          state.channels.length > 0 ||
+          state.products.length > 0 ||
+          state.warehouses.length > 0
+        ) {
+          bootstrapLoadedAt.master = Date.now();
+          set({ hasLoadedInitialData: true });
+        }
+        if (needConversations && state.conversations.length > 0) {
+          bootstrapLoadedAt.conversations = Date.now();
+        }
+      } finally {
+        set({ isLoadingInitialData: false });
+        bootstrapInFlight = null;
       }
-    } finally {
-      set({ isLoadingInitialData: false });
-    }
+    })();
+    bootstrapInFlight = run;
+    return run;
   },
 
   activeRightTab: "INFO",
@@ -1943,6 +2575,9 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         id: activeConv?.customerId || `cust_${Date.now()}`,
         name: activeConv?.customerName || "Khách Hàng Facebook",
         phone: activeConv?.customerPhone || "",
+        province: "",
+        district: "",
+        ward: "",
         detailAddress: "",
         fullAddress: "",
       };
@@ -2033,6 +2668,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           orders: prev.orders.some((o) => o.id === savedOrder.id)
             ? prev.orders.map((o) => (o.id === savedOrder.id ? savedOrder : o))
             : [savedOrder, ...prev.orders],
+          ordersPageItems: prev.ordersPageItems.map((o) =>
+            o.id === savedOrder.id ? savedOrder : o
+          ),
+          ordersById: { ...prev.ordersById, [savedOrder.id]: savedOrder },
           conversations: prev.conversations.map((c) =>
             activeConv && c.id === activeConv.id ? { ...c, hasOrder: true } : c
           ),
@@ -2055,9 +2694,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       body: JSON.stringify({ orderIds: [orderId], status }),
     }).catch(console.error);
 
-    set((state) => ({
-      orders: state.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
-    }));
+    set((state) => patchOrderEverywhere(state, orderId, { status }));
   },
 
   updateOrderInfo: async (orderId, updates) => {
@@ -2071,11 +2708,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       if (!res.ok || !json?.success) {
         throw new Error(json?.error || "Máy chủ không cập nhật được đơn hàng");
       }
-      set((state) => ({
-        orders: state.orders.map((o) =>
-          o.id === orderId ? { ...o, ...updates, updatedAt: new Date().toISOString() } : o
-        ),
-      }));
+      set((state) =>
+        patchOrderEverywhere(state, orderId, {
+          ...updates,
+          updatedAt: new Date().toISOString(),
+        })
+      );
       return true;
     } catch (e: any) {
       console.error("Lỗi cập nhật đơn hàng:", e);
@@ -2089,7 +2727,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   cancelOrder: async (orderId, reason) => {
-    const order = get().orders.find((o) => o.id === orderId);
+    const order = get().ordersById[orderId] || get().orders.find((o) => o.id === orderId);
     if (!order) {
       return { spxAttempted: false, spxOk: false, spxError: "Không tìm thấy đơn hàng" };
     }
@@ -2140,9 +2778,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       body: JSON.stringify({ orderIds, status }),
     }).catch(console.error);
 
-    set((state) => ({
-      orders: state.orders.map((o) => (orderIds.includes(o.id) ? { ...o, status } : o)),
-    }));
+    set((state) => {
+      let next = state;
+      for (const id of orderIds) next = { ...next, ...patchOrderEverywhere(next, id, { status }) };
+      return next;
+    });
   },
 
   bulkPushToCarrier: async (orderIds, carrier, opts) => {
@@ -2150,8 +2790,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     // va chi tra ve don that su duoc day. Chi doi trang thai don server
     // da xac nhan (don thieu thong tin giu nguyen trang thai).
     const state = get();
+    const findOrder = (id: string) =>
+      state.ordersById[id] || state.orders.find((o) => o.id === id);
+    // Validator keo parser dia chi + JSON dia gioi: tai lazy khi day don.
+    const { validateOrderForCarrier } = await import(
+      "@/lib/orderShippingValidation"
+    );
     const blocked = orderIds
-      .map((id) => state.orders.find((o) => o.id === id))
+      .map((id) => findOrder(id))
       .filter(Boolean)
       .map((o: any) => ({ order: o, check: validateOrderForCarrier(o) }))
       .filter(({ check }) => !check.ok)
@@ -2163,7 +2809,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       }));
     const pushableIds = orderIds.filter((id) => !blocked.some((b) => b.orderId === id));
     let pushed: Array<{ orderId: string; code: string }> = [];
-    let serverBlocked = blocked;
+    let serverBlocked: Array<{
+      orderId: string;
+      code: string;
+      missing: string[];
+      missingLabels: string[];
+    }> = blocked;
     // SPX: phai tao van don THAT truoc khi danh dau da day. Chi SPX co API
     // that (duong cookie); cac hang khac khong co API nen giu nguyen chi
     // doi trang thai (nghia la giao hang offline cho DVVC).
@@ -2180,7 +2831,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       }> = [];
       idsToMark = [];
       for (const id of pushableIds) {
-        const o: any = state.orders.find((x) => x.id === id);
+        const o: any = findOrder(id);
         const code = o?.code || o?.orderCode || id;
         // Don da co ma van don thi khoi tao lai (route cung chan tao lai).
         if ((o?.carrierTrackingCode || "").trim()) {
@@ -2199,19 +2850,15 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             idsToMark.push(id);
             // Route /api/spx da luu ma van don + spxStatusText vao DB;
             // cap nhat state cuc bo de cot Hanh trinh hien ma ngay.
-            set((s) => ({
-              orders: s.orders.map((oo: any) =>
-                oo.id === id
-                  ? {
-                      ...oo,
-                      carrierProvider: "SPX",
-                      carrierTrackingCode: trackingNo,
-                      spxStatusText: "Đang chờ lấy hàng",
-                      spxTrackingLink: j.data.trackingLink || oo.spxTrackingLink || "",
-                    }
-                  : oo
-              ),
-            }));
+            set((s) =>
+              patchOrderEverywhere(s, id, {
+                carrierProvider: "SPX",
+                carrierTrackingCode: trackingNo,
+                spxStatusText: "Đang chờ lấy hàng",
+                spxTrackingLink:
+                  j.data.trackingLink || findOrder(id)?.spxTrackingLink || "",
+              })
+            );
           } else {
             spxFailed.push({
               orderId: id,
@@ -2254,7 +2901,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           serverBlocked = [
             ...serverBlocked,
             ...idsToMark.map((id) => {
-              const o: any = state.orders.find((x) => x.id === id);
+              const o: any = findOrder(id);
               return {
                 orderId: id,
                 code: o?.code || o?.orderCode || id,
@@ -2264,19 +2911,25 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             }),
           ];
         }
-        set((s) => ({
-          orders: s.orders.map((o) =>
-            pushed.some((p) => p.orderId === o.id)
-              ? { ...o, status: "WAITING_SHIPPER", carrierProvider: carrier }
-              : o
-          ),
-        }));
+        set((s) => {
+          let next = s;
+          for (const p of pushed) {
+            next = {
+              ...next,
+              ...patchOrderEverywhere(next, p.orderId, {
+                status: "WAITING_SHIPPER",
+                carrierProvider: carrier,
+              }),
+            };
+          }
+          return next;
+        });
       } catch (e) {
         console.error(e);
         serverBlocked = [
           ...serverBlocked,
           ...idsToMark.map((id) => {
-            const o: any = state.orders.find((x) => x.id === id);
+            const o: any = findOrder(id);
             return {
               orderId: id,
               code: o?.code || o?.orderCode || id,

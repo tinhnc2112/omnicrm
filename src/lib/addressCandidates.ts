@@ -1,4 +1,8 @@
 import { parseVietnameseAddress, type ParsedAddress } from "./vietnameseAddressParser";
+import type { AddressCandidate } from "./addressCandidateTypes";
+
+export type { AddressCandidate } from "./addressCandidateTypes";
+export { formatAddressCandidateTime } from "./addressCandidateTypes";
 
 export interface AddressCandidateMessage {
   id?: string;
@@ -8,19 +12,6 @@ export interface AddressCandidateMessage {
   timestamp?: string;
   seq?: number;
   detectedAddress?: any;
-}
-
-export interface AddressCandidate {
-  id: string;
-  detail: string;
-  hamlet: string;
-  ward: string;
-  district: string;
-  province: string;
-  fullText: string;
-  sentAt: string;
-  sourceLabel: string;
-  messageIds: string[];
 }
 
 function messageTime(m: AddressCandidateMessage): number {
@@ -158,21 +149,3 @@ export function extractAddressCandidates(
     .map(({ score: _score, sentMs: _sentMs, ...candidate }) => candidate);
 }
 
-export function formatAddressCandidateTime(sentAt?: string): string {
-  if (!sentAt) return "";
-  const d = new Date(sentAt);
-  if (Number.isNaN(d.getTime())) return "";
-  try {
-    return new Intl.DateTimeFormat("vi-VN", {
-      timeZone: "Asia/Ho_Chi_Minh",
-      hour: "2-digit",
-      minute: "2-digit",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hourCycle: "h23",
-    }).format(d);
-  } catch {
-    return "";
-  }
-}

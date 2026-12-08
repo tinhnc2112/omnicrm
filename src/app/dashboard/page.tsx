@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import Link from "next/link";
 import {
   DollarSign,
@@ -12,10 +12,15 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import { CustomerAvatar } from "@/components/conversations/CustomerAvatar";
 
 export default function DashboardPage() {
-  const { orders, products, conversations, channels } = useCrmStore();
+  const { orders, products, conversations, channels, fetchOrders } = useCrmStore(
+    useShallow((s) => ({ orders: s.orders, products: s.products, conversations: s.conversations, channels: s.channels, fetchOrders: s.fetchOrders }))
+  );
+  // Dashboard can tong hop toan bo don: tu tai, bootstrap khong tai nua.
+  useEffect(() => { void fetchOrders(); }, [fetchOrders]);
 
   const totalRevenue = orders.reduce(
     (sum, o) => sum + (o.totalAmount ?? o.codAmount ?? 0),

@@ -13,20 +13,14 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import { ExchangeTokenModal } from "@/components/modals/ExchangeTokenModal";
 
 export default function PagesManagementPage() {
   const router = useRouter();
-  const {
-    channels,
-    warehouses,
-    selectedChannelId,
-    setSelectedChannelId,
-    updateChannelConfig,
-    toggleCombinedPages,
-    facebookConnectedPage,
-    fetchChannels,
-  } = useCrmStore();
+  const { channels, warehouses, selectedChannelId, setSelectedChannelId, updateChannelConfig, toggleCombinedPages, facebookConnectedPage, fetchChannels } = useCrmStore(
+    useShallow((s) => ({ channels: s.channels, warehouses: s.warehouses, selectedChannelId: s.selectedChannelId, setSelectedChannelId: s.setSelectedChannelId, updateChannelConfig: s.updateChannelConfig, toggleCombinedPages: s.toggleCombinedPages, facebookConnectedPage: s.facebookConnectedPage, fetchChannels: s.fetchChannels }))
+  );
 
   const [selectedIds, setSelectedIds] = useState<string[]>(channels.map((c) => c.id));
 

@@ -10,6 +10,13 @@ import {
   creationSourceFromSystemNote,
   sanitizeInternalNote,
 } from "./orderPayment";
+import {
+  encodeOrdersCursor,
+  ordersCursorWhere,
+  type OrdersQuery,
+} from "./orderApi";
+import { planProductWrite, type ExistingProductRow } from "./productDiff";
+import { getOrdersForLabels as queryOrdersForLabels } from "./spxLabelQueries";
 
 // Giao dich ghi lai TOAN BO danh sach (upsert + deleteMany + tao lai tung
 // dong) co the vuot qua timeout mac dinh 5s cua Prisma khi danh sach lon
@@ -122,177 +129,233 @@ export async function saveWarehouses(input: Warehouse[]): Promise<void> {
 // ---------------------------------------------------------------------------
 // 2. SAN PHAM (kem bien the + ton kho)
 // ---------------------------------------------------------------------------
+const PRODUCT_INCLUDE = { variants: true, inventories: true } as const;
+
 export async function getProducts(): Promise<Product[]> {
   const prisma = getPrisma();
   const [rows, warehouses] = await Promise.all([
     prisma.product.findMany({
-      include: { variants: true, inventories: true },
+      include: PRODUCT_INCLUDE,
       orderBy: { createdAt: "desc" },
     }),
     prisma.warehouse.findMany({ select: { id: true, name: true } }),
   ]);
-  const whName = new Map(warehouses.map((w: any) => [w.id, w.name]));
+  const whName = new Map<string, string>(warehouses.map((w: any) => [w.id, w.name]));
   return rows.map((p: any) => toProduct(p, p.variants, p.inventories, whName));
 }
 
-export async function saveProducts(products: Product[]): Promise<void> {
+/** Chi doc 1 san pham (kem bien the/ton kho) — duong PUT/DELETE khong
+    con tai toan bo danh muc de tim 1 dong. */
+export async function getProductById(id: string): Promise<Product | null> {
   const prisma = getPrisma();
-  const ids = new Set(products.map((p) => p.id));
+  const row = await prisma.product.findUnique({
+    where: { id },
+    include: PRODUCT_INCLUDE,
+  });
+  if (!row) return null;
+  const warehouseIds = [...new Set(row.inventories.map((inv: any) => inv.warehouseId))];
+  const warehouses = warehouseIds.length
+    ? await prisma.warehouse.findMany({
+        where: { id: { in: warehouseIds } },
+        select: { id: true, name: true },
+      })
+    : [];
+  const whName = new Map<string, string>(warehouses.map((w: any) => [w.id, w.name]));
+  return toProduct(row, row.variants, row.inventories, whName);
+}
+
+/** Chi doc san pham cua cac mon trong 1 don (theo productId/sku) —
+    duong SPX tinh can nang khong con tai toan bo danh muc moi action. */
+export async function getProductsForOrderItems(
+  items: { productId?: string; sku?: string }[]
+) {
+  const prisma = getPrisma();
+  const productIds = [...new Set(items.map((it) => it.productId).filter(Boolean))] as string[];
+  const skus = [...new Set(items.map((it) => it.sku).filter(Boolean))] as string[];
+  if (productIds.length === 0 && skus.length === 0) return [];
+  return prisma.product.findMany({
+    where: {
+      OR: [
+        ...(productIds.length ? [{ id: { in: productIds } }] : []),
+        ...(skus.length ? [{ sku: { in: skus } }] : []),
+      ],
+    },
+    select: {
+      id: true,
+      name: true,
+      sku: true,
+      weightGrams: true,
+      variants: { select: { id: true, sku: true, weightGrams: true } },
+    },
+  });
+}
+
+export interface SaveProductStats {
+  productsWritten: number;
+  variantsWritten: number;
+  variantsDeleted: number;
+  inventoriesWritten: number;
+  inventoriesDeleted: number;
+  productsDeleted: number;
+}
+
+const LEGACY_WAREHOUSE_IDS = new Set(["wh_default", "wh_kinh_mon"]);
+
+/**
+ * Thuc thi ke hoach diff cho cac san pham trong 1 transaction. Doc gom:
+ * 1 query san pham (kem bien the/ton kho) cho cac id can luu + 1 query
+ * kho. Ghi: chi dong thay doi (planProductWrite). `deleteMissing` chi
+ * dung cho saveProducts toan danh sach (giu semantics cu: san pham
+ * khong con trong danh sach thi xoa); luu 1 san pham khong bao gio
+ * dong den san pham khac.
+ */
+async function saveProductsTx(
+  products: Product[],
+  deleteMissing: boolean
+): Promise<SaveProductStats> {
+  const prisma = getPrisma();
+  const stats: SaveProductStats = {
+    productsWritten: 0,
+    variantsWritten: 0,
+    variantsDeleted: 0,
+    inventoriesWritten: 0,
+    inventoriesDeleted: 0,
+    productsDeleted: 0,
+  };
+  const ids = products.map((p) => p.id);
   await prisma.$transaction(async (tx: any) => {
-    const LEGACY_WH = new Set(["wh_default", "wh_kinh_mon"]);
-    const defaultWh = await tx.warehouse.findFirst({
-      where: { isDefault: true },
-      select: { id: true },
-    });
-    const firstWh = await tx.warehouse.findFirst({ select: { id: true } });
-    const resolveWh = async (wanted?: string | null): Promise<string | null> => {
-      if (wanted && !LEGACY_WH.has(wanted)) {
-        const found = await tx.warehouse.findUnique({
-          where: { id: wanted },
-          select: { id: true },
-        });
-        if (found) return found.id;
+    const [existingRows, warehouses] = await Promise.all([
+      ids.length
+        ? tx.product.findMany({ where: { id: { in: ids } }, include: PRODUCT_INCLUDE })
+        : Promise.resolve([]),
+      tx.warehouse.findMany({
+        select: { id: true, isDefault: true },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
+    const existingById = new Map(existingRows.map((r: any) => [r.id, r]));
+    const warehouseIds = new Set(warehouses.map((w: any) => w.id));
+    const defaultWarehouseId =
+      warehouses.find((w: any) => w.isDefault)?.id || warehouses[0]?.id || null;
+    const resolveWarehouseId = (wanted?: string | null): string | null => {
+      if (wanted && !LEGACY_WAREHOUSE_IDS.has(wanted) && warehouseIds.has(wanted)) {
+        return wanted;
       }
-      return defaultWh?.id || firstWh?.id || null;
+      return defaultWarehouseId;
     };
+
     for (const p of products) {
-      const whId = await resolveWh((p as any).warehouseId);
-      await tx.product.upsert({
-        where: { id: p.id },
-        create: {
-          id: p.id,
-          sku: p.sku,
-          barcode: p.barcode || null,
-          name: p.name,
-          category: p.category || null,
-          description: p.description || null,
-          unit: p.unit || "Hộp",
-          weightGrams: p.weightGrams || 0,
-          costPrice: p.costPrice ?? 0,
-          salePrice: p.basePrice ?? 0,
-          isCombo: !!(p as any).isCombo,
-          comboItems: (p as any).comboItems || null,
-          imageUrl: p.image || null,
-          isActive: p.status !== "INACTIVE",
-          allowNegativeStock: !!p.allowNegativeStock,
-          minStockAlert: p.minStockAlert ?? null,
-          shippingStock: p.shippingStock || 0,
-        },
-        update: {
-          sku: p.sku,
-          barcode: p.barcode || null,
-          name: p.name,
-          category: p.category || null,
-          description: p.description || null,
-          unit: p.unit || "Hộp",
-          weightGrams: p.weightGrams || 0,
-          costPrice: p.costPrice ?? 0,
-          salePrice: p.basePrice ?? 0,
-          imageUrl: p.image || null,
-          isActive: p.status !== "INACTIVE",
-          allowNegativeStock: !!p.allowNegativeStock,
-          minStockAlert: p.minStockAlert ?? null,
-          shippingStock: p.shippingStock || 0,
-        },
-      });
-      // Bien the: upsert tung bien the, xoa bien the khong con trong danh sach.
-      const variantIds = new Set((p.variants || []).map((v) => v.id));
-      for (const v of p.variants || []) {
-        await tx.productVariant.upsert({
-          where: { id: v.id },
-          create: {
-            id: v.id,
-            productId: p.id,
-            sku: v.sku,
-            name: v.name,
-            salePrice: v.price ?? 0,
-            costPrice: v.costPrice ?? null,
-            weightGrams: v.weightGrams || 0,
-          },
-          update: {
-            sku: v.sku,
-            name: v.name,
-            salePrice: v.price ?? 0,
-            costPrice: v.costPrice ?? null,
-            weightGrams: v.weightGrams || 0,
-          },
+      const plan = planProductWrite(
+        p,
+        (existingById.get(p.id) ?? null) as ExistingProductRow | null,
+        resolveWarehouseId((p as any).warehouseId),
+        (wanted) => resolveWarehouseId(wanted)
+      );
+      if (plan.productData) {
+        if (plan.productIsNew) {
+          await tx.product.create({ data: { id: p.id, ...plan.productData } });
+        } else {
+          await tx.product.update({ where: { id: p.id }, data: plan.productData });
+        }
+        stats.productsWritten++;
+      }
+      for (const variant of plan.variantUpserts) {
+        if (variant.isNew) {
+          await tx.productVariant.create({ data: { id: variant.id, ...variant.data } });
+        } else {
+          await tx.productVariant.update({ where: { id: variant.id }, data: variant.data });
+        }
+        stats.variantsWritten++;
+      }
+      if (plan.inventoryDeleteIds.length > 0) {
+        await tx.productInventory.deleteMany({
+          where: { id: { in: plan.inventoryDeleteIds } },
         });
-        // Ton kho theo tung kho (uu tien stockByWarehouse, neu khong thi kho cua san pham).
-        const perWh: Record<string, number> =
-          v.stockByWarehouse && Object.keys(v.stockByWarehouse).length > 0
-            ? v.stockByWarehouse
-            : whId
-              ? { [whId]: v.stock ?? 0 }
-              : {};
-        for (const [wId, qty] of Object.entries(perWh)) {
+        stats.inventoriesDeleted += plan.inventoryDeleteIds.length;
+      }
+      for (const inv of plan.inventoryUpserts) {
+        if (inv.existingId) {
+          await tx.productInventory.update({
+            where: { id: inv.existingId },
+            data: { physicalStock: inv.physicalStock, availableStock: inv.availableStock },
+          });
+        } else if (inv.variantId) {
           await tx.productInventory.upsert({
             where: {
               warehouseId_productId_variantId: {
-                warehouseId: wId,
+                warehouseId: inv.warehouseId,
                 productId: p.id,
-                variantId: v.id,
+                variantId: inv.variantId,
               },
             },
             create: {
-              warehouseId: wId,
+              warehouseId: inv.warehouseId,
               productId: p.id,
-              variantId: v.id,
-              physicalStock: qty,
-              availableStock: qty,
+              variantId: inv.variantId,
+              physicalStock: inv.physicalStock,
+              availableStock: inv.availableStock,
             },
-            update: { physicalStock: qty, availableStock: qty },
+            update: { physicalStock: inv.physicalStock, availableStock: inv.availableStock },
           });
-        }
-      }
-      const existingVariants = await tx.productVariant.findMany({
-        where: { productId: p.id },
-        select: { id: true },
-      });
-      for (const ev of existingVariants) {
-        if (!variantIds.has(ev.id)) {
-          await tx.productVariant.delete({ where: { id: ev.id } });
-        }
-      }
-      // Khong bien the: 1 dong ton kho (variantId null) o kho cua san pham.
-      // Prisma KHONG cho null trong `where` cua upsert theo khoa duy nhat
-      // ("Argument `variantId` must not be null") — loi nay lam MOI lan
-      // saveProducts deu 500 khi danh sach co san pham khong bien the
-      // (4 san pham placeholder), nen PUT/POST/DELETE san pham deu that bai.
-      // Sua bang cach tim truoc roi update/create.
-      if (!p.variants || p.variants.length === 0) {
-        if (whId) {
-          const existingInv = await tx.productInventory.findFirst({
-            where: { warehouseId: whId, productId: p.id, variantId: null },
+        } else {
+          // Prisma khong cho variantId null trong where khoa duy nhat
+          // cua upsert — tim truoc roi update/create nhu ban cu.
+          const current = await tx.productInventory.findFirst({
+            where: { warehouseId: inv.warehouseId, productId: p.id, variantId: null },
+            select: { id: true },
           });
-          if (existingInv) {
+          if (current) {
             await tx.productInventory.update({
-              where: { id: existingInv.id },
-              data: {
-                physicalStock: p.physicalStock ?? 0,
-                availableStock: p.availableStock ?? 0,
-              },
+              where: { id: current.id },
+              data: { physicalStock: inv.physicalStock, availableStock: inv.availableStock },
             });
           } else {
             await tx.productInventory.create({
               data: {
-                warehouseId: whId,
+                warehouseId: inv.warehouseId,
                 productId: p.id,
                 variantId: null,
-                physicalStock: p.physicalStock ?? 0,
-                availableStock: p.availableStock ?? 0,
+                physicalStock: inv.physicalStock,
+                availableStock: inv.availableStock,
               },
             });
           }
         }
+        stats.inventoriesWritten++;
+      }
+      for (const variantId of plan.variantDeleteIds) {
+        await tx.productVariant.delete({ where: { id: variantId } });
+        stats.variantsDeleted++;
       }
     }
-    const existing = await tx.product.findMany({ select: { id: true } });
-    for (const row of existing) {
-      if (!ids.has(row.id)) {
-        await tx.product.delete({ where: { id: row.id } });
+
+    if (deleteMissing) {
+      const all = await tx.product.findMany({ select: { id: true } });
+      const keep = new Set(ids);
+      for (const row of all) {
+        if (!keep.has(row.id)) {
+          await tx.product.delete({ where: { id: row.id } });
+          stats.productsDeleted++;
+        }
       }
     }
   }, DATA_TX_OPTS);
+  return stats;
+}
+
+/** Luu dung 1 san pham (tao/sua): chi ghi product/variants/inventories
+    lien quan va chi phan thay doi. */
+export async function saveProduct(product: Product): Promise<SaveProductStats> {
+  return saveProductsTx([product], false);
+}
+
+/**
+ * Luu toan bo danh sach (tuong thich cu): van xoa san pham khong con
+ * trong danh sach, nhung server diff va chi ghi dong thay doi thay vi
+ * upsert lai moi san pham/bien the/ton kho.
+ */
+export async function saveProducts(products: Product[]): Promise<SaveProductStats> {
+  return saveProductsTx(products, true);
 }
 
 // Xoa truc tiep 1 san pham (khong qua saveProducts): bien the + ton kho
@@ -310,12 +373,12 @@ export async function deleteProductById(id: string): Promise<{ ok: boolean; reas
     where: {
       OR: [
         { productId: id },
-        ...(variants.length > 0 ? [{ variantId: { in: variants.map((v) => v.id) } }] : []),
+        ...(variants.length > 0 ? [{ variantId: { in: variants.map((v: { id: string }) => v.id) } }] : []),
       ],
     },
     select: { orderId: true },
   });
-  const total = new Set(refs.map((r) => r.orderId)).size;
+  const total = new Set(refs.map((r: { orderId: string }) => r.orderId)).size;
   if (total > 0) {
     return {
       ok: false,
@@ -329,13 +392,193 @@ export async function deleteProductById(id: string): Promise<{ ok: boolean; reas
 // ---------------------------------------------------------------------------
 // 3. DON HANG
 // ---------------------------------------------------------------------------
+// Select hep dung cac truong toOrder can. Truoc day include customer/
+// channel/warehouse keo ca Channel.accessToken vao bo nho moi lan doc
+// don (khong serialize ra JSON nhung thua + rui ro lo qua log).
+export const ORDER_SELECT = {
+  id: true,
+  code: true,
+  customerId: true,
+  channelId: true,
+  warehouseId: true,
+  assignedSaleName: true,
+  status: true,
+  paymentMethod: true,
+  isFreeShipping: true,
+  isPaid: true,
+  transferAmount: true,
+  surcharge: true,
+  creationSource: true,
+  subtotal: true,
+  shippingFee: true,
+  discount: true,
+  totalAmount: true,
+  codAmount: true,
+  customerName: true,
+  customerPhone: true,
+  shippingProvince: true,
+  shippingDistrict: true,
+  shippingWard: true,
+  shippingAddress: true,
+  fullAddress: true,
+  internalNote: true,
+  printNote: true,
+  carrierProvider: true,
+  carrierTrackingCode: true,
+  carrierFee: true,
+  carrierNote: true,
+  spxTrackingLink: true,
+  spxStatus: true,
+  spxStatusText: true,
+  tags: true,
+  pageId: true,
+  pageName: true,
+  customerAddress: true,
+  receiverName: true,
+  receiverPhone: true,
+  reconciled: true,
+  reconciledAt: true,
+  createdAt: true,
+  updatedAt: true,
+  items: {
+    select: {
+      id: true,
+      productId: true,
+      variantId: true,
+      productName: true,
+      sku: true,
+      quantity: true,
+      unitPrice: true,
+      discount: true,
+      totalPrice: true,
+      weightGrams: true,
+    },
+  },
+  customer: {
+    select: { name: true, phone: true, avatar: true, email: true, gender: true, dob: true },
+  },
+  channel: { select: { name: true } },
+  warehouse: { select: { name: true } },
+} as const;
+
 export async function getOrders(): Promise<Order[]> {
   const prisma = getPrisma();
   const rows = await prisma.order.findMany({
-    include: { items: true, customer: true, channel: true, warehouse: true },
-    orderBy: { createdAt: "desc" },
+    select: ORDER_SELECT,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
   return rows.map((o: any) => toOrder(o));
+}
+
+export interface OrdersPageResult {
+  orders: Order[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  nextCursor: string | null;
+  countsByStatus: Record<string, number>;
+  summary: {
+    orderCount: number;
+    subtotal: number;
+    shippingFee: number;
+    discount: number;
+    surcharge: number;
+    transferAmount: number;
+    totalAmount: number;
+    codAmount: number;
+    itemQuantity: number;
+  };
+}
+
+function decimalToNumber(v: unknown): number {
+  if (v === null || v === undefined) return 0;
+  if (typeof v === "object" && "toNumber" in (v as Record<string, unknown>)) {
+    const fn = (v as { toNumber?: unknown }).toNumber;
+    if (typeof fn === "function") return (fn as () => number).call(v);
+  }
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Doc don phan trang/loc/tim kiem phia server (contract GET
+ * /api/orders co tham so). 4 query song song, khong N+1: trang don
+ * (select hep, lay thua 1 dong de biet nextCursor), dem tong theo loc,
+ * dem theo trang thai (loc khong kem status, cho tab), tong hop tien
+ * + so luong mon theo loc. Khong tham so loc thi route van dung
+ * getOrders() toan bo nhu cu de UI hien tai khong vo.
+ */
+export async function getOrdersPage(query: OrdersQuery): Promise<OrdersPageResult> {
+  const prisma = getPrisma();
+  const pageWhere = ordersCursorWhere(query.where, query.cursor);
+  const [rows, total, statusGroups, aggregate, itemAggregate] = await Promise.all([
+    prisma.order.findMany({
+      where: pageWhere as any,
+      select: ORDER_SELECT,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...(query.cursor ? {} : { skip: (query.page - 1) * query.pageSize }),
+      take: query.pageSize + 1,
+    }),
+    prisma.order.count({ where: query.where as any }),
+    prisma.order.groupBy({
+      by: ["status"],
+      where: query.whereWithoutStatus as any,
+      _count: { _all: true },
+    }),
+    prisma.order.aggregate({
+      where: query.where as any,
+      _sum: {
+        subtotal: true,
+        shippingFee: true,
+        discount: true,
+        surcharge: true,
+        transferAmount: true,
+        totalAmount: true,
+        codAmount: true,
+      },
+    }),
+    prisma.orderItem.aggregate({
+      where: { order: query.where as any },
+      _sum: { quantity: true },
+    }),
+  ]);
+  const hasMore = rows.length > query.pageSize;
+  const pageRows = hasMore ? rows.slice(0, query.pageSize) : rows;
+  const last = pageRows[pageRows.length - 1];
+  const countsByStatus: Record<string, number> = {};
+  for (const group of statusGroups as any[]) {
+    countsByStatus[group.status] = group._count?._all ?? 0;
+  }
+  const sums = (aggregate as any)._sum || {};
+  return {
+    orders: pageRows.map((o: any) => toOrder(o)),
+    total,
+    page: query.cursor ? 1 : query.page,
+    pageSize: query.pageSize,
+    totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
+    nextCursor:
+      hasMore && last ? encodeOrdersCursor(new Date(last.createdAt), last.id) : null,
+    countsByStatus,
+    summary: {
+      orderCount: total,
+      subtotal: decimalToNumber(sums.subtotal),
+      shippingFee: decimalToNumber(sums.shippingFee),
+      discount: decimalToNumber(sums.discount),
+      surcharge: decimalToNumber(sums.surcharge),
+      transferAmount: decimalToNumber(sums.transferAmount),
+      totalAmount: decimalToNumber(sums.totalAmount),
+      codAmount: decimalToNumber(sums.codAmount),
+      itemQuantity: (itemAggregate as any)._sum?.quantity ?? 0,
+    },
+  };
+}
+
+// Nhan van don SPX: doc dung cac don can in + san pham cua cac mon
+// trong do (xem spxLabelQueries.ts).
+export type { LabelOrderRow, LabelProductRow } from "./spxLabelQueries";
+export async function getOrdersForLabels(orderIds: string[]) {
+  return queryOrdersForLabels(orderIds, getPrisma() as any);
 }
 
 // Map 1 don JSON sang du lieu ghi DB — dung chung cho saveOrders (ghi
@@ -399,9 +642,9 @@ async function saveOneOrderTx(tx: any, o: Order): Promise<void> {
   });
   // Chi tiet don: xoa het roi tao lai theo danh sach (don gian, don it).
   await tx.orderItem.deleteMany({ where: { orderId: o.id } });
-  for (const it of o.items || []) {
-    await tx.orderItem.create({
-      data: {
+  if ((o.items || []).length > 0) {
+    await tx.orderItem.createMany({
+      data: (o.items || []).map((it) => ({
         id: it.id || undefined,
         orderId: o.id,
         productId: it.productId,
@@ -413,7 +656,7 @@ async function saveOneOrderTx(tx: any, o: Order): Promise<void> {
         discount: it.discount ?? 0,
         totalPrice: it.totalPrice ?? 0,
         weightGrams: it.weightGrams ?? 0,
-      },
+      })),
     });
   }
 }

@@ -56,7 +56,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const pages = (pagesData.data || []).map((p: any) => ({
+    interface ExchangedPage { pageId: string; pageName: string; pageAvatar: string; permanentToken: string; expiresAt: string; }
+    const pages: ExchangedPage[] = (pagesData.data || []).map((p: any) => ({
       pageId: p.id,
       pageName: p.name,
       pageAvatar: p.picture?.data?.url || "",
@@ -85,7 +86,7 @@ export async function POST(req: NextRequest) {
     //   nen khong can tra ve, modal chi hien ten trang + nut Dong.
     const responsePages = pages.map((p) => {
       if (autoSave) {
-        const { permanentToken: _omit, ...rest } = p as any;
+        const { permanentToken: _omit, ...rest } = p;
         return rest;
       }
       return p;

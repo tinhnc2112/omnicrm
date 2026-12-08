@@ -25,12 +25,21 @@ import {
   Plus,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
-import { VIETNAMESE_PHONE_REGEX } from "@/lib/vietnameseAddressParser";
+import { useShallow } from "zustand/react/shallow";
+import { VIETNAMESE_PHONE_REGEX } from "@/lib/phoneHelpers";
 import { CustomerAvatar } from "./CustomerAvatar";
-import { CreateOrderDedicatedModal } from "@/components/modals/CreateOrderDedicatedModal";
-import { OrderPancakeDetailModal } from "@/components/modals/OrderPancakeDetailModal";
+import dynamic from "next/dynamic";
+// Modal nang (keo AddressPicker + JSON dia gioi): chi tai khi mo.
+const CreateOrderDedicatedModal = dynamic(
+  () => import("@/components/modals/CreateOrderDedicatedModal").then((m) => m.CreateOrderDedicatedModal),
+  { ssr: false }
+);
+const OrderPancakeDetailModal = dynamic(
+  () => import("@/components/modals/OrderPancakeDetailModal").then((m) => m.OrderPancakeDetailModal),
+  { ssr: false }
+);
 import { ChatActionDrawer } from "./ChatActionDrawer";
-import { getFacebookProfileOrSearchUrl, isPureNumericPsid } from "@/lib/facebookUrlHelper";
+import { getFacebookProfileOrSearchUrl, safeFacebookUrl } from "@/lib/facebookUrlHelper";
 import { formatMessageTooltip, resolveMessageDate } from "@/lib/messageTime";
 import { MessageAttachment, QuickReply, Order } from "@/types";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
@@ -42,7 +51,8 @@ function getSafeAttachmentUrl(url?: string): string {
   if (
     trimmed.startsWith("https://") ||
     trimmed.startsWith("http://") ||
-    trimmed.startsWith("/uploads/")
+    trimmed.startsWith("/uploads/") ||
+    trimmed.startsWith("/api/upload/")
   ) {
     return trimmed;
   }
@@ -72,15 +82,19 @@ export function ChatMiddleColumn({
   className?: string;
   onBackToList?: () => void;
 }) {
+  // Selector hep: chi hoi thoai dang mo + tin cua no + khach cua no, de
+  // poll hoi thoai khac / go phim khong render lai ca cot chat.
   const {
-    conversations,
+    activeConv,
     selectedConversationId,
-    messages,
-    customers,
+    conversationMessages,
+    activeCustomerRecord,
     tags,
     sendMessage,
+    retrySendMessage,
     fetchConversationMessages,
     toggleTagOnConversation,
+    toggleAiAgent,
     toggleConversationReadStatus,
     toggleMessageReaction,
     quickReplies,
@@ -88,10 +102,43 @@ export function ChatMiddleColumn({
     fetchQuickReplies,
     applyDetectedPhoneToCustomer,
     setActiveRightTab,
-    orders,
-    fetchOrders,
+    ordersById,
+    fetchOrdersPage,
     setSearchQuery,
-  } = useCrmStore();
+    uiError,
+    clearActionError,
+  } = useCrmStore(
+    useShallow((s) => {
+      const conv =
+        s.conversations.find((c) => c.id === s.selectedConversationId) ||
+        s.conversations[0];
+      return {
+        activeConv: conv,
+        selectedConversationId: s.selectedConversationId,
+        conversationMessages: conv ? s.messages[conv.id] : undefined,
+        activeCustomerRecord: conv ? s.customers[conv.customerId] : undefined,
+        tags: s.tags,
+        sendMessage: s.sendMessage,
+        retrySendMessage: s.retrySendMessage,
+        fetchConversationMessages: s.fetchConversationMessages,
+        toggleTagOnConversation: s.toggleTagOnConversation,
+        toggleAiAgent: s.toggleAiAgent,
+        toggleConversationReadStatus: s.toggleConversationReadStatus,
+        toggleMessageReaction: s.toggleMessageReaction,
+        quickReplies: s.quickReplies,
+        isQuickReplyAutoSend: s.isQuickReplyAutoSend,
+        fetchQuickReplies: s.fetchQuickReplies,
+        applyDetectedPhoneToCustomer: s.applyDetectedPhoneToCustomer,
+        setActiveRightTab: s.setActiveRightTab,
+        ordersById: s.ordersById,
+        fetchOrdersPage: s.fetchOrdersPage,
+        setSearchQuery: s.setSearchQuery,
+        uiError: s.uiError,
+        clearActionError: s.clearActionError,
+      };
+    })
+  );
+  const orders = useMemo(() => Object.values(ordersById), [ordersById]);
 
   const [inputContent, setInputContent] = useState("");
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
@@ -131,6 +178,13 @@ export function ChatMiddleColumn({
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3500);
   };
+  // Loi thao tac optimistic (tag/AI/emoji) tu store -> toast ro rang.
+  useEffect(() => {
+    if (!uiError) return;
+    showToast(uiError);
+    clearActionError();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uiError]);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState("");
   const [chatSearchIdx, setChatSearchIdx] = useState(0);
@@ -168,14 +222,12 @@ export function ChatMiddleColumn({
     );
   }, [quickReplies, cleanQuery]);
 
-  const activeConv =
-    conversations.find((c) => c.id === selectedConversationId) || conversations[0];
   // Hoi thoai binh luan (1 hoi thoai / 1 bai viet) — khung chat hien khoi
   // nguon bai viet/video va tat o gui tin (tra loi binh luan chua ho tro).
   const isComment = activeConv?.kind === "comment";
   const sourceTypeLabel = activeConv?.adInfo?.type === "video" ? "Video" : "Bài viết";
   const activeCustomer = activeConv
-    ? customers[activeConv.customerId] || {
+    ? activeCustomerRecord || {
         id: activeConv.customerId,
         name: activeConv.customerName || "Khách Hàng Facebook",
         phone: activeConv.customerPhone || "",
@@ -193,18 +245,18 @@ export function ChatMiddleColumn({
         isBlacklisted: false,
       }
     : null;
-  const conversationMessages = activeConv ? messages[activeConv.id] || [] : [];
+  const conversationMessagesList = conversationMessages || [];
   // Tin template SPX ma Meta khong tra noi dung chi con chu chung
   // "Tin nhắn Facebook". Khi da co su kien he thong SPX cung moc
   // (lech toi da 30 phut) thi an ban generic trong timeline de tranh
   // trung/lam roi; ban ghi goc van giu nguyen trong kho.
-  const spxEventTimes = conversationMessages
+  const spxEventTimes = conversationMessagesList
     .filter(
       (m) => m.senderType === "SYSTEM" && String(m.id).startsWith("spx_event_")
     )
     .map((m) => new Date(m.createdAt || 0).getTime())
     .filter((t) => Number.isFinite(t) && t > 0);
-  const sortedConversationMessages = [...conversationMessages].sort(
+  const sortedConversationMessages = [...conversationMessagesList].sort(
     (a, b) =>
       new Date(a.createdAt || 0).getTime() -
       new Date(b.createdAt || 0).getTime()
@@ -285,8 +337,11 @@ export function ChatMiddleColumn({
     // Tai lai orders ngay truoc khi mo modal: don tu tao co the vua sinh
     // phia server sau khi danh sach tren may da cu. Neu van sot, server
     // tu cap nhat don NEW khi modal luu thay vi tao trung.
-    await fetchOrders();
-    const freshCustomerOrders = (useCrmStore.getState().orders || [])
+    await fetchOrdersPage(
+      { page: 1, pageSize: 50, q: activeCustomer?.phone || activeCustomer?.name },
+      { mergeOnly: true }
+    );
+    const freshCustomerOrders = Object.values(useCrmStore.getState().ordersById)
       .filter((o) => {
         if (activeCustomer?.id && o.customerId === activeCustomer.id) return true;
         const phone = normPhone(activeCustomer?.phone);
@@ -309,8 +364,12 @@ export function ChatMiddleColumn({
     if (!isActionDrawerOpen) return;
     ordersFetchedRef.current = true;
     setOrdersLoading(true);
-    fetchOrders().finally(() => setOrdersLoading(false));
-  }, [isActionDrawerOpen, fetchOrders]);
+    fetchOrdersPage(
+      { page: 1, pageSize: 50, q: activeCustomer?.phone || activeCustomer?.name },
+      { mergeOnly: true }
+    ).finally(() => setOrdersLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActionDrawerOpen, fetchOrdersPage]);
 
   // Tim kiem trong hoi thoai (menu hanh dong > Tim kiem): loc tin chua
   // tu khoa, nut len/xuong nhay toi tung ket qua + to sang bong bong.
@@ -318,9 +377,9 @@ export function ChatMiddleColumn({
   const chatSearchMatches = useMemo(
     () =>
       chatSearchQ
-        ? conversationMessages.filter((m) => (m.content || "").toLowerCase().includes(chatSearchQ))
+        ? conversationMessagesList.filter((m) => (m.content || "").toLowerCase().includes(chatSearchQ))
         : [],
-    [conversationMessages, chatSearchQ]
+    [conversationMessagesList, chatSearchQ]
   );
   const activeSearchMsg =
     chatSearchMatches.length > 0
@@ -338,13 +397,13 @@ export function ChatMiddleColumn({
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [conversationMessages.length, selectedConversationId]);
+  }, [conversationMessagesList.length, selectedConversationId]);
 
   // Luoi an toan: neu hoi thoai dang mo chua co tin (vd duoc chon bang
   // duong khac ngoai bam danh sach), tai tin cua no. Ham trong store tu
   // chong goi trung lap / goi lai khi da co tin.
   useEffect(() => {
-    if (activeConv && (messages[activeConv.id]?.length || 0) === 0) {
+    if (activeConv && conversationMessagesList.length === 0) {
       void fetchConversationMessages(activeConv.id);
     }
     // Chi chay khi doi hoi thoai dang mo (khong chay lai khi tin ve).
@@ -812,7 +871,7 @@ export function ChatMiddleColumn({
             </p>
           </div>
           <a
-            href={activeConv.adInfo.url}
+            href={safeFacebookUrl(activeConv.adInfo.url) || undefined}
             target="_blank"
             rel="noopener noreferrer"
             className="shrink-0 flex items-center gap-1 text-xs font-medium text-[#0071E3] hover:underline cursor-pointer"
@@ -893,7 +952,7 @@ export function ChatMiddleColumn({
                       </span>
                     </div>
                     <a
-                      href={commentNoticeUrl}
+                      href={safeFacebookUrl(commentNoticeUrl) || undefined}
                       target="_blank"
                       rel="noopener noreferrer"
                       title={commentNoticeUrl}
@@ -1093,7 +1152,7 @@ export function ChatMiddleColumn({
                           isAgent
                             ? "bg-[#0071E3] text-white rounded-[20px] rounded-br-xs font-normal"
                             : "bg-[#F5F5F7] max-md:bg-white text-[#1D1D1F] rounded-[20px] rounded-bl-xs font-normal"
-                        } ${activeSearchMsg?.id === msg.id ? " ring-2 ring-[#0071E3]" : ""}`}
+                        } ${activeSearchMsg?.id === msg.id ? " ring-2 ring-[#0071E3]" : ""} ${msg.sendStatus === "sending" ? "opacity-70" : ""} ${msg.sendStatus === "failed" ? "ring-1 ring-rose-400" : ""}`}
                       >
                         {renderMessageContent(msg.content, isAgent)}
                       </div>
@@ -1125,6 +1184,24 @@ export function ChatMiddleColumn({
                     </div>
                   )}
 
+                  {msg.sendStatus === "sending" && (
+                    <div className="flex items-center gap-1 mt-1 px-1 text-[11px] text-[#86868B]" role="status">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>Đang gửi…</span>
+                    </div>
+                  )}
+                  {msg.sendStatus === "failed" && (
+                    <div className="flex items-center gap-2 mt-1 px-1 text-[11px] text-rose-600" role="alert">
+                      <span>Gửi lỗi{msg.sendError ? `: ${msg.sendError}` : ""}</span>
+                      <button
+                        type="button"
+                        onClick={() => retrySendMessage(activeConv.id, msg.id)}
+                        className="font-medium underline underline-offset-2 cursor-pointer hover:text-rose-700"
+                      >
+                        Thử lại
+                      </button>
+                    </div>
+                  )}
                   {(isLastMessage || msg.id === seenAgentMessageId) && (
                     <div className="flex items-center space-x-1 mt-1 px-1 text-[10px] text-[#86868B] tabular-nums">
                       {isLastMessage && <span>{msg.timestamp}</span>}
@@ -1159,6 +1236,8 @@ export function ChatMiddleColumn({
           return (
             <button
               key={tag.id}
+              type="button"
+              aria-pressed={!!isActive}
               onClick={() => toggleTagOnConversation(activeConv.id, tag.id)}
               className={`px-3 py-2 rounded-md text-sm font-medium active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shrink-0 border ${
                 isActive
@@ -1170,6 +1249,19 @@ export function ChatMiddleColumn({
             </button>
           );
         })}
+        <button
+          type="button"
+          aria-pressed={!!activeConv.isAiActive}
+          onClick={() => toggleAiAgent(activeConv.id)}
+          title="Bật/tắt AI trả lời tự động cho hội thoại này"
+          className={`ml-auto px-3 py-2 rounded-md text-sm font-medium active:scale-[0.98] transition-all cursor-pointer shrink-0 border ${
+            activeConv.isAiActive
+              ? "bg-[#0071E3] text-white border-[#0071E3]"
+              : "bg-[#F5F5F7] hover:bg-zinc-200/70 text-[#424245] border-transparent"
+          }`}
+        >
+          AI {activeConv.isAiActive ? "bật" : "tắt"}
+        </button>
       </div>
 
       {/* Staged attachments preview bar */}
@@ -1218,7 +1310,7 @@ export function ChatMiddleColumn({
           </p>
           {activeConv.adInfo?.url && (
             <a
-              href={activeConv.adInfo.url}
+              href={safeFacebookUrl(activeConv.adInfo.url) || undefined}
               target="_blank"
               rel="noopener noreferrer"
               className="shrink-0 flex items-center gap-1 h-9 px-3.5 text-sm font-medium text-white bg-[#0071E3] hover:bg-[#0077ED] rounded-full cursor-pointer transition-all active:scale-[0.98]"
@@ -1347,6 +1439,7 @@ export function ChatMiddleColumn({
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
+            aria-label="Nhập tin nhắn"
             placeholder="Nhập tin nhắn (Gõ '/' để chọn mẫu nhanh)..."
             className="flex-1 min-h-11 px-3.5 py-2.5 text-sm border border-[#D2D2D7] rounded-[18px] max-md:rounded-full bg-[#F5F5F7] focus:bg-white focus:outline-hidden focus:border-zinc-400 text-[#1D1D1F] placeholder-zinc-400 resize-none leading-normal transition-all"
           />
@@ -1375,6 +1468,8 @@ export function ChatMiddleColumn({
           {/* Nut gui tin nhan — mobile chi hien khi co noi dung/tep dinh
               kem (kieu Pancake: o nhap trong thi khong co nut gui). */}
           <button
+            type="button"
+            aria-label="Gửi tin nhắn"
             onClick={handleSend}
             className={`w-11 h-11 md:w-9 md:h-9 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white rounded-full items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shrink-0 shadow-none mb-0.5 ${inputContent.trim() || pendingAttachments.length > 0 ? "flex" : "hidden md:flex"}`}
             title="Gửi tin nhắn (Enter)"
@@ -1432,7 +1527,7 @@ export function ChatMiddleColumn({
       )}
       {/* Toast nhe thay alert() */}
       {toast && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[70] bg-[#1D1D1F] text-white text-sm px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap max-w-[92vw] truncate">
+        <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[70] bg-[#1D1D1F] text-white text-sm px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap max-w-[92vw] truncate">
           {toast}
         </div>
       )}

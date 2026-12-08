@@ -28,14 +28,21 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 //   dang van chuyen, tu xac thuc bang CRON_SECRET trong route
 //   (xem src/app/api/cron/spx-tracking-refresh/route.ts)
 // Tat ca page va route API con lai deu doi phien dang nhap hop le.
-const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/spx-tracking-refresh"]);
+// The two diagnostic crons (find-customer, spx-tracking-health) are in
+// this set too: middleware lets them through ONLY so the route can
+// authenticate CRON_SECRET itself (fail-closed in cronAuth); no data is
+// public without that secret. Upload downloads are token-gated in-route
+// (Meta fetches them without a browser cookie).
+const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
 // Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
 // trinh duyet): webhook Facebook (chu ky HMAC) va Zalo incoming (secret
 // cua sidecar). Moi route /api/* con lai, ke ca /api/auth/* (dang nhap/
 // dang xuat), deu phai qua kiem tra Origin/Referer.
-const CSRF_EXEMPT = new Set(["/api/webhooks/facebook", "/api/zalo/incoming"]);
+// Cron routes authenticate with CRON_SECRET, not the browser cookie, so
+// CSRF origin checks do not apply to them either.
+const CSRF_EXEMPT = new Set(["/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh"]);
 const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 // Chuan hoa host de so sanh origin: 127.0.0.1 / ::1 / localhost la cung
@@ -80,9 +87,14 @@ export async function middleware(req: NextRequest) {
       );
     }
   }
-  if (PUBLIC_EXACT.has(pathname) || PUBLIC_PREFIX.some((p) => pathname.startsWith(p))) {
+  if (
+    PUBLIC_EXACT.has(pathname) ||
+    PUBLIC_PREFIX.some((p) => pathname.startsWith(p)) ||
+    (req.method === "GET" && /^\/api\/upload\/[0-9a-f-]{36}$/i.test(pathname))
+  ) {
     return NextResponse.next();
   }
+  const startedAt = performance.now();
   const session = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);
   if (!session) {
     if (pathname.startsWith("/api/")) {
@@ -92,11 +104,20 @@ export async function middleware(req: NextRequest) {
     url.pathname = "/login";
     return NextResponse.redirect(url);
   }
-  return NextResponse.next();
+  const res = NextResponse.next();
+  res.headers.set(
+    "Server-Timing",
+    `middleware;dur=${(performance.now() - startedAt).toFixed(1)}`
+  );
+  return res;
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|carriers/).*)"],
+  // Skip static assets entirely (no session check for files that carry
+  // no user data); everything else, including all /api/*, is checked.
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|manifest.webmanifest|carriers/).*)",
+  ],
 };
 
 

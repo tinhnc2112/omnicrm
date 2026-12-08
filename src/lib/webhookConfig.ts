@@ -38,12 +38,41 @@ export interface FbWebhookConfig {
 const WORKER_URL_DEFAULT =
   "https://giavikinhmon-fb-webhook.tinhnc1.workers.dev";
 
-async function getAppConfigMap(): Promise<Record<string, string>> {
+const CONFIG_KEYS = [
+  "verify_token", "public_domain", "default_page_id", "fb_worker_url",
+  "fb_worker_pull_secret", "fb_worker_last_pulled_at", "app_secret",
+];
+
+async function getAppConfigMap(
+  keys: string[] = CONFIG_KEYS
+): Promise<Record<string, string>> {
   const prisma = getPrisma();
-  const rows = await prisma.appConfig.findMany();
+  const rows = await prisma.appConfig.findMany({
+    where: { key: { in: keys } },
+    select: { key: true, value: true },
+  });
   const map: Record<string, string> = {};
   for (const r of rows) map[r.key] = r.value;
   return map;
+}
+
+/** Read several AppConfig keys in one query (poll gate timestamps etc.). */
+export async function getAppConfigValues(
+  keys: string[]
+): Promise<Record<string, string>> {
+  return getAppConfigMap(keys);
+}
+
+// Short in-process cache: poll (5s) and send both need config+channels
+// on every request; without this each paid 2 Neon queries. 5s TTL with
+// explicit invalidation on every write through this module; other
+// instances converge within the TTL.
+const CONFIG_CACHE_TTL_MS = 5000;
+let configCache: { value: FbWebhookConfig; expiresAt: number } | null = null;
+let configInFlight: Promise<FbWebhookConfig> | null = null;
+
+export function invalidateFbConfigCache(): void {
+  configCache = null;
 }
 
 async function setAppConfig(key: string, value: string): Promise<void> {
@@ -55,7 +84,17 @@ async function setAppConfig(key: string, value: string): Promise<void> {
   });
 }
 
-function toConnectedPage(row: any): ConnectedPageConfig {
+interface ChannelRow {
+  externalId: string;
+  name: string;
+  accessToken: string | null;
+  avatar: string | null;
+  createdAt: Date | string | null;
+  isConnected: boolean;
+  defaultWarehouseId: string | null;
+}
+
+function toConnectedPage(row: ChannelRow): ConnectedPageConfig {
   return {
     pageId: row.externalId,
     pageName: row.name,
@@ -70,6 +109,20 @@ function toConnectedPage(row: any): ConnectedPageConfig {
 }
 
 export async function getFbWebhookConfig(): Promise<FbWebhookConfig> {
+  if (configCache && configCache.expiresAt > Date.now()) return configCache.value;
+  if (configInFlight) return configInFlight;
+  configInFlight = loadFbWebhookConfig()
+    .then((value) => {
+      configCache = { value, expiresAt: Date.now() + CONFIG_CACHE_TTL_MS };
+      return value;
+    })
+    .finally(() => {
+      configInFlight = null;
+    });
+  return configInFlight;
+}
+
+async function loadFbWebhookConfig(): Promise<FbWebhookConfig> {
   const prisma = getPrisma();
   const [cfg, pages] = await Promise.all([
     getAppConfigMap(),
@@ -78,7 +131,7 @@ export async function getFbWebhookConfig(): Promise<FbWebhookConfig> {
       orderBy: { createdAt: "asc" },
     }),
   ]);
-  const connectedPages = pages.map(toConnectedPage);
+  const connectedPages: ConnectedPageConfig[] = pages.map(toConnectedPage);
   const defaultPageId = cfg.default_page_id || connectedPages[0]?.pageId || "";
   const def = connectedPages.find((p) => p.pageId === defaultPageId) || connectedPages[0];
 
@@ -115,27 +168,23 @@ export async function saveFbWebhookConfig(
 ): Promise<FbWebhookConfig> {
   const prisma = getPrisma();
   // Khong ghi de gia tri da luu bang undefined: o nhap de trong nghia la giu nguyen.
-  if (config.verifyToken !== undefined) {
-    await setAppConfig("verify_token", config.verifyToken);
-  }
-  if (config.publicDomain !== undefined) {
-    await setAppConfig("public_domain", config.publicDomain);
-  }
-  if (config.fbWorkerUrl !== undefined) {
-    await setAppConfig("fb_worker_url", config.fbWorkerUrl);
-  }
-  if (config.fbWorkerPullSecret !== undefined) {
-    await setAppConfig("fb_worker_pull_secret", config.fbWorkerPullSecret);
-  }
+  const writes: Array<[string, string]> = [];
+  if (config.verifyToken !== undefined) writes.push(["verify_token", config.verifyToken]);
+  if (config.publicDomain !== undefined) writes.push(["public_domain", config.publicDomain]);
+  if (config.fbWorkerUrl !== undefined) writes.push(["fb_worker_url", config.fbWorkerUrl]);
+  if (config.fbWorkerPullSecret !== undefined) writes.push(["fb_worker_pull_secret", config.fbWorkerPullSecret]);
   if (config.fbWorkerLastPulledAt !== undefined) {
-    await setAppConfig(
-      "fb_worker_last_pulled_at",
-      String(config.fbWorkerLastPulledAt)
+    writes.push(["fb_worker_last_pulled_at", String(config.fbWorkerLastPulledAt)]);
+  }
+  if (config.appSecret !== undefined) writes.push(["app_secret", String(config.appSecret)]);
+  if (writes.length > 0) {
+    await prisma.$transaction(
+      writes.map(([key, value]) =>
+        prisma.appConfig.upsert({ where: { key }, create: { key, value }, update: { value } })
+      )
     );
   }
-  if ((config as any).appSecret !== undefined) {
-    await setAppConfig("app_secret", String((config as any).appSecret));
-  }
+  invalidateFbConfigCache();
   if (Array.isArray(config.connectedPages)) {
     for (const p of config.connectedPages) {
       await upsertPageChannel(p);
@@ -151,11 +200,12 @@ export async function saveFbWebhookConfig(
       isActive: true,
     };
     await upsertPageChannel(page);
-    const cfg = await getAppConfigMap();
+    const cfg = await getAppConfigMap(["default_page_id"]);
     if (!cfg.default_page_id) {
       await setAppConfig("default_page_id", config.pageId);
     }
   }
+  invalidateFbConfigCache();
   return getFbWebhookConfig();
 }
 
@@ -188,18 +238,16 @@ async function upsertPageChannel(page: ConnectedPageConfig): Promise<void> {
 }
 
 export async function getAllConnectedPages(): Promise<ConnectedPageConfig[]> {
-  const prisma = getPrisma();
-  const rows = await prisma.channel.findMany({
-    where: { type: "FACEBOOK_PAGE" },
-    orderBy: { createdAt: "asc" },
-  });
-  return rows.map(toConnectedPage);
+  // Reuse the cached config load (same channel query) instead of paying
+  // a second Neon round-trip per caller.
+  const config = await getFbWebhookConfig();
+  return config.connectedPages || [];
 }
 
 // Ban cong khai cua danh sach trang: chi du de giao dien hien thi,
 // KHONG bao gio dua Page Access Token ra ngoai qua API.
-export async function publicConnectedPages() {
-  const pages = await getAllConnectedPages();
+export async function publicConnectedPages(pages?: ConnectedPageConfig[]) {
+  pages = pages || (await getAllConnectedPages());
   return pages.map((p) => ({
     pageId: p.pageId,
     pageName: p.pageName,
@@ -213,10 +261,12 @@ export async function addOrUpdateConnectedPage(
   page: ConnectedPageConfig
 ): Promise<ConnectedPageConfig[]> {
   await upsertPageChannel(page);
-  const cfg = await getAppConfigMap();
+  invalidateFbConfigCache();
+  const cfg = await getAppConfigMap(["default_page_id"]);
   const pages = await getAllConnectedPages();
   if (pages.length === 1 || !cfg.default_page_id) {
     await setAppConfig("default_page_id", page.pageId);
+    invalidateFbConfigCache();
   }
   return pages;
 }
@@ -231,11 +281,13 @@ export async function removeConnectedPage(
     where: { type: "FACEBOOK_PAGE", externalId: pageId },
     data: { isConnected: false },
   });
-  const cfg = await getAppConfigMap();
+  invalidateFbConfigCache();
+  const cfg = await getAppConfigMap(["default_page_id"]);
   if (cfg.default_page_id === pageId) {
     const pages = await getAllConnectedPages();
     const next = pages.find((p) => p.isActive);
     await setAppConfig("default_page_id", next?.pageId || "");
+    invalidateFbConfigCache();
   }
   return getAllConnectedPages();
 }
@@ -249,5 +301,6 @@ export async function toggleConnectedPage(
     where: { type: "FACEBOOK_PAGE", externalId: pageId },
     data: { isConnected: isActive },
   });
+  invalidateFbConfigCache();
   return getAllConnectedPages();
 }

@@ -72,6 +72,13 @@ export interface Message {
   createdAt?: string;
   attachments?: MessageAttachment[];
   reactions?: Array<{ emoji: string; count: number; users: string[] }>;
+  // Trang thai gui cua tin optimistic (chi tin Sale vua gui trong phien):
+  // sending = dang gui, failed = gui loi (giu noi dung + nut thu lai),
+  // sent/undefined = da co tren server.
+  sendStatus?: "sending" | "sent" | "failed";
+  sendError?: string;
+  // Giu semantics Message Tag khi thu lai tin gui loi.
+  sendAsOrderUpdate?: boolean;
   detectedPhones?: string[];
   detectedAddress?: {
     original: string;

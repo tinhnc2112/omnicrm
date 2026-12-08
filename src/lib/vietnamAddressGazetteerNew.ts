@@ -42,11 +42,11 @@ interface NewUnit {
 }
 
 const provinces: NewUnit[] = (
-  newData as { p: Array<[number, string]> }
+  newData as unknown as { p: Array<[number, string]> }
 ).p.map(([code, name]) => ({ code, parent: 0, name, bare: bareOfName(name) }));
 
 const wards: NewUnit[] = (
-  newData as { w: Array<[number, number, string]> }
+  newData as unknown as { w: Array<[number, number, string]> }
 ).w.map(([code, parent, name]) => ({ code, parent, name, bare: bareOfName(name) }));
 
 const wardsByProvince = new Map<number, NewUnit[]>();

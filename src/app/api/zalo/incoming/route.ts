@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { handleIncomingZaloMessage } from "@/lib/zaloStore";
+import { timingSafeEqualText } from "@/lib/securityUtils";
 
 // Sidecar va app cung chay tren may anh. Khoa nam trong file ma chi 2
 // ben doc duoc; tuyet doi khong gui khoa nay qua chat.
@@ -17,7 +18,7 @@ export async function POST(req: NextRequest) {
   try {
     const secret = getSidecarSecret();
     const provided = req.headers.get("x-zalo-sidecar-secret");
-    if (!secret || !provided || provided !== secret) {
+    if (!secret || !provided || !timingSafeEqualText(provided, secret)) {
       return NextResponse.json({ error: "Sai khoa sidecar" }, { status: 401 });
     }
 

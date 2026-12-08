@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Scale, CheckCircle2, Clock3, Truck, Ban } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import type { Order } from "@/types";
 
 const formatVND = (n?: number) => `${(n ?? 0).toLocaleString("vi-VN")}đ`;
@@ -59,7 +60,10 @@ function inRange(iso: string, range: RangeKey): boolean {
 }
 
 export default function ReportsPage() {
-  const { orders, updateOrderInfo } = useCrmStore();
+  const { orders, updateOrderInfo, fetchOrders } = useCrmStore(
+    useShallow((s) => ({ orders: s.orders, updateOrderInfo: s.updateOrderInfo, fetchOrders: s.fetchOrders }))
+  );
+  useEffect(() => { void fetchOrders(); }, [fetchOrders]);
   const [range, setRange] = useState<RangeKey>("ALL");
   const [tab, setTab] = useState<"ALL" | "PENDING" | "DONE">("ALL");
   const [query, setQuery] = useState("");

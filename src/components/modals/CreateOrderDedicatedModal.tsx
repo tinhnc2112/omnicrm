@@ -23,6 +23,7 @@ import {
   Store,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
+import { useShallow } from "zustand/react/shallow";
 import {
   AddressPicker,
   AddressCandidateList,
@@ -33,11 +34,11 @@ import {
   hasAddressPickerValue,
   type AddressPickerValue,
 } from "@/components/orders/AddressPicker";
+import { extractAddressCandidates } from "@/lib/addressCandidates";
 import {
-  extractAddressCandidates,
   formatAddressCandidateTime,
   type AddressCandidate,
-} from "@/lib/addressCandidates";
+} from "@/lib/addressCandidateTypes";
 import { CarrierProvider, Customer, Order, OrderItem, ProductVariant } from "@/types";
 import { HoverDropdownMenu } from "@/components/ui/hover-dropdown-menu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -63,28 +64,11 @@ export function CreateOrderDedicatedModal({
   customer,
   conversationId,
 }: CreateOrderDedicatedModalProps) {
-  const {
-    products,
-    warehouses,
-    channels,
-    submitCreateOrder,
-    draftOrder,
-    setDraftField,
-    addOrderItem,
-    updateOrderItemQty,
-    updateOrderItemPrice,
-    removeOrderItem,
-    customers,
-    conversations,
-    selectedConversationId,
-    messages,
-    orders,
-    fetchConversationMessages,
-    fetchOrders,
-    fetchProducts,
-    fetchWarehouses,
-  } = useCrmStore();
+  const { products, warehouses, channels, submitCreateOrder, draftOrder, setDraftField, addOrderItem, updateOrderItemQty, updateOrderItemPrice, removeOrderItem, customers, conversations, selectedConversationId, messages, ordersById, fetchConversationMessages, fetchOrdersPage, fetchProducts, fetchWarehouses } = useCrmStore(
+    useShallow((s) => ({ products: s.products, warehouses: s.warehouses, channels: s.channels, submitCreateOrder: s.submitCreateOrder, draftOrder: s.draftOrder, setDraftField: s.setDraftField, addOrderItem: s.addOrderItem, updateOrderItemQty: s.updateOrderItemQty, updateOrderItemPrice: s.updateOrderItemPrice, removeOrderItem: s.removeOrderItem, customers: s.customers, conversations: s.conversations, selectedConversationId: s.selectedConversationId, messages: s.messages, ordersById: s.ordersById, fetchConversationMessages: s.fetchConversationMessages, fetchOrdersPage: s.fetchOrdersPage, fetchProducts: s.fetchProducts, fetchWarehouses: s.fetchWarehouses }))
+  );
 
+  const orders = useMemo(() => Object.values(ordersById), [ordersById]);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   // Dia chi giao hang: 1 gia tri picker (che do dia gioi + tinh/
@@ -233,7 +217,10 @@ export function CreateOrderDedicatedModal({
       setAddrCandidateId("");
     }
     if (activeConversation?.id) void fetchConversationMessages(activeConversation.id);
-    void fetchOrders();
+    void fetchOrdersPage(
+        { page: 1, pageSize: 50, q: customer?.phone || customer?.name },
+        { mergeOnly: true }
+      );
     // Chỉ khởi tạo khi mở modal/đổi khách-hội thoại; dữ liệu tải chậm
     // được effect dưới bổ sung mà không ghi đè phần đã sửa tay.
     // eslint-disable-next-line react-hooks/exhaustive-deps
