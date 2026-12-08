@@ -8,6 +8,25 @@ export interface MetaSendResponse {
   message_id: string;
 }
 
+export class MetaApiError extends Error {
+  metaCode?: number;
+  metaSubcode?: number;
+  constructor(message: string, metaCode?: number, metaSubcode?: number) {
+    super(message);
+    this.name = "MetaApiError";
+    this.metaCode = metaCode;
+    this.metaSubcode = metaSubcode;
+  }
+}
+
+function throwMetaError(data: any, fallback: string): never {
+  throw new MetaApiError(
+    data?.error?.message || fallback,
+    data?.error?.code,
+    data?.error?.error_subcode
+  );
+}
+
 export interface MetaPageProfile {
   id: string;
   name: string;
@@ -47,7 +66,7 @@ export class MetaFacebookClient {
 
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.error?.message || "Lỗi gửi tin nhắn qua Meta Graph API");
+      throwMetaError(data, "Lỗi gửi tin nhắn qua Meta Graph API");
     }
 
     return data;
@@ -84,7 +103,7 @@ export class MetaFacebookClient {
 
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.error?.message || "Lỗi gửi tin cập nhật đơn hàng qua Meta Graph API");
+      throwMetaError(data, "Lỗi gửi tin cập nhật đơn hàng qua Meta Graph API");
     }
 
     return data;
@@ -123,7 +142,7 @@ export class MetaFacebookClient {
 
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.error?.message || "Lỗi gửi file đính kèm qua Meta Graph API");
+      throwMetaError(data, "Lỗi gửi file đính kèm qua Meta Graph API");
     }
 
     return data;
@@ -140,7 +159,7 @@ export class MetaFacebookClient {
    * / app không phải mặc định) — route gửi sẽ báo rõ để đổi trong
    * Cài đặt Trang thay vì cố gửi (sẽ lỗi #10 "another app is
    * controlling this thread").
-   * POST https://graph.facebook.com/v21.0/{page_id}/thread_controls?access_token=...
+   * POST https://graph.facebook.com/v21.0/{page_id}/take_thread_control?access_token=...
    * body: { recipient: { id: <PSID> }, metadata: "omnicrm-take-control" }
    */
   async takeThreadControl(
@@ -148,7 +167,7 @@ export class MetaFacebookClient {
     pageAccessToken: string,
     recipientPsid: string
   ): Promise<any> {
-    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/thread_controls?access_token=${pageAccessToken}`;
+    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/take_thread_control?access_token=${pageAccessToken}`;
 
     const res = await fetch(url, {
       method: "POST",
@@ -163,10 +182,7 @@ export class MetaFacebookClient {
     if (!res.ok) {
       // Giữ lại mã lỗi Meta (code / error_subcode) để route gửi phân biệt
       // trường hợp 2018464 (chưa phải ứng dụng mặc định) với lỗi khác.
-      const err: any = new Error(data.error?.message || "Không lấy được quyền điều khiển đoạn chat");
-      err.metaCode = data.error?.code;
-      err.metaSubcode = data.error?.error_subcode;
-      throw err;
+      throwMetaError(data, "Không lấy được quyền điều khiển đoạn chat");
     }
 
     return data;
