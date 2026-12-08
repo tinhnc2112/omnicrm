@@ -1139,7 +1139,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     if (conversationId.startsWith("fb_conv_")) {
       const currentConv = get().conversations.find((c) => c.id === conversationId);
       const cust = currentConv ? get().customers[currentConv.customerId] : null;
-      const recipientPsid = cust?.fbUserPsid || conversationId.replace("fb_conv_", "");
+      const convParts = conversationId.replace("fb_conv_", "").split("_");
+      const recipientPsid = cust?.fbUserPsid || convParts[convParts.length - 1];
 
       if (recipientPsid) {
         fetch("/api/facebook/send", {
