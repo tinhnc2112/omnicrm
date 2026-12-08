@@ -13,8 +13,11 @@
  *     (Tin trong 48 gio ma xu ly tre — do dong bo loi, pool het, cold
  *     start — van duoc tao don; luoi an toan quet lai o cuoi file se
  *     bat not neu hook bo sot.)
- *  2. Chi tao khi khach CHUA co don dang mo. Don da dong la CANCELLED /
- *     RETURNED / DELIVERED — khach co don dong roi van duoc tao don moi.
+ *  2. Chi tao khi khach CHUA co don dang mo va tin SDT nay chua tung
+ *     sinh don. Don da dong (CANCELLED / RETURNED / DELIVERED) duoc tao
+ *     lai chi khi khach gui SDT trong mot tin MOI sau don cu; quet lai
+ *     tin cu da tao don roi thi khong duoc sinh them don NEW trong
+ *     (vu Pham Hang 08/12: don giao xong, reconcile tao lai don trong).
  *     Kiem tra theo ca customerId va theo SDT (da chuan hoa) de khach
  *     nhan tu 2 Trang/kênh khac nhau cung khong bi tao 2 don.
  *
@@ -61,7 +64,7 @@ export interface AutoOrderResult {
   orderId?: string;
   orderCode?: string;
   phone?: string;
-  /** Ly do khi khong tao: old-message | invalid-phone | has-open-order | no-channel | no-warehouse | invalid-time | error */
+  /** Ly do khi khong tao: old-message | invalid-phone | has-open-order | phone-message-already-handled | phone-message-already-shipped | no-channel | no-warehouse | invalid-time | error */
   reason?: string;
   existingOrderCode?: string;
 }
@@ -96,26 +99,70 @@ export async function maybeCreateOrderFromPhone(
       // day doc toan bo don dang mo roi loc trong bo nho). Doi chieu
       // lai bang SDT chuan hoa o duoi de loai ung vien endsWith gia.
       const dupWhere = duplicateOrderWhere(input.customerId, phone);
-      const openOrders = dupWhere
+      const candidateOrders = dupWhere
         ? await tx.order.findMany({
-            where: {
-              status: { notIn: [...AUTO_ORDER_CLOSED_STATUSES] },
-              ...dupWhere,
+            where: dupWhere,
+            select: {
+              id: true,
+              code: true,
+              status: true,
+              customerId: true,
+              customerPhone: true,
+              createdAt: true,
             },
-            select: { id: true, code: true, customerId: true, customerPhone: true },
+            orderBy: { createdAt: "desc" },
           })
         : [];
-      const clash = openOrders.find(
+      const sameCustomerOrders = candidateOrders.filter(
         (o: any) =>
           o.customerId === input.customerId ||
           (o.customerPhone ? normalizeVietnamesePhone(o.customerPhone) === phone : false)
       );
-      if (clash) {
+      const openClash = sameCustomerOrders.find(
+        (o: any) => !AUTO_ORDER_CLOSED_STATUSES.includes(o.status)
+      );
+      if (openClash) {
         return {
           created: false,
           reason: "has-open-order",
-          existingOrderCode: clash.code,
+          existingOrderCode: openClash.code,
         } as AutoOrderResult;
+      }
+
+      // Tin SDT nay da tung sinh don (ke ca don da giao/huy/hoan) thi
+      // reconcile khong duoc tao lai don trong. Chi tin SDT moi gui SAU
+      // don cu moi la nhu cau mua lai va duoc tao don moi. Dung sai 5
+      // phut cho lech dong ho/gio don tu tao bang gio tin nhan.
+      const handledClash = sameCustomerOrders.find(
+        (o: any) => new Date(o.createdAt).getTime() >= msgMs - 5 * 60 * 1000
+      );
+      if (handledClash) {
+        return {
+          created: false,
+          reason: "phone-message-already-handled",
+          existingOrderCode: handledClash.code,
+        } as AutoOrderResult;
+      }
+
+      // Don goc co the da bi xoa khoi DB nhung the SPX trong hoi thoai
+      // van con. Neu da co moc van chuyen sau tin SDT thi tin nay chac
+      // chan da duoc xu ly/gui hang, khong sinh lai don NEW.
+      if (input.conversationId) {
+        const shippedEvent = await tx.message.findFirst({
+          where: {
+            conversationId: input.conversationId,
+            senderType: "SYSTEM",
+            id: { startsWith: "spx_event_" },
+            createdAt: { gte: new Date(msgMs - 5 * 60 * 1000) },
+          },
+          select: { id: true },
+        });
+        if (shippedEvent) {
+          return {
+            created: false,
+            reason: "phone-message-already-shipped",
+          } as AutoOrderResult;
+        }
       }
 
       let channelRow = null as any;
