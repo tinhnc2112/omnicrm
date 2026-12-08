@@ -68,6 +68,7 @@ export default function ProductsPage() {
     createProduct,
     deleteProduct,
     createWarehouse,
+    updateWarehouse,
     deleteWarehouse,
     fetchProducts,
   } = useCrmStore();
@@ -155,13 +156,20 @@ export default function ProductsPage() {
 
   // Warehouse Modal State
   const [isWarehouseModalOpen, setIsWarehouseModalOpen] = useState(false);
+  const [editingWarehouseId, setEditingWarehouseId] = useState<string | null>(null);
   const [whForm, setWhForm] = useState({
     name: "",
     code: "",
     address: "",
+    province: "",
+    district: "",
+    ward: "",
     phone: "",
     isDefault: false,
+    isActive: true,
   });
+  const [whSaving, setWhSaving] = useState(false);
+  const [whError, setWhError] = useState("");
 
   const [notification, setNotification] = useState<string | null>(null);
 
@@ -334,7 +342,7 @@ export default function ProductsPage() {
         barcode: form.barcode.trim(),
         category: form.category || "Gia vị sấy lạnh",
         tags: form.tags,
-        warehouseId: targetWarehouse?.id || "wh_default",
+        warehouseId: targetWarehouse?.id || "",
         warehouseName: targetWarehouse?.name || form.warehouseIds[0] || "Kho gia vị 1",
         supplier: form.supplier,
         importUrl: form.importUrl,
@@ -402,7 +410,7 @@ export default function ProductsPage() {
     }
     const sourceWarehouse =
       warehouses.find((w) => form.warehouseIds.includes(w.name)) || warehouses[0];
-    const sourceId = sourceWarehouse?.id || "wh_default";
+    const sourceId = sourceWarehouse?.id || "";
 
     const updatedVariants = form.variants.map((v) => {
       const line = lines.find((l) => l.variantId === v.id);
@@ -432,22 +440,56 @@ export default function ProductsPage() {
     setTimeout(() => setNotification(null), 3500);
   };
 
+  const openCreateWarehouse = () => {
+    setEditingWarehouseId(null);
+    setWhError("");
+    setWhForm({ name: "", code: "", address: "", province: "", district: "", ward: "", phone: "", isDefault: warehouses.length === 0, isActive: true });
+    setIsWarehouseModalOpen(true);
+  };
+
+  const openEditWarehouse = (w: Warehouse) => {
+    setEditingWarehouseId(w.id);
+    setWhError("");
+    setWhForm({
+      name: w.name || "",
+      code: w.code || "",
+      address: w.address || "",
+      province: w.province || "",
+      district: w.district || "",
+      ward: w.ward || "",
+      phone: w.phone || "",
+      isDefault: Boolean(w.isDefault),
+      isActive: w.isActive !== false,
+    });
+    setIsWarehouseModalOpen(true);
+  };
+
   const handleSaveWarehouse = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!whForm.name.trim()) return;
-
-    await createWarehouse({
-      name: whForm.name,
-      code: whForm.code,
-      address: whForm.address,
-      phone: whForm.phone,
-      isDefault: whForm.isDefault,
-    });
-
-    setWhForm({ name: "", code: "", address: "", phone: "", isDefault: false });
-    setIsWarehouseModalOpen(false);
-    setNotification("Đã thêm kho hàng mới thành công!");
-    setTimeout(() => setNotification(null), 3000);
+    if (!whForm.name.trim()) { setWhError("Tên kho không được để trống"); return; }
+    if (!whForm.code.trim()) { setWhError("Mã kho không được để trống"); return; }
+    const duplicate = warehouses.some((w) => w.id !== editingWarehouseId && w.code.trim().toUpperCase() === whForm.code.trim().toUpperCase());
+    if (duplicate) { setWhError("Mã kho đã tồn tại"); return; }
+    setWhSaving(true);
+    setWhError("");
+    try {
+      const payload = { ...whForm, name: whForm.name.trim(), code: whForm.code.trim().toUpperCase() };
+      if (editingWarehouseId) {
+        const result = await updateWarehouse(editingWarehouseId, payload);
+        if (!result.ok) throw new Error(result.error || "Không sửa được kho hàng");
+        setNotification("Đã cập nhật thông tin kho hàng!");
+      } else {
+        await createWarehouse(payload);
+        setNotification("Đã thêm kho hàng mới thành công!");
+      }
+      setIsWarehouseModalOpen(false);
+      setEditingWarehouseId(null);
+      setTimeout(() => setNotification(null), 3000);
+    } catch (err: any) {
+      setWhError(err?.message || "Không lưu được kho hàng");
+    } finally {
+      setWhSaving(false);
+    }
   };
 
   const filteredProducts = products.filter((p) => {
@@ -1120,7 +1162,7 @@ export default function ProductsPage() {
             sourceWarehouse={
               warehouses.find((w) => form.warehouseIds.includes(w.name)) ||
               warehouses[0] || {
-                id: "wh_default",
+                id: "",
                 name: form.warehouseIds[0] || "Kho gia vị 1",
               }
             }
@@ -1169,7 +1211,7 @@ export default function ProductsPage() {
             </button>
           ) : (
             <button
-              onClick={() => setIsWarehouseModalOpen(true)}
+              onClick={openCreateWarehouse}
               className="h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white rounded-full text-[13px] font-medium flex items-center space-x-1.5 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-none"
             >
               <Plus className="w-4 h-4" />
@@ -1423,7 +1465,7 @@ export default function ProductsPage() {
                 Tạo kho hàng để gán sản phẩm và xuất đơn hàng chính xác.
               </p>
               <button
-                onClick={() => setIsWarehouseModalOpen(true)}
+                onClick={openCreateWarehouse}
                 className="mt-3 h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white rounded-full text-[13px] font-medium cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-none"
               >
                 + Thêm kho hàng đầu tiên
@@ -1446,7 +1488,7 @@ export default function ProductsPage() {
                   <tr key={w.id} className="hover:bg-[#f0f2f5]/50">
                     <td className="py-3 px-4 font-medium text-[#050505] whitespace-nowrap">{w.name}</td>
                     <td className="py-3 px-4 font-mono text-xs text-[#65676b] whitespace-nowrap">{w.code}</td>
-                    <td className="py-3 px-4 text-[#050505] truncate max-w-[220px]" title={w.address || ""}>{w.address || "(Chưa có)"}</td>
+                    <td className="py-3 px-4 text-[#050505] truncate max-w-[260px]" title={[w.address, w.ward, w.district, w.province].filter(Boolean).join(", ")}>{[w.address, w.ward, w.district, w.province].filter(Boolean).join(", ") || "(Chưa có)"}</td>
                     <td className="py-3 px-4 text-[#050505] whitespace-nowrap">{w.phone || "(Chưa có)"}</td>
                     <td className="py-3 px-4">
                       {w.isDefault ? (
@@ -1457,15 +1499,25 @@ export default function ProductsPage() {
                       ) : (
                         <span className="text-[#515154] whitespace-nowrap">Kho phụ</span>
                       )}
+                      <span className="block text-[11px] text-[#86868B]">{w.isActive === false ? "Ngừng hoạt động" : "Đang hoạt động"}</span>
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
                       <button
-                        onClick={() => {
-                          if (confirm(`Bạn có chắc muốn xóa kho "${w.name}"?`)) {
-                            deleteWarehouse(w.id);
-                          }
+                        onClick={() => openEditWarehouse(w)}
+                        className="h-9 px-3 inline-flex items-center gap-1.5 text-[#424245] hover:text-[#1D1D1F] hover:bg-white rounded-full cursor-pointer font-medium"
+                        title="Sửa thông tin kho"
+                      >
+                        <Pencil className="w-3.5 h-3.5" /> Sửa
+                      </button>
+                      <button
+                        onClick={async () => {
+                          if (!confirm(`Bạn có chắc muốn xóa kho "${w.name}"?`)) return;
+                          const result = await deleteWarehouse(w.id);
+                          if (!result.ok) alert(result.error || "Không xóa được kho hàng");
+                          else if (result.newDefault) setNotification(`Đã xóa kho. Kho mặc định mới: ${result.newDefault.name} — ${result.newDefault.code}`);
                         }}
-                        className="w-9 h-9 flex items-center justify-center text-[#65676b] hover:text-rose-600 hover:bg-rose-50 rounded-full cursor-pointer"
+                        className="w-9 h-9 inline-flex items-center justify-center text-[#65676b] hover:text-rose-600 hover:bg-rose-50 rounded-full cursor-pointer align-middle"
+                        title="Xóa kho"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1483,7 +1535,7 @@ export default function ProductsPage() {
         <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in">
           <div className="bg-white rounded-[18px] border border-[#e4e6eb] max-w-md w-full p-5 space-y-4 shadow-lg">
             <div className="flex items-center justify-between border-b border-[#e4e6eb] pb-2.5">
-              <h3 className="text-[13px] font-medium text-[#050505]">Thêm kho hàng mới</h3>
+              <h3 className="text-[13px] font-medium text-[#050505]">{editingWarehouseId ? "Sửa thông tin kho hàng" : "Thêm kho hàng mới"}</h3>
               <button
                 onClick={() => setIsWarehouseModalOpen(false)}
                 className="text-[#65676b] hover:text-[#050505] cursor-pointer"
@@ -1539,6 +1591,21 @@ export default function ProductsPage() {
                 />
               </div>
 
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="font-medium text-[#050505] block mb-1">Tỉnh/Thành phố</label>
+                  <input type="text" value={whForm.province} onChange={(e) => setWhForm({ ...whForm, province: e.target.value })} className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs outline-hidden focus:border-[#0084ff]" />
+                </div>
+                <div>
+                  <label className="font-medium text-[#050505] block mb-1">Quận/Huyện</label>
+                  <input type="text" value={whForm.district} onChange={(e) => setWhForm({ ...whForm, district: e.target.value })} className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs outline-hidden focus:border-[#0084ff]" />
+                </div>
+                <div>
+                  <label className="font-medium text-[#050505] block mb-1">Phường/Xã</label>
+                  <input type="text" value={whForm.ward} onChange={(e) => setWhForm({ ...whForm, ward: e.target.value })} className="w-full p-2 bg-[#f0f2f5] focus:bg-white border border-[#ced0d4] rounded-lg text-xs outline-hidden focus:border-[#0084ff]" />
+                </div>
+              </div>
+
               <div className="flex items-center space-x-2 pt-1">
                 <input
                   type="checkbox"
@@ -1551,6 +1618,11 @@ export default function ProductsPage() {
                   Đặt làm kho xuất hàng mặc định
                 </label>
               </div>
+              <div className="flex items-center space-x-2">
+                <input type="checkbox" id="whActiveCheck" checked={whForm.isActive} onChange={(e) => setWhForm({ ...whForm, isActive: e.target.checked })} className="rounded text-[#0084ff]" />
+                <label htmlFor="whActiveCheck" className="text-[#050505] cursor-pointer font-medium">Đang hoạt động</label>
+              </div>
+              {whError && <p className="text-rose-600 font-medium">{whError}</p>}
 
               <div className="flex items-center justify-end space-x-2 pt-2 border-t border-[#e4e6eb]">
                 <button
@@ -1562,9 +1634,10 @@ export default function ProductsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] text-white rounded-full text-[13px] font-medium cursor-pointer"
+                  disabled={whSaving}
+                  className="h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] text-white rounded-full text-[13px] font-medium cursor-pointer disabled:opacity-60"
                 >
-                  Lưu kho hàng
+                  {whSaving ? "Đang lưu..." : editingWarehouseId ? "Lưu thay đổi" : "Lưu kho hàng"}
                 </button>
               </div>
             </form>

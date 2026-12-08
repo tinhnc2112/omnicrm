@@ -1047,7 +1047,7 @@ export default function OrdersPage() {
           items,
           shippingFee: src.shippingFee ?? 0,
           discount: src.discount ?? 0,
-          warehouseId: src.warehouseId || "wh_default",
+          warehouseId: (warehouses || []).some((w) => w.id === src.warehouseId) ? src.warehouseId : ((warehouses || []).find((w) => w.isDefault) || (warehouses || [])[0])?.id || "",
           internalNote: sanitizeInternalNote(src.internalNote) || "",
           printNote: src.printNote || "",
           paymentMethod: "COD",
@@ -1104,7 +1104,7 @@ export default function OrdersPage() {
     setCreateCustAddress("");
     setCreateAddressValue(EMPTY_ADDRESS);
     setCreateChannelId(defCh ? defCh.id : "");
-    setCreateWarehouseId(defWh ? defWh.id : "wh_default");
+    setCreateWarehouseId(defWh ? defWh.id : "");
     setCreateProductSearch("");
     setCreateItems([]);
     setCreateShippingFee(0);
@@ -1307,7 +1307,7 @@ export default function OrdersPage() {
           items,
           shippingFee: createShippingFee || 0,
           discount: createDiscount || 0,
-          warehouseId: createWarehouseId || "wh_default",
+          warehouseId: createWarehouseId || ((warehouses || []).find((w) => w.isDefault) || (warehouses || [])[0])?.id || "",
           internalNote: sanitizeInternalNote(createInternalNote.trim()) || "",
           printNote: createPrintNote.trim(),
           paymentMethod: createPaymentMethod,
@@ -2828,19 +2828,28 @@ export default function OrdersPage() {
               {/* Kho lấy hàng */}
               <div>
                 <Label className="mb-1 block text-xs">Kho xuất hàng</Label>
-                <Select defaultValue="wh_default">
-                  <SelectTrigger className="h-9">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="wh_default">Kho Tổng - Gia vị Kinh Môn</SelectItem>
-                    {warehouses.map((w) => (
-                      <SelectItem key={w.id} value={w.id}>
-                        {w.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {(() => {
+                  const selectedWarehouses = Array.from(
+                    new Map(
+                      selectedOrderIds
+                        .map((id) => orders.find((o) => o.id === id))
+                        .filter(Boolean)
+                        .map((o: any) => {
+                          const wh = warehouses.find((w) => w.id === o.warehouseId) || warehouses.find((w) => w.isDefault) || warehouses[0];
+                          return wh ? [wh.id, wh] : null;
+                        })
+                        .filter(Boolean) as any
+                    ).values()
+                  ) as any[];
+                  const shown = selectedWarehouses.length > 0 ? selectedWarehouses : [warehouses.find((w) => w.isDefault) || warehouses[0]].filter(Boolean);
+                  return (
+                    <div className="flex min-h-9 items-center rounded-md border border-input bg-muted/40 px-3 text-[13px] font-medium">
+                      {shown.length === 0
+                        ? "Chưa có kho hàng"
+                        : shown.map((w: any) => `${w.name} — ${w.code}${w.isDefault ? " (Mặc định)" : ""}`).join(" · ")}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Ghi chú ĐVVC */}
@@ -3071,7 +3080,7 @@ export default function OrdersPage() {
                   <div className="mt-2 flex items-center gap-2">
                     <Warehouse className="w-5 h-5 text-muted-foreground shrink-0" />
                     <span className="text-[13px] truncate">
-                      {(warehouses || []).find((w: any) => w.id === createWarehouseId)?.name || "—"}
+                      {(() => { const w = (warehouses || []).find((x: any) => x.id === createWarehouseId); return w ? `${w.name} — ${w.code}${w.isDefault ? " (Mặc định)" : ""}` : "—"; })()}
                     </span>
                     <span className="ml-auto text-[13px] text-muted-foreground shrink-0">
                       Số lượng SP: {createItems.reduce((sum, it) => sum + (it.quantity || 0), 0)}
@@ -3400,7 +3409,7 @@ export default function OrdersPage() {
                             className="w-full h-10 px-2 bg-background border border-input rounded-md text-[13px] outline-none"
                           >
                             {(warehouses || []).map((w: any) => (
-                              <option key={w.id} value={w.id}>{w.name}</option>
+                              <option key={w.id} value={w.id}>{w.name} — {w.code}{w.isDefault ? " (Mặc định)" : ""}</option>
                             ))}
                           </select>
                         </div>
@@ -3486,7 +3495,7 @@ export default function OrdersPage() {
                     <SelectContent>
                       {(warehouses || []).map((w) => (
                         <SelectItem key={w.id} value={w.id}>
-                          {w.name}
+                          {w.name} — {w.code}{w.isDefault ? " (Mặc định)" : ""}
                         </SelectItem>
                       ))}
                     </SelectContent>

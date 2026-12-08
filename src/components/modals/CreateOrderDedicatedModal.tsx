@@ -277,7 +277,7 @@ export function CreateOrderDedicatedModal({
   }, [isOpen]);
   useEffect(() => {
     if (!isOpen) return;
-    if (!draftOrder.warehouseId && warehouses.length > 0) {
+    if (warehouses.length > 0 && !warehouses.some((w) => w.id === draftOrder.warehouseId)) {
       const def = warehouses.find((w) => w.isDefault) || warehouses[0];
       if (def) setDraftField("warehouseId", def.id);
     }
@@ -812,7 +812,7 @@ export function CreateOrderDedicatedModal({
                   >
                     {warehouses.map((w) => (
                       <option key={w.id} value={w.id}>
-                        {w.name} {w.isDefault ? "(Mặc định)" : ""}
+                        {w.name} — {w.code}{w.isDefault ? " (Mặc định)" : ""}
                       </option>
                     ))}
                   </select>

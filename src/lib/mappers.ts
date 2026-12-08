@@ -219,6 +219,7 @@ export function toWarehouse(
     district: row.district || undefined,
     ward: row.ward || undefined,
     isDefault: !!row.isDefault,
+    isActive: row.isActive !== false,
     totalProducts: totals?.totalProducts ?? 0,
     totalStock: totals?.totalStock ?? 0,
   };

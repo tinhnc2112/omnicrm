@@ -148,6 +148,7 @@ export interface Warehouse {
   district?: string;
   ward?: string;
   isDefault: boolean;
+  isActive?: boolean;
   totalProducts?: number;
   totalStock?: number;
 }

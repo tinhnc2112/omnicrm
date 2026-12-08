@@ -28,8 +28,21 @@ function platformToChannelType(p: string): "FACEBOOK_PAGE" | "ZALO_PERSONAL" {
 // ---------------------------------------------------------------------------
 export async function getWarehouses(): Promise<Warehouse[]> {
   const prisma = getPrisma();
-  const [rows, invAgg] = await Promise.all([
-    prisma.warehouse.findMany({ orderBy: { createdAt: "asc" } }),
+  let rows = await prisma.warehouse.findMany({ orderBy: { createdAt: "asc" } });
+  // Tu chuan hoa kho mac dinh: dung 1 kho, uu tien kho mac dinh cu nhat;
+  // neu kho mac dinh da bi xoa/khong con thi kho con lai cu nhat len thay.
+  if (rows.length > 0) {
+    const defaults = rows.filter((w: any) => w.isDefault);
+    const chosen = defaults[0] || rows[0];
+    if (defaults.length !== 1 || defaults[0]?.id !== chosen.id) {
+      await prisma.$transaction([
+        prisma.warehouse.updateMany({ where: { id: { not: chosen.id } }, data: { isDefault: false } }),
+        prisma.warehouse.update({ where: { id: chosen.id }, data: { isDefault: true } }),
+      ]);
+      rows = rows.map((w: any) => ({ ...w, isDefault: w.id === chosen.id }));
+    }
+  }
+  const [invAgg] = await Promise.all([
     prisma.productInventory.groupBy({
       by: ["warehouseId"],
       _sum: { availableStock: true },
@@ -52,8 +65,13 @@ export async function getWarehouses(): Promise<Warehouse[]> {
   );
 }
 
-export async function saveWarehouses(warehouses: Warehouse[]): Promise<void> {
+export async function saveWarehouses(input: Warehouse[]): Promise<void> {
   const prisma = getPrisma();
+  const warehouses = input.map((w) => ({ ...w }));
+  if (warehouses.length > 0) {
+    const chosen = warehouses.find((w) => w.isDefault) || warehouses[0];
+    warehouses.forEach((w) => (w.isDefault = w.id === chosen.id));
+  }
   const ids = new Set(warehouses.map((w) => w.id));
   await prisma.$transaction(async (tx: any) => {
     for (const w of warehouses) {
@@ -69,7 +87,7 @@ export async function saveWarehouses(warehouses: Warehouse[]): Promise<void> {
           ward: w.ward || "",
           detailAddress: w.address || "",
           isDefault: !!w.isDefault,
-          isActive: true,
+          isActive: w.isActive !== false,
         },
         update: {
           name: w.name,
@@ -80,6 +98,7 @@ export async function saveWarehouses(warehouses: Warehouse[]): Promise<void> {
           ward: w.ward || "",
           detailAddress: w.address || "",
           isDefault: !!w.isDefault,
+          isActive: w.isActive !== false,
         },
       });
     }

@@ -159,7 +159,8 @@ interface CrmStore {
   products: Product[];
   fetchWarehouses: () => Promise<void>;
   createWarehouse: (data: Partial<Warehouse>) => Promise<Warehouse | null>;
-  deleteWarehouse: (id: string) => Promise<boolean>;
+  updateWarehouse: (id: string, data: Partial<Warehouse>) => Promise<{ ok: boolean; error?: string }>;
+  deleteWarehouse: (id: string) => Promise<{ ok: boolean; error?: string; newDefault?: Warehouse | null }>;
   fetchProducts: () => Promise<void>;
   createProduct: (data: Partial<Product>) => Promise<Product | null>;
   deleteProduct: (id: string) => Promise<boolean | string>;
@@ -1562,7 +1563,19 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     try {
       const res = await fetch("/api/warehouses");
       const json = await res.json();
-      if (json.success) set({ warehouses: json.data });
+      if (json.success) {
+        const warehouses = Array.isArray(json.data) ? json.data : [];
+        const fallback = warehouses.find((w: Warehouse) => w.isDefault) || warehouses[0];
+        set((state) => ({
+          warehouses,
+          draftOrder: {
+            ...state.draftOrder,
+            warehouseId: warehouses.some((w: Warehouse) => w.id === state.draftOrder.warehouseId)
+              ? state.draftOrder.warehouseId
+              : fallback?.id || "",
+          },
+        }));
+      }
     } catch (e) {
       console.error("Lỗi tải kho hàng:", e);
     }
@@ -1575,29 +1588,44 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (json.success) {
         await get().fetchWarehouses();
         return json.data;
       }
+      throw new Error(json.error || "Không tạo được kho hàng");
     } catch (e) {
       console.error("Lỗi tạo kho hàng:", e);
+      throw e;
     }
-    return null;
+  },
+
+  updateWarehouse: async (id, data) => {
+    try {
+      const res = await fetch("/api/warehouses", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, ...data }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) return { ok: false, error: json.error || "Không sửa được kho hàng" };
+      await get().fetchWarehouses();
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || "Không sửa được kho hàng" };
+    }
   },
 
   deleteWarehouse: async (id) => {
     try {
-      const res = await fetch(`/api/warehouses?id=${id}`, { method: "DELETE" });
-      const json = await res.json();
-      if (json.success) {
-        await get().fetchWarehouses();
-        return true;
-      }
-    } catch (e) {
-      console.error("Lỗi xóa kho hàng:", e);
+      const res = await fetch(`/api/warehouses?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) return { ok: false, error: json.error || "Không xóa được kho hàng" };
+      await get().fetchWarehouses();
+      return { ok: true, newDefault: json.newDefault || null };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || "Không xóa được kho hàng" };
     }
-    return false;
   },
 
   fetchProducts: async () => {

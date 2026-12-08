@@ -1195,11 +1195,11 @@ export function PosOrderRightColumn() {
                 className="w-full h-9 px-3 border border-[#D2D2D7] rounded-lg text-[13px] bg-white text-[#1D1D1F] outline-hidden"
               >
                 {warehouses.length === 0 ? (
-                  <option value="">Kho mặc định</option>
+                  <option value="">Chưa có kho hàng</option>
                 ) : (
                   warehouses.map((w) => (
                     <option key={w.id} value={w.id}>
-                      {w.name} {w.isDefault ? "(Mặc định)" : ""}
+                      {w.name} — {w.code}{w.isDefault ? " (Mặc định)" : ""}
                     </option>
                   ))
                 )}
