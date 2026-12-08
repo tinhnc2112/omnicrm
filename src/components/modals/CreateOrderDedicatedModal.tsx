@@ -720,6 +720,7 @@ export function CreateOrderDedicatedModal({
                   value={addr}
                   onChange={handleAddrChange}
                   onAddressFocus={() => setShowAddressCandidates(true)}
+                  onAdminPickerOpen={() => setShowAddressCandidates(false)}
                 />
                 {renderAddressCandidates()}
               </div>
@@ -862,6 +863,7 @@ export function CreateOrderDedicatedModal({
                 value={addr}
                 onChange={handleAddrChange}
                 onAddressFocus={() => setShowAddressCandidates(true)}
+                onAdminPickerOpen={() => setShowAddressCandidates(false)}
               />
               {renderAddressCandidates()}
 

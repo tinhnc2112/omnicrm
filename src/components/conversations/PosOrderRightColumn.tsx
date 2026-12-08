@@ -1137,19 +1137,27 @@ export function PosOrderRightColumn() {
                     onChange={handlePosAddressChange}
                     onPasteFocus={() => setShowAddressSuggest(true)}
                     onAddressFocus={() => setShowAddressSuggest(true)}
+                    onAdminPickerOpen={() => setShowAddressSuggest(false)}
                   />
                   {showAddressSuggest && (
-                    <>
-                      <div className="fixed inset-0 z-20" onClick={() => setShowAddressSuggest(false)} />
-                      <div className="absolute left-0 right-0 top-full z-30 mt-1">
-                        <AddressCandidateList
-                          candidates={detectedAddresses}
-                          selectedFullText={buildFullAddress(posAddress)}
-                          selectedCandidateId={posAddressState.candidateId}
-                          onSelect={applyPosAddressCandidate}
-                        />
+                    <div className="mt-2">
+                      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-[#6E6E73]">
+                        <span>Địa chỉ khách đã gửi</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddressSuggest(false)}
+                          className="font-medium text-[#0071E3]"
+                        >
+                          Đóng gợi ý
+                        </button>
                       </div>
-                    </>
+                      <AddressCandidateList
+                        candidates={detectedAddresses}
+                        selectedFullText={buildFullAddress(posAddress)}
+                        selectedCandidateId={posAddressState.candidateId}
+                        onSelect={applyPosAddressCandidate}
+                      />
+                    </div>
                   )}
                 </div>
               </div>

@@ -41,6 +41,7 @@ import {
   AddressPicker,
   AddressCandidateList,
   addressPickerValueFromParsed,
+  addressPickerValueFromParts,
   buildFullAddress,
   EMPTY_ADDRESS,
   type AddressPickerValue,
@@ -448,13 +449,14 @@ export function OrderPancakeDetailModal({
         pickerDetail = [parsed.hamlet, parsed.detail].filter(Boolean).join(", ");
       }
     }
-    setAddressValue({
-      era: "old",
-      province: pickerProvince,
-      district: pickerDistrict,
-      ward: pickerWard,
-      detail: pickerDetail,
-    });
+    setAddressValue(
+      addressPickerValueFromParts({
+        province: pickerProvince,
+        district: pickerDistrict,
+        ward: pickerWard,
+        detail: pickerDetail,
+      })
+    );
     setShowMoreInfo(false);
     setAddressPickerOpen(false);
     setExpectedDeliveryDate(order.expectedDeliveryDate || "");
@@ -1965,6 +1967,7 @@ export function OrderPancakeDetailModal({
                     setMobileAddressValue(value);
                   }}
                   onAddressFocus={openAddressCandidates}
+                  onAdminPickerOpen={() => setShowAddressCandidates(false)}
                 />
                 {renderAddressCandidates(true)}
               </div>
@@ -2575,6 +2578,7 @@ export function OrderPancakeDetailModal({
                       value={addressValue}
                       onChange={handleAddressChange}
                       onAddressFocus={openAddressCandidates}
+                      onAdminPickerOpen={() => setShowAddressCandidates(false)}
                     />
                     {renderAddressCandidates(false)}
                   </div>
