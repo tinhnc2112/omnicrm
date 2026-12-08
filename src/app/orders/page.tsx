@@ -840,6 +840,23 @@ export default function OrdersPage() {
     return counts;
   }, [orders]);
 
+  const selectedOrderIdSet = useMemo(
+    () => new Set(selectedOrderIds),
+    [selectedOrderIds]
+  );
+  // Chỉ đếm/xử lý các ID còn tồn tại trong dữ liệu đơn hiện tại. Lựa chọn
+  // không bị mất khi lọc/tìm kiếm khiến một số đơn đã chọn tạm thời ẩn đi.
+  const selectedOrders = useMemo(
+    () => orders.filter((o) => selectedOrderIdSet.has(o.id)),
+    [orders, selectedOrderIdSet]
+  );
+  const selectedCount = selectedOrders.length;
+  const selectedFilteredCount = filteredOrders.filter((o) =>
+    selectedOrderIdSet.has(o.id)
+  ).length;
+  const allFilteredSelected =
+    filteredOrders.length > 0 && selectedFilteredCount === filteredOrders.length;
+
   const toggleSelectOrder = (id: string) => {
     setSelectedOrderIds((prev) =>
       prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
@@ -848,9 +865,22 @@ export default function OrdersPage() {
 
   const handleSelectAll = (checked: boolean) => {
     if (checked) {
-      setSelectedOrderIds(filteredOrders.map((o) => o.id));
+      setSelectedOrderIds((prev) =>
+        Array.from(new Set([...prev, ...filteredOrders.map((o) => o.id)]))
+      );
     } else {
       setSelectedOrderIds([]);
+    }
+  };
+
+  // Nút "Chọn đơn" chỉ bật/tắt nhóm đang lọc, không làm mất các đơn đã
+  // chọn nhưng đang bị ẩn bởi bộ lọc/tìm kiếm.
+  const handleToggleFilteredSelection = () => {
+    if (allFilteredSelected) {
+      const filteredIds = new Set(filteredOrders.map((o) => o.id));
+      setSelectedOrderIds((prev) => prev.filter((id) => !filteredIds.has(id)));
+    } else {
+      handleSelectAll(true);
     }
   };
 
@@ -877,10 +907,10 @@ export default function OrdersPage() {
 
   // Kiem tra du thong tin day don (SDT + dia chi + san pham) cho tung don
   // dang chon — hien ngay trong modal truoc khi bam xac nhan.
-  const pushChecks = selectedOrderIds
-    .map((id) => orders.find((o) => o.id === id))
-    .filter(Boolean)
-    .map((o) => ({ order: o as Order, check: validateOrderForCarrier(o) }));
+  const pushChecks = selectedOrders.map((o) => ({
+    order: o,
+    check: validateOrderForCarrier(o),
+  }));
   const pushableCount = pushChecks.filter(({ check }) => check.ok).length;
 
   // Xử lý gửi đơn hàng sang ĐVVC: day xong thi dong modal day don va mo
@@ -888,9 +918,13 @@ export default function OrdersPage() {
   // moi hien loi chi tiet). Don day duoc thi bo chon; don that bai giu
   // lai de sua roi day lai.
   const handleConfirmPushToCarrier = async () => {
-    if (selectedOrderIds.length === 0) return;
+    if (selectedCount === 0) return;
 
-    const result = await bulkPushToCarrier(selectedOrderIds, selectedCarrier, { carrierNote });
+    const result = await bulkPushToCarrier(
+      selectedOrders.map((o) => o.id),
+      selectedCarrier,
+      { carrierNote }
+    );
     setPushResult(result);
     setSelectedOrderIds(result.blocked.map((b) => b.orderId));
     setIsCarrierModalOpen(false);
@@ -1481,8 +1515,8 @@ export default function OrdersPage() {
 
   // In các đơn đang chọn theo mẫu phiếu 80mm (nut phu "In hóa đơn 80mm").
   const handlePrintOrders = () => {
-    if (selectedOrderIds.length === 0) return;
-    const targets = filteredOrders.filter((o) => selectedOrderIds.includes(o.id));
+    if (selectedCount === 0) return;
+    const targets = selectedOrders;
     if (targets.length === 0) return;
     printOrdersRef.current = targets;
     setPrintOrders(targets);
@@ -1491,10 +1525,10 @@ export default function OrdersPage() {
   // In don = in NHAN VAN DON SPX theo mau Pancake (gom, kho 100mm).
   // Chi in duoc don da co ma van don SPX; don chua co ma thi bao ro.
   const handlePrintLabelForSelected = () => {
-    if (selectedOrderIds.length === 0) return;
+    if (selectedCount === 0) return;
     // Đơn đã hủy/trả: mã vận đơn đã hủy ở SPX, in nhãn cũng vô dụng nên
     // loại khỏi danh sách in (giữ mã vận đơn lại để tra cứu lịch sử).
-    const selected = filteredOrders.filter((o) => selectedOrderIds.includes(o.id));
+    const selected = selectedOrders;
     const cancelled = selected.filter(
       (o) =>
         (o.status === "CANCELLED" || o.status === "RETURNED") &&
@@ -1514,7 +1548,7 @@ export default function OrdersPage() {
       }
       return;
     }
-    const skipped = selectedOrderIds.length - targets.length;
+    const skipped = selectedCount - targets.length;
     if (cancelled.length > 0) {
       showToast(`Có ${cancelled.length} đơn đã hủy (mã vận đơn đã hủy ở SPX) nên không in nhãn.`);
     } else if (skipped > 0) {
@@ -1886,13 +1920,9 @@ export default function OrdersPage() {
         <div className="flex items-center gap-2 shrink-0">
           <Button
             variant="outline"
-            onClick={() =>
-              handleSelectAll(
-                !(selectedOrderIds.length === filteredOrders.length && filteredOrders.length > 0)
-              )
-            }
+            onClick={handleToggleFilteredSelection}
             title={
-              selectedOrderIds.length === filteredOrders.length && filteredOrders.length > 0
+              allFilteredSelected
                 ? "Bỏ chọn tất cả đơn đang lọc"
                 : "Chọn tất cả đơn đang lọc"
             }
@@ -1912,7 +1942,7 @@ export default function OrdersPage() {
             <DropdownMenuItem
               className="cursor-pointer"
               onSelect={() => {
-                if (selectedOrderIds.length === 0) {
+                if (selectedCount === 0) {
                   showToast("Vui lòng chọn ít nhất 1 đơn hàng");
                   return;
                 }
@@ -1926,7 +1956,7 @@ export default function OrdersPage() {
             <DropdownMenuItem
               className="cursor-pointer"
               onSelect={() => {
-                if (selectedOrderIds.length === 0) {
+                if (selectedCount === 0) {
                   showToast("Vui lòng chọn ít nhất 1 đơn hàng");
                   return;
                 }
@@ -1939,12 +1969,15 @@ export default function OrdersPage() {
             <DropdownMenuItem
               className="cursor-pointer"
               onSelect={() => {
-                if (selectedOrderIds.length === 0) {
+                if (selectedCount === 0) {
                   showToast("Vui lòng chọn ít nhất 1 đơn hàng");
                   return;
                 }
-                bulkUpdateOrdersStatus(selectedOrderIds, "CONFIRMED");
-                showToast(`Đã xác nhận ${selectedOrderIds.length} đơn hàng`);
+                bulkUpdateOrdersStatus(
+                  selectedOrders.map((o) => o.id),
+                  "CONFIRMED"
+                );
+                showToast(`Đã xác nhận ${selectedCount} đơn hàng`);
                 setSelectedOrderIds([]);
               }}
             >
@@ -2159,16 +2192,11 @@ export default function OrdersPage() {
             <col className="w-[176px]" />
           </colgroup>
           <TableHeader className="bg-muted sticky top-0 z-10 whitespace-nowrap">
-            {selectedOrderIds.length > 0 ? (
+            {selectedCount > 0 ? (
               <TableRow className="border-b bg-sky-50 hover:bg-sky-50">
                 <TableHead className="h-10 w-9 px-3 py-0 text-center text-xs font-medium text-muted-foreground">
                   <Checkbox
-                    checked={
-                      filteredOrders.length > 0 &&
-                      selectedOrderIds.length === filteredOrders.length
-                        ? true
-                        : "indeterminate"
-                    }
+                    checked={allFilteredSelected ? true : "indeterminate"}
                     onCheckedChange={() => handleSelectAll(false)}
                     aria-label="Bỏ chọn tất cả đơn hàng"
                     title="Bỏ chọn tất cả"
@@ -2176,6 +2204,12 @@ export default function OrdersPage() {
                 </TableHead>
                 <TableHead colSpan={10} className="h-10 px-2 py-0">
                   <div className="flex items-center gap-1.5">
+                    <span
+                      aria-live="polite"
+                      className="mr-1 whitespace-nowrap text-[13px] font-medium text-foreground tabular-nums"
+                    >
+                      Đã chọn {selectedCount} đơn
+                    </span>
                     <Button
                       variant="outline"
                       size="sm"
@@ -2233,7 +2267,7 @@ export default function OrdersPage() {
               </TableRow>
             ) : (
               filteredOrders.map((o) => {
-                const isSelected = selectedOrderIds.includes(o.id);
+                const isSelected = selectedOrderIdSet.has(o.id);
                 const code = o.code || o.orderCode || o.id.replace(/^order_/, "");
                 const noteText = o.internalNote || o.printNote || "";
                 const orderItems = o.items || [];
@@ -2753,14 +2787,51 @@ export default function OrdersPage() {
           })
         )}
       </div>
+      {selectedCount > 0 && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-border bg-sky-50 px-3 py-2 md:hidden">
+          <Checkbox
+            checked={allFilteredSelected ? true : "indeterminate"}
+            onCheckedChange={() => handleSelectAll(false)}
+            aria-label="Bỏ chọn tất cả đơn hàng"
+            title="Bỏ chọn tất cả"
+          />
+          <span
+            aria-live="polite"
+            className="whitespace-nowrap text-[13px] font-medium text-foreground tabular-nums"
+          >
+            Đã chọn {selectedCount} đơn
+          </span>
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setPushResult(null);
+                setIsCarrierModalOpen(true);
+              }}
+              className="text-xs"
+            >
+              <Truck />
+              <span>Đẩy đơn</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handlePrintLabelForSelected}
+              className="text-xs"
+            >
+              <Printer />
+              <span>In đơn</span>
+            </Button>
+          </div>
+        </div>
+      )}
       {/* 4b. Thanh tong ket kieu Poscake: COD + Cuoc VC cua don dang chon (neu co)
           hoac don dang loc. Poscake con co "Tra truoc" va "Phi VC thu khach" —
           du lieu OmniCRM khong co 2 so nay nen chi hien 2 so co that. */}
       {(() => {
         const summaryOrders =
-          selectedOrderIds.length > 0
-            ? filteredOrders.filter((o) => selectedOrderIds.includes(o.id))
-            : filteredOrders;
+          selectedCount > 0 ? selectedOrders : filteredOrders;
         const codTotal = summaryOrders.reduce(
           (s, o) => s + (o.codAmount ?? o.totalAmount ?? 0),
           0
@@ -2778,8 +2849,8 @@ export default function OrdersPage() {
               Cước VC: <strong className="text-foreground">{formatVND(shipTotal)}</strong>
             </span>
             <span className="text-muted-foreground">
-              {selectedOrderIds.length > 0
-                ? `(${selectedOrderIds.length} đơn đã chọn)`
+              {selectedCount > 0
+                ? `(${selectedCount} đơn đã chọn)`
                 : `(${filteredOrders.length} đơn đang lọc)`}
             </span>
           </div>
@@ -2797,7 +2868,7 @@ export default function OrdersPage() {
               <div>
                 <DialogTitle className="text-sm font-medium">Gửi đơn hàng sang ĐVVC</DialogTitle>
                 <DialogDescription className="text-xs">
-                  Đang chọn <strong>{selectedOrderIds.length}</strong> đơn hàng để gửi vận chuyển
+                  Đang chọn <strong>{selectedCount}</strong> đơn hàng để gửi vận chuyển
                 </DialogDescription>
               </div>
             </DialogHeader>
@@ -2831,9 +2902,7 @@ export default function OrdersPage() {
                 {(() => {
                   const selectedWarehouses = Array.from(
                     new Map(
-                      selectedOrderIds
-                        .map((id) => orders.find((o) => o.id === id))
-                        .filter(Boolean)
+                      selectedOrders
                         .map((o: any) => {
                           const wh = warehouses.find((w) => w.id === o.warehouseId) || warehouses.find((w) => w.isDefault) || warehouses[0];
                           return wh ? [wh.id, wh] : null;
@@ -2885,7 +2954,7 @@ export default function OrdersPage() {
                   Chi hien don thieu thong tin; don du dieu kien chi hien so luong. */}
               <div className="space-y-1.5">
                 <Label className="block text-xs">
-                  Kiểm tra thông tin ({pushableCount}/{selectedOrderIds.length} đơn đủ điều kiện)
+                  Kiểm tra thông tin ({pushableCount}/{selectedCount} đơn đủ điều kiện)
                 </Label>
                 {pushChecks.filter(({ check }) => !check.ok).length === 0 ? (
                   <p className="text-emerald-700 text-xs">
@@ -2918,7 +2987,7 @@ export default function OrdersPage() {
               <Button onClick={handleConfirmPushToCarrier} disabled={pushableCount === 0}>
                 <Truck />
                 <span>
-                  {pushableCount === selectedOrderIds.length
+                  {pushableCount === selectedCount
                     ? "Xác nhận gửi sang ĐVVC"
                     : `Chỉ gửi ${pushableCount} đơn đủ điều kiện`}
                 </span>
