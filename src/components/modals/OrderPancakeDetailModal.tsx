@@ -994,7 +994,10 @@ export function OrderPancakeDetailModal({
 
   const carrierSimBadge = customerPhone ? detectCarrier(customerPhone) : "";
 
-  const addressUnitChips = [addressValue.ward, addressValue.district, addressValue.province].filter(Boolean);
+  const addressUnitChips = [addressValue.ward, addressValue.district, addressValue.province].filter(
+    (unit): unit is string =>
+      !!unit && !(addressValue.detail || "").toLowerCase().includes(unit.toLowerCase())
+  );
   const addressSummaryDetail =
     addressValue.detail || detailAddress || provinceDistrictWard || "Chưa có địa chỉ";
   const renderAddressSummary = (onEdit: () => void, editLabel: string) => (
@@ -1263,9 +1266,6 @@ export function OrderPancakeDetailModal({
             <Badge variant="secondary" className="gap-1.5 font-medium">
               <span className="h-2 w-2 rounded-full bg-slate-400" />
               Hệ thống
-            </Badge>
-            <Badge variant={STATUS_BADGE_VARIANT[status] || "secondary"} className="font-medium">
-              {STATUS_LABEL_FULL[status] || status}
             </Badge>
           </div>
 
@@ -1732,12 +1732,6 @@ export function OrderPancakeDetailModal({
                       <span className="text-foreground">Giảm giá</span>
                       <span className="font-medium tabular-nums text-[#16A34A]">
                         {discount.toLocaleString("vi-VN")} đ
-                      </span>
-                    </div>
-                    <div className="flex justify-between border-t border-dashed border-border pt-2.5">
-                      <span className="text-foreground">Sau giảm giá</span>
-                      <span className="font-medium tabular-nums text-foreground">
-                        {Math.max(0, subtotal - discount).toLocaleString("vi-VN")} đ
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -2343,26 +2337,6 @@ export function OrderPancakeDetailModal({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between border-t pt-2 font-medium text-foreground">
-                    <span>Tổng số tiền:</span>
-                    <span className="font-medium tabular-nums text-foreground">
-                      {totalAmount.toLocaleString("vi-VN")} đ
-                    </span>
-                  </div>
-
-                  {discount > 0 && (
-                    <div className="flex items-center justify-between text-xs font-medium text-destructive">
-                      <span>Giảm giá:</span>
-                      <span className="tabular-nums">-{discount.toLocaleString("vi-VN")} đ</span>
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between pt-1 text-xs font-medium text-foreground">
-                    <span>Tiền cần thu:</span>
-                    <span className="tabular-nums text-emerald-700">
-                      {totalAmount.toLocaleString("vi-VN")} đ
-                    </span>
-                  </div>
                 </div>
               </Card>
 
@@ -2402,9 +2376,6 @@ export function OrderPancakeDetailModal({
                         </span>
                         <span>{codAmount === 0 ? "Đã thu đủ" : "Còn thiếu"}</span>
                       </div>
-                      <span className="text-[13px] font-medium tabular-nums text-destructive">
-                        {codAmount.toLocaleString("vi-VN")} đ
-                      </span>
                     </div>
                   </div>
                 </Card>
