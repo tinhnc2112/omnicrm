@@ -44,14 +44,25 @@ export async function POST(req: NextRequest) {
     const signature = req.headers.get("x-hub-signature-256");
     const config = await getFbWebhookConfig();
     const appSecret = process.env.FACEBOOK_APP_SECRET || (config as any).appSecret;
+    // Worker Cloudflare đã kiểm HMAC Meta bằng APP_SECRET của Worker rồi
+    // mới forward kèm pull secret dùng chung. Chấp nhận đường này để
+    // realtime không bị khóa khi app chưa nhập App Secret; request trực
+    // tiếp từ internet không có pull secret vẫn phải qua HMAC bên dưới.
+    const workerPullSecret = req.headers.get("x-pull-secret") || "";
+    const expectedPullSecret = config.fbWorkerPullSecret || "";
+    const workerAuthenticated =
+      expectedPullSecret.length > 0 &&
+      workerPullSecret.length === expectedPullSecret.length &&
+      crypto.timingSafeEqual(Buffer.from(workerPullSecret), Buffer.from(expectedPullSecret));
 
     // Xác thực chữ ký HMAC-SHA256 từ Meta để chống giả mạo tin nhắn.
-    // Fail-closed: thiếu App Secret thì từ chối, không xử lý payload.
-    if (!appSecret) {
+    // Fail-closed: thiếu App Secret và không phải Worker đã xác thực
+    // thì từ chối, không xử lý payload.
+    if (!appSecret && !workerAuthenticated) {
       console.error("-> WEBHOOK BỊ TỪ CHỐI: Chưa cấu hình FACEBOOK_APP_SECRET");
       return new Response("Forbidden: Webhook secret not configured", { status: 403 });
     }
-    if (appSecret) {
+    if (appSecret && !workerAuthenticated) {
       if (!signature) {
         console.error("-> WEBHOOK BỊ TỪ CHỐI: Thiếu header x-hub-signature-256");
         return new Response("Forbidden: Missing signature", { status: 403 });
