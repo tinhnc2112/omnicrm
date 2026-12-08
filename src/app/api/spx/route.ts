@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { saveOrder, getProductsForOrderItems, ORDER_SELECT } from "@/lib/dataStorage";
 import { getPrisma } from "@/lib/prisma";
 import { toOrder } from "@/lib/mappers";
-import { getSpxConfig, saveSpxConfig, publicSpxConfig } from "@/lib/spxConfig";
+import {
+  getSpxConfig,
+  saveSpxConfig,
+  publicSpxConfig,
+  resolveWarehouseSender,
+} from "@/lib/spxConfig";
+import { warehouseSenderError } from "@/lib/warehouseSender";
 import {
   spxCreateOrder,
   spxCancelOrder,
@@ -109,13 +115,11 @@ async function resolveOrderItemsWithWeight(order: any, products: any[]) {
   }));
 }
 
-async function senderOrThrow() {
-  const config = await getSpxConfig();
-  const s = config?.sender;
-  if (!s || !s.name || !s.phone || !s.state || !s.city || !s.detailAddress) {
-    throw new Error("Chưa nhập đủ địa chỉ lấy hàng của shop trong cấu hình SPX.");
-  }
-  return s;
+async function senderOrThrow(order?: any | null) {
+  const sender = await resolveWarehouseSender(order?.warehouseId || null);
+  const error = warehouseSenderError(sender);
+  if (error) throw new Error(error);
+  return sender;
 }
 
 // Chi lay 1 don theo id (kem items + customer/channel/warehouse nhu
@@ -167,7 +171,7 @@ async function handleSpxCookieAction(
     // Ước tính phí qua portal (đường cookie) — CHẠY ĐÚNG luồng check có mã
     // giảm như khi tạo đơn thật nên phí trả về đã trừ mã (vd 11000 thay vì
     // 15000). Trước đây action này rơi xuống lỗi SPX_COOKIE_LIMITED.
-    const s = await senderOrThrow();
+    const s = await senderOrThrow(order);
     const d = resolveDeliverAddress(order);
     const products = await getProductsForOrderItems(order.items || []);
     const grams = await resolveWeightGrams(order, products);
@@ -227,7 +231,7 @@ async function handleSpxCookieAction(
         { status: 400 }
       );
     }
-    const s = await senderOrThrow();
+    const s = await senderOrThrow(order);
     const d = resolveDeliverAddress(order);
     const products = await getProductsForOrderItems(order.items || []);
     const grams = await resolveWeightGrams(order, products);
@@ -408,19 +412,21 @@ export async function POST(req: NextRequest) {
     }
     if (action === "save-config") {
       const s = (body.sender || {}) as any;
+      // Dia chi lay hang lay tu kho xuat hang, khong luu dia chi rieng
+      // trong cau hinh SPX nua. Chi giu ten/SDT nguoi gui.
       const sender = {
         name: String(s.name || "").trim(),
         phone: String(s.phone || "").trim(),
-        state: String(s.state || "").trim(),
-        city: String(s.city || "").trim(),
-        district: String(s.district || "").trim(),
-        detailAddress: String(s.detailAddress || "").trim(),
+        state: "",
+        city: "",
+        district: "",
+        detailAddress: "",
       };
-      if (!sender.name || !sender.phone || !sender.state || !sender.city || !sender.detailAddress) {
+      if (!sender.name || !sender.phone) {
         return NextResponse.json(
           {
             success: false,
-            error: "Chưa đủ địa chỉ lấy hàng: cần tên người gửi, SĐT, tỉnh, quận/huyện và số nhà/đường.",
+            error: "Chưa đủ tên/SĐT người gửi. Địa chỉ lấy hàng được lấy từ kho xuất hàng trong tab Kho hàng.",
           },
           { status: 400 }
         );
@@ -494,7 +500,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "fee") {
-      const s = await senderOrThrow();
+      const s = await senderOrThrow(order);
       const d = resolveDeliverAddress(order);
       const grams = await resolveWeightGrams(order, await getProductsForOrderItems(order.items || []));
       const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
@@ -534,7 +540,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const config = await getSpxConfig();
+      const s = await senderOrThrow(order);
       const d = resolveDeliverAddress(order);
       const products = await getProductsForOrderItems(order.items || []);
       const grams = await resolveWeightGrams(order, products);
@@ -554,7 +560,7 @@ export async function POST(req: NextRequest) {
         totalWeightGrams: grams,
         codAmount: Number(order.codAmount || 0),
         isCod,
-      }, pickupTime);
+      }, pickupTime, s);
       (order as any).carrierProvider = "SPX";
       (order as any).carrierTrackingCode = created.tracking_no;
       (order as any).spxPickupTime = pickupTime;
@@ -637,7 +643,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: false, error: "Đơn chưa có mã vận đơn SPX" }, { status: 400 });
       }
       const config = await getSpxConfig();
-      const s = await senderOrThrow();
+      const s = await senderOrThrow(order);
       const d = resolveDeliverAddress(order);
       const products = await getProductsForOrderItems(order.items || []);
       const grams = await resolveWeightGrams(order, products);

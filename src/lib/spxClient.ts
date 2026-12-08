@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getSpxConfig, SpxCarrierConfig } from "./spxConfig";
+import { getSpxConfig, type SpxCarrierConfig, type SpxSenderInfo } from "./spxConfig";
 
 // Client SPX Open API — CHỈ chạy phía server (dùng Secret Key + App Secret).
 // Tài liệu: SPX Open API, trang Create Order 1.2 (cập nhật 16/07/2026).
@@ -180,7 +180,7 @@ export function buildSpxOrderPayload(
 ) {
   const sender = config.sender;
   if (!sender || !sender.name || !sender.phone || !sender.state || !sender.city || !sender.detailAddress) {
-    throw new Error("Chưa nhập đủ địa chỉ lấy hàng của shop trong cấu hình SPX.");
+    throw new Error("Chưa đủ địa chỉ lấy hàng từ kho xuất hàng. Hãy bổ sung địa chỉ kho trong tab Kho hàng.");
   }
   if (!input.totalWeightGrams || input.totalWeightGrams <= 0) {
     throw new Error("Đơn chưa có cân nặng nên chưa tạo được vận đơn SPX.");
@@ -248,9 +248,17 @@ export function buildSpxOrderPayload(
   return payload;
 }
 
-export async function spxCreateOrder(input: SpxCreateInput, pickupTime?: number) {
+export async function spxCreateOrder(
+  input: SpxCreateInput,
+  pickupTime?: number,
+  senderOverride?: SpxSenderInfo
+) {
   const config = await requireConfig();
-  const payload = buildSpxOrderPayload(input, config, pickupTime);
+  const payload = buildSpxOrderPayload(
+    input,
+    senderOverride ? { ...config, sender: senderOverride } : config,
+    pickupTime
+  );
   const data = await spxPost("/open/api/v1/order/batch_create_order", { orders: [payload] });
   const fail = Array.isArray(data.fail_list) && data.fail_list[0];
   if (fail) {

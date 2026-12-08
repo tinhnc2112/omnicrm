@@ -22,6 +22,18 @@ export interface LabelOrderRow {
   shippingAddress: string;
   fullAddress: string;
   customerAddress: string | null;
+  warehouseId: string;
+  warehouse: {
+    id: string;
+    name: string;
+    code: string;
+    phone: string;
+    province: string;
+    district: string;
+    ward: string;
+    detailAddress: string;
+    isDefault: boolean;
+  } | null;
   items: {
     productId: string;
     variantId: string | null;
@@ -55,6 +67,20 @@ const LABEL_ORDER_SELECT = {
   shippingAddress: true,
   fullAddress: true,
   customerAddress: true,
+  warehouseId: true,
+  warehouse: {
+    select: {
+      id: true,
+      name: true,
+      code: true,
+      phone: true,
+      province: true,
+      district: true,
+      ward: true,
+      detailAddress: true,
+      isDefault: true,
+    },
+  },
   items: {
     select: {
       productId: true,

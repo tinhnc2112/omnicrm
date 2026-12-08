@@ -1600,6 +1600,10 @@ export default function ProductsPage() {
                 </div>
               </div>
 
+              <p className="text-[11px] leading-relaxed text-[#6E6E73]">
+                Địa chỉ kho này là địa chỉ lấy hàng/in nhãn. Để đẩy SPX, cần điền đủ địa chỉ chi tiết, phường/xã, quận/huyện và tỉnh/thành phố; app không dùng địa chỉ người gửi cũ trong cấu hình SPX.
+              </p>
+
               <div className="flex items-center space-x-2 pt-1">
                 <input
                   type="checkbox"

@@ -13,7 +13,11 @@ import {
   type LabelOrderRow,
   type LabelProductRow,
 } from "./dataStorage";
-import { getSpxConfig } from "./spxConfig";
+import { resolveWarehouseSender } from "./spxConfig";
+import {
+  senderFromWarehouse,
+  type WarehouseSender,
+} from "./warehouseSender";
 import { spxCookieTrackOrder, spxCookieGetSortCode } from "./spxCookieClient";
 import {
   SPX_LABEL_TEMPLATE_DEFAULT,
@@ -166,25 +170,22 @@ async function buildLabelHtml(template: string, input: LabelInput): Promise<stri
   );
 }
 
-async function loadSender(): Promise<{
-  senderName: string;
-  senderPhone: string;
-  senderAddress: string;
-}> {
+async function loadDefaultSender(): Promise<WarehouseSender> {
   try {
-    const cfg = await getSpxConfig();
-    const s = cfg?.sender;
-    if (s) {
-      return {
-        senderName: s.name || "",
-        senderPhone: s.phone || "",
-        senderAddress: composeAddress([s.detailAddress, s.district, s.city, s.state]),
-      };
-    }
+    return await resolveWarehouseSender();
   } catch {
-    // Khong co cau hinh nguoi gui thi van in nhan, de trong dia chi gui.
+    // Khong doc duoc kho thi van in nhan, de trong dia chi gui;
+    // tuyet doi khong fallback dia chi cu trong cau hinh SPX.
+    return senderFromWarehouse(null);
   }
-  return { senderName: "", senderPhone: "", senderAddress: "" };
+}
+
+function labelSender(sender: WarehouseSender) {
+  return {
+    senderName: sender.name,
+    senderPhone: sender.phone,
+    senderAddress: sender.addressText,
+  };
 }
 
 async function lookupSortCode(trackingCode: string): Promise<string> {
@@ -239,7 +240,7 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
   const uniqueIds = [...new Set(orderIds.filter(Boolean))];
   const [template, sender, counts, labelData] = await Promise.all([
     loadTemplate(),
-    loadSender(),
+    loadDefaultSender(),
     readPrintCounts(uniqueIds),
     getOrdersForLabels(uniqueIds.filter((id) => id !== "sample")),
   ]);
@@ -249,16 +250,9 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
 
   const results = await mapWithConcurrency(uniqueIds, 5, async (orderId) => {
     if (orderId === "sample") {
-      const sampleSender = sender.senderAddress
-        ? sender
-        : {
-            senderName: "Gia Vị Kinh Môn",
-            senderPhone: "0702287597",
-            senderAddress: "An Thượng, Xã Nam Chính, Huyện Nam Sách, Thành phố Hải Phòng",
-          };
       const html = await buildLabelHtml(template, {
         ...SAMPLE,
-        ...sampleSender,
+        ...labelSender(sender),
         printCount: (counts[orderId] || 0) + 1,
       });
       return {
@@ -299,9 +293,12 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
     });
     const sortCode = await lookupSortCode(trackingCode);
     const printCount = (counts[orderId] || 0) + 1;
+    const orderSender = order.warehouse
+      ? senderFromWarehouse(order.warehouse, sender)
+      : sender;
     const html = await buildLabelHtml(template, {
       trackingCode,
-      ...sender,
+      ...labelSender(orderSender),
       receiverName: order.receiverName || order.customerName || "",
       receiverPhone: order.receiverPhone || order.customerPhone || "",
       receiverAddress:
