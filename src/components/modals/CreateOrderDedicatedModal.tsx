@@ -340,7 +340,7 @@ export function CreateOrderDedicatedModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-0 md:p-4 animate-in fade-in duration-200">
       <div className="bg-white rounded-[18px] max-md:rounded-none shadow-none-2xl border border-[#D2D2D7] max-md:border-0 overflow-hidden w-full max-w-5xl flex flex-col max-h-[92vh] max-md:h-[100dvh] max-md:max-h-[100dvh]">
         {/* Top Header (chi hien tren desktop; mobile dung header Pancake rieng) */}
-        <div className="px-5 py-3.5 border-b border-[#D2D2D7] flex items-center justify-between bg-gray-50/70 max-md:hidden">
+        <div className="px-4 py-2.5 border-b border-[#D2D2D7] flex items-center justify-between bg-gray-50/70 max-md:hidden">
           <div className="flex items-center space-x-2.5">
             <span className="w-8 h-8 rounded-lg bg-[#0071E3] text-white flex items-center justify-center font-medium text-[13px]">
               <ShoppingBag className="w-4 h-4" />
@@ -348,15 +348,9 @@ export function CreateOrderDedicatedModal({
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-[15px] font-semibold text-[#1D1D1F]">
-                  TẠO ĐƠN HÀNG MỚI (POSCAKE MODAL)
+                  Tạo đơn hàng
                 </h2>
-                <span className="text-xs bg-[#F5F5F7] text-[#1D1D1F] font-medium px-2 py-0.5 rounded border border-[#D2D2D7]">
-                  #POS-ORDER
-                </span>
               </div>
-              <p className="text-xs text-gray-500">
-                Lên đơn, chọn kho xuất hàng, tính phí vận chuyển và đẩy đơn trực tiếp
-              </p>
             </div>
           </div>
 
@@ -417,9 +411,9 @@ export function CreateOrderDedicatedModal({
             </div>
           </div>
           {/* Noi dung cuon */}
-          <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2">
             {/* The San pham */}
-            <div className="rounded-2xl bg-white p-4">
+            <div className="rounded-[18px] bg-white p-3">
               <div className="flex items-center">
                 <span className="text-[14px] font-semibold text-[#1D1D1F]">Sản phẩm</span>
                 <button
@@ -567,7 +561,7 @@ export function CreateOrderDedicatedModal({
               </button>
             </div>
             {/* The Thanh toan */}
-            <div className="rounded-2xl bg-white p-4">
+            <div className="rounded-[18px] bg-white p-3">
               <div className="flex items-center">
                 <span className="text-[14px] font-semibold text-[#1D1D1F]">Thanh toán</span>
                 <button
@@ -599,28 +593,10 @@ export function CreateOrderDedicatedModal({
                     {draftOrder.discount.toLocaleString("vi-VN")} đ
                   </span>
                 </button>
-                <div className="flex justify-between border-t border-dashed border-[#D2D2D7] pt-2.5">
-                  <span className="text-[#1D1D1F]">Sau giảm giá</span>
+                <div className="flex justify-between">
+                  <span className="text-[#1D1D1F]">Phí vận chuyển</span>
                   <span className="font-medium tabular-nums text-[#1D1D1F]">
-                    {Math.max(0, subtotal - draftOrder.discount).toLocaleString("vi-VN")} đ
-                  </span>
-                </div>
-                <div className="flex justify-between border-t border-dashed border-[#D2D2D7] pt-2.5">
-                  <span className="text-[#1D1D1F]">Cần thanh toán</span>
-                  <span className="font-semibold tabular-nums text-[#2563EB]">
-                    {totalAmount.toLocaleString("vi-VN")} đ
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#1D1D1F]">Còn thiếu</span>
-                  <span className="font-medium tabular-nums text-[#DC2626]">
-                    {codAmount.toLocaleString("vi-VN")} đ
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#1D1D1F]">Đã thanh toán</span>
-                  <span className="font-medium tabular-nums text-[#16A34A]">
-                    {(draftOrder.isPaid ? totalAmount : 0).toLocaleString("vi-VN")} đ
+                    {(draftOrder.isFreeShipping ? 0 : draftOrder.shippingFee).toLocaleString("vi-VN")} đ
                   </span>
                 </div>
               </div>
@@ -673,7 +649,7 @@ export function CreateOrderDedicatedModal({
               )}
             </div>
             {/* The Ghi chu */}
-            <div className="rounded-2xl bg-white p-4">
+            <div className="rounded-[18px] bg-white p-3">
               <div className="text-[14px] font-semibold text-[#1D1D1F]">Ghi chú</div>
               {draftOrder.printNote ? (
                 <textarea
@@ -703,7 +679,7 @@ export function CreateOrderDedicatedModal({
               )}
             </div>
             {/* The Thong tin van chuyen */}
-            <div className="rounded-2xl bg-white p-4">
+            <div className="rounded-[18px] bg-white p-3">
               <div className="flex items-center">
                 <span className="text-[14px] font-semibold text-[#1D1D1F]">Thông tin vận chuyển</span>
                 <button
@@ -788,12 +764,16 @@ export function CreateOrderDedicatedModal({
             </div>
           </div>
           {/* Footer: nut Luu full-width */}
-          <div className="shrink-0 bg-white px-3 pb-4 pt-3">
+          <div className="flex shrink-0 items-center gap-3 border-t border-[#D2D2D7] bg-white px-3 pt-2.5" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}>
+            <div className="shrink-0 leading-tight">
+              <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
+              <div className="text-[15px] font-semibold tabular-nums text-[#1D1D1F]">{codAmount.toLocaleString("vi-VN")}₫</div>
+            </div>
             <button
               type="button"
               onClick={handleCreate}
               disabled={isSubmitting}
-              className="h-12 w-full rounded-xl bg-[#2563EB] text-[14px] font-semibold text-white disabled:opacity-60"
+              className="h-11 min-w-0 flex-1 rounded-full bg-[#0071E3] text-[14px] font-semibold text-white disabled:opacity-60"
             >
               {isSubmitting ? "Đang lưu..." : "Lưu"}
             </button>
@@ -801,11 +781,11 @@ export function CreateOrderDedicatedModal({
         </div>
 
         {/* Body 2 Columns: Left Customer & Warehouse | Right Products & Payment (desktop) */}
-        <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 max-md:hidden">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 max-md:hidden">
           {/* Left Column (5 cols): Customer & Warehouse & Carrier */}
-          <div className="lg:col-span-5 space-y-4">
+          <div className="lg:col-span-5 space-y-3">
             {/* Warehouse & Channel */}
-            <div className="bg-white p-3.5 rounded-[18px] border border-[#D2D2D7] space-y-2 text-[13px]">
+            <div className="bg-white p-3 rounded-[18px] border border-[#D2D2D7] space-y-2 text-[13px]">
               <span className="font-medium text-gray-800 flex items-center space-x-1.5">
                 <Building2 className="w-4 h-4 text-[#424245]" />
                 <span>Kho xuất hàng & Kênh bán</span>
@@ -843,7 +823,7 @@ export function CreateOrderDedicatedModal({
             </div>
 
             {/* Customer Details */}
-            <div className="bg-white p-3.5 rounded-[18px] border border-[#D2D2D7] space-y-2.5 text-[13px]">
+            <div className="bg-white p-3 rounded-[18px] border border-[#D2D2D7] space-y-2.5 text-[13px]">
               <div className="flex items-center justify-between">
                 <span className="font-medium text-gray-800 flex items-center space-x-1.5">
                   <User className="w-4 h-4 text-[#424245]" />
@@ -897,7 +877,7 @@ export function CreateOrderDedicatedModal({
             </div>
 
             {/* Carrier Selector */}
-            <div className="bg-white p-3.5 rounded-[18px] border border-[#D2D2D7] space-y-2 text-[13px]">
+            <div className="bg-white p-3 rounded-[18px] border border-[#D2D2D7] space-y-2 text-[13px]">
               <span className="font-medium text-gray-800 flex items-center space-x-1.5">
                 <Truck className="w-4 h-4 text-[#424245]" />
                 <span>Chọn Đơn vị vận chuyển</span>
@@ -938,7 +918,7 @@ export function CreateOrderDedicatedModal({
           </div>
 
           {/* Right Column (7 cols): Products & Payment Calculation */}
-          <div className="lg:col-span-7 flex flex-col justify-between space-y-4">
+          <div className="lg:col-span-7 flex flex-col space-y-3">
             {/* Products Selection Section */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
@@ -1055,7 +1035,7 @@ export function CreateOrderDedicatedModal({
             </div>
 
             {/* Payment Summary Box */}
-            <div className="bg-white rounded-[18px] p-4 border border-[#D2D2D7] space-y-3 text-[13px]">
+            <div className="bg-white rounded-[18px] p-3 border border-[#D2D2D7] space-y-3 text-[13px]">
               <div className="flex items-center space-x-4">
                 <label className="flex items-center space-x-1.5 cursor-pointer font-medium text-gray-700">
                   <input
@@ -1110,36 +1090,32 @@ export function CreateOrderDedicatedModal({
                   </div>
                 </div>
 
-                <div className="flex justify-between items-center pt-2 border-t border-[#D2D2D7] text-[13px]">
-                  <span className="font-medium text-gray-900">
-                    {draftOrder.isPaid ? "Tổng tiền thanh toán:" : "Tổng tiền thu hộ (COD):"}
-                  </span>
-                  <span className="text-[15px] font-semibold tabular-nums text-rose-600">
-                    {codAmount.toLocaleString("vi-VN")}₫
-                  </span>
-                </div>
               </div>
             </div>
           </div>
         </div>
 
         {/* Footer Actions (desktop) */}
-        <div className="px-5 py-3.5 bg-gray-50 border-t border-[#D2D2D7] flex items-center justify-between max-md:hidden">
-          <button
-            onClick={onClose}
-            className="h-11 md:h-9 px-4 text-[13px] font-medium text-[#424245] hover:bg-white rounded-lg bg-white border border-[#D2D2D7]"
-          >
-            Đóng
-          </button>
+        <div className="shrink-0 px-4 py-2.5 bg-white border-t border-[#D2D2D7] flex items-center justify-between gap-3 max-md:hidden">
+          <div className="leading-tight">
+            <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
+            <div className="text-[15px] font-semibold tabular-nums text-[#1D1D1F]">{codAmount.toLocaleString("vi-VN")}₫</div>
+          </div>
 
           <div className="flex items-center space-x-2.5">
             <button
+              onClick={onClose}
+              className="h-9 px-4 text-[13px] font-medium text-[#424245] hover:bg-[#F5F5F7] rounded-full bg-white border border-[#D2D2D7]"
+            >
+              Đóng
+            </button>
+            <button
               onClick={handleCreate}
               disabled={isSubmitting}
-              className="h-11 md:h-9 px-4 text-[13px] font-medium text-white bg-[#0071E3] hover:bg-[#0077ED] rounded-full shadow-none flex items-center space-x-2 cursor-pointer disabled:opacity-60"
+              className="h-9 px-5 text-[13px] font-semibold text-white bg-[#0071E3] hover:bg-[#0077ED] rounded-full shadow-none flex items-center space-x-2 cursor-pointer disabled:opacity-60"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{isSubmitting ? "ĐANG LƯU" : "TẠO ĐƠN"}</span>
+              <span>{isSubmitting ? "Đang lưu..." : "Tạo đơn"}</span>
             </button>
           </div>
         </div>

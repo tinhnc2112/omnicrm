@@ -6,3 +6,9 @@ docs/
 design-system/
 skills-lock.json
 probe_shots/
+
+data/
+public/uploads/
+.env*
+*.pem
+*.key

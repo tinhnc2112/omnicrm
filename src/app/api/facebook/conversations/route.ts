@@ -75,11 +75,6 @@ export async function GET(req: NextRequest) {
         customers: found.customers,
         deletedConversationIds: [],
         hasMore: false,
-        data: {
-          conversations: found.conversations,
-          customers: found.customers,
-          messages: found.messages,
-        },
       });
     }
 
@@ -98,11 +93,6 @@ export async function GET(req: NextRequest) {
         customers: older.customers,
         deletedConversationIds: [],
         hasMore: older.conversations.length >= limit,
-        data: {
-          conversations: older.conversations,
-          customers: older.customers,
-          messages: older.messages,
-        },
       });
     }
 
@@ -236,15 +226,10 @@ export async function GET(req: NextRequest) {
       deletedConversationIds: delta.deletedConversationIds,
       // Chi co y nghia o initial load (delta khong doi so hoi thoai cu).
       hasMore: isDelta ? undefined : delta.conversations.length >= 100,
-      data: {
-        conversations: delta.conversations,
-        customers: delta.customers,
-        messages: delta.messages,
-      },
     });
   } catch (error: any) {
     console.error("[conversations] GET loi:", error?.message || error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Không tải được hội thoại" }, { status: 500 });
   }
 }
 
@@ -316,11 +301,6 @@ export async function POST(req: NextRequest) {
       conversations: delta.conversations,
       messages: delta.messages,
       customers: delta.customers,
-      data: {
-        conversations: delta.conversations,
-        customers: delta.customers,
-        messages: delta.messages,
-      },
       pageName: config.pageName,
     });
   } catch (error: any) {

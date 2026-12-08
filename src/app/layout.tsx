@@ -1,8 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { AppNavbar } from "@/components/layout/AppNavbar";
-import { MobileTabBar } from "@/components/layout/MobileTabBar";
+import { AppShell } from "@/components/layout/AppShell";
 
 const mono = JetBrains_Mono({
   subsets: ["latin"],
@@ -31,9 +30,7 @@ export default function RootLayout({
   return (
     <html lang="vi" className={`${mono.variable}`}>
       <body className="antialiased min-h-dvh flex flex-col bg-white font-sans text-sm text-[#1D1D1F] selection:bg-[#E8E8ED] selection:text-[#1D1D1F]">
-        <AppNavbar />
-        <main className="flex-1 min-h-0 w-full min-w-0 overflow-x-hidden flex flex-col">{children}</main>
-        <MobileTabBar />
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

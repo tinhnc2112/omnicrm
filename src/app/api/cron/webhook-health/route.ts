@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isCronAuthorized } from "@/lib/cronAuth";
 
 
 import { getPrisma } from "@/lib/prisma";
@@ -59,24 +60,8 @@ const MAX_MSGS = 5000;
 
 export async function GET(req: NextRequest) {
 
-  const secret = process.env.CRON_SECRET;
-
-  const auth = req.headers.get("authorization") || "";
-
-  const ua = (req.headers.get("user-agent") || "").toLowerCase();
-
-  const bearerOk = !!secret && auth === `Bearer ${secret}`;
-
-  const isVercelCron = ua.includes("vercel-cron");
-
-  if (secret && !bearerOk && !isVercelCron) {
+  if (!isCronAuthorized(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
-  }
-
-  if (!secret) {
-    console.warn(
-      "[cron webhook-health] CRON_SECRET chua cau hinh — chap nhan request, nen dat CRON_SECRET tren Vercel."
-    );
   }
 
   try {

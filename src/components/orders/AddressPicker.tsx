@@ -15,6 +15,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { Check, ChevronDown, Search } from "lucide-react";
 import { parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 import {
   listProvinces,
@@ -340,6 +341,10 @@ export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, c
   const [pasteText, setPasteText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [wardOther, setWardOther] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerLevel, setPickerLevel] = useState<"province" | "district" | "ward">("province");
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [pasteOpen, setPasteOpen] = useState(false);
 
   const oldProvinces = useMemo(() => listProvinces(), []);
   const newProvinces = useMemo(() => listNewProvinces(), []);
@@ -448,6 +453,8 @@ export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, c
   }
 
   function changeEra(era: AddressEra) {
+    setPickerLevel("province");
+    setPickerQuery("");
     if (era === value.era) return;
     if (era === "new") {
       if (!value.province) {
@@ -533,11 +540,15 @@ export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, c
     set({ province: name, district: "", ward: "" });
     setWardOther(false);
     setNote(null);
+    setPickerQuery("");
+    setPickerLevel(value.era === "old" ? "district" : "ward");
   }
 
   function changeDistrict(name: string) {
     set({ district: name, ward: "" });
     setWardOther(false);
+    setPickerQuery("");
+    setPickerLevel("ward");
   }
 
   function changeWard(name: string) {
@@ -548,17 +559,11 @@ export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, c
     }
     setWardOther(false);
     set({ ward: name });
+    setPickerQuery("");
+    setPickerOpen(false);
   }
 
-  const selectCls = compact
-    ? "w-full min-w-0 h-9 px-2 bg-white border border-[#D2D2D7] rounded-lg text-xs text-[#1D1D1F] outline-hidden"
-    : "w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden";
-  const inputCls = compact
-    ? "w-full min-w-0 h-9 px-2.5 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden"
-    : "w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden";
-  const labelCls = compact
-    ? "text-[11px] font-medium text-[#6E6E73] block mb-0.5 truncate"
-    : "text-xs font-medium text-[#6E6E73] block mb-0.5";
+  const inputCls = "w-full h-10 px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden focus:border-[#0071E3]";
 
   const provinceOptions = withCurrent(
     value.era === "old" ? oldProvinces : newProvinces,
@@ -566,173 +571,185 @@ export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, c
   );
   const wardOptions = withCurrent(value.era === "old" ? oldWards : newWards, value.ward);
 
+  const adminSummary = [value.ward, value.district, value.province].filter(Boolean).join(", ");
+  const levelOptions =
+    pickerLevel === "province"
+      ? provinceOptions
+      : pickerLevel === "district"
+        ? withCurrent(districts, value.district)
+        : wardOptions;
+  const filteredLevelOptions = levelOptions.filter((option) =>
+    normalizeVietnamese(option.name).includes(normalizeVietnamese(pickerQuery.trim()))
+  );
+  const selectedLevelValue =
+    pickerLevel === "province" ? value.province : pickerLevel === "district" ? value.district : value.ward;
+
   return (
-    <div className="space-y-2" onFocusCapture={onAddressFocus}>
-      {/* Dan dia chi day du de tu dien */}
-      <div>
-        {!compact && <label className={labelCls}>Dán địa chỉ đầy đủ để tự điền</label>}
-        <textarea
-          rows={compact ? 1 : 2}
-          value={pasteText}
-          onChange={(e) => setPasteText(e.target.value)}
-          onBlur={applyPaste}
-          onFocus={onPasteFocus}
-          placeholder="Vd: Xóm 7, Thôn 6, xã Tiến Thắng, huyện Lý Nhân, tỉnh Hà Nam"
-          className={`w-full px-3 bg-white border border-[#D2D2D7] rounded-lg text-[13px] text-[#1D1D1F] outline-hidden resize-none ${compact ? "h-9 py-2" : "py-2"}`}
-        />
-        <div className="mt-1 flex items-start justify-between gap-2">
-          {!compact && (
-            <span className="text-xs text-[#6E6E73]">
-              Dán xong bấm ra ngoài hoặc bấm “Tự điền” — địa chỉ sẽ tự tách vào các mục bên dưới.
-            </span>
-          )}
+    <div className="relative space-y-1.5" onFocusCapture={onAddressFocus}>
+      <input
+        type="text"
+        aria-label="Số nhà, đường, thôn hoặc xóm"
+        value={value.detail}
+        onChange={(e) => set({ detail: e.target.value })}
+        placeholder="Số nhà, đường, thôn / xóm"
+        className={inputCls}
+      />
+
+      <button
+        type="button"
+        aria-expanded={pickerOpen}
+        onClick={() => {
+          setPickerOpen((open) => !open);
+          setPickerLevel(value.province ? (value.era === "old" && !value.district ? "district" : "ward") : "province");
+        }}
+        className="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-[#D2D2D7] bg-white px-3 text-left text-[13px] text-[#1D1D1F] outline-hidden focus:border-[#0071E3]"
+      >
+        <span className={`min-w-0 truncate ${adminSummary ? "" : "text-[#86868B]"}`}>
+          {adminSummary || "Chọn tỉnh / thành phố, quận / huyện, phường / xã"}
+        </span>
+        <ChevronDown className={`h-4 w-4 shrink-0 text-[#6E6E73] transition-transform ${pickerOpen ? "rotate-180" : ""}`} />
+      </button>
+
+      {pickerOpen && (
+        <div className="overflow-hidden rounded-[18px] border border-[#D2D2D7] bg-white shadow-lg">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[#E8E8ED] px-3 py-2.5">
+            <span className="text-[13px] font-medium text-[#1D1D1F]">Chọn địa chỉ</span>
+            <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[13px] text-[#1D1D1F]">
+              <input type="radio" name="address-era" checked={value.era === "new"} onChange={() => changeEra("new")} className="h-4 w-4 accent-[#0071E3]" />
+              Địa chỉ mới
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-[#1D1D1F]">
+              <input type="radio" name="address-era" checked={value.era === "old"} onChange={() => changeEra("old")} className="h-4 w-4 accent-[#0071E3]" />
+              Địa chỉ cũ
+            </label>
+          </div>
+
+          <div className={`grid border-b border-[#E8E8ED] ${value.era === "old" ? "grid-cols-3" : "grid-cols-2"}`}>
+            {([
+              ["province", value.province || "Tỉnh / TP"],
+              ...(value.era === "old" ? [["district", value.district || "Quận / Huyện"] as const] : []),
+              ["ward", value.ward || "Phường / Xã"],
+            ] as const).map(([level, label]) => (
+              <button
+                key={level}
+                type="button"
+                disabled={level !== "province" && !value.province}
+                onClick={() => { setPickerLevel(level); setPickerQuery(""); }}
+                className={`min-w-0 truncate border-b-2 px-2 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-40 ${pickerLevel === level ? "border-[#0071E3] font-medium text-[#0071E3]" : "border-transparent text-[#515154]"}`}
+                title={label}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative border-b border-[#E8E8ED] p-2">
+            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#86868B]" />
+            <input
+              type="search"
+              value={pickerQuery}
+              onChange={(e) => setPickerQuery(e.target.value)}
+              placeholder="Nhập để tìm kiếm"
+              className="h-9 w-full rounded-lg border border-[#D2D2D7] bg-[#F5F5F7] pl-9 pr-3 text-[13px] outline-hidden focus:border-[#0071E3] focus:bg-white"
+            />
+          </div>
+
+          <div className="max-h-56 overflow-y-auto py-1" role="listbox">
+            {filteredLevelOptions.map((option) => {
+              const selected = option.name === selectedLevelValue;
+              return (
+                <button
+                  key={`${option.code}-${option.name}`}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => {
+                    if (pickerLevel === "province") changeProvince(option.name);
+                    else if (pickerLevel === "district") changeDistrict(option.name);
+                    else changeWard(option.name);
+                  }}
+                  className={`flex h-10 w-full items-center justify-between gap-2 px-3 text-left text-[13px] hover:bg-[#F5F5F7] ${selected ? "bg-[#F5F5F7] font-medium text-[#1D1D1F]" : "text-[#1D1D1F]"}`}
+                >
+                  <span className="min-w-0 truncate">{option.name}</span>
+                  {selected && <Check className="h-4 w-4 shrink-0 text-[#0071E3]" />}
+                </button>
+              );
+            })}
+            {pickerLevel === "ward" && (
+              <button
+                type="button"
+                onClick={() => changeWard(OTHER_VALUE)}
+                className="flex h-10 w-full items-center px-3 text-left text-[13px] text-[#0071E3] hover:bg-[#F5F5F7]"
+              >
+                Tên khác (nhập tay)…
+              </button>
+            )}
+            {filteredLevelOptions.length === 0 && (
+              <div className="px-3 py-4 text-center text-xs text-[#86868B]">Không tìm thấy địa danh phù hợp</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {wardOther && (
+        <div className="flex gap-1.5">
+          <input
+            type="text"
+            value={value.ward}
+            onChange={(e) => set({ ward: e.target.value })}
+            placeholder="Nhập tên phường / xã..."
+            className={`${inputCls} flex-1`}
+          />
+          <button
+            type="button"
+            onClick={() => { setWardOther(false); set({ ward: "" }); }}
+            className="h-10 shrink-0 px-2 text-xs font-medium text-[#0071E3]"
+          >
+            Chọn list
+          </button>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setPasteOpen((open) => !open)}
+          className="text-xs font-medium text-[#0071E3]"
+        >
+          {pasteOpen ? "Ẩn ô dán địa chỉ" : "Dán địa chỉ đầy đủ để tự điền"}
+        </button>
+        {value.era === "old" && value.province && mappedNewDisplay && !sameName && (
+          <span className="truncate text-xs text-[#6E6E73]">{value.province} → {mappedNewDisplay} (mới)</span>
+        )}
+      </div>
+
+      {(pasteOpen || pasteText) && (
+        <div className="flex gap-1.5">
+          <input
+            type="text"
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            onBlur={applyPaste}
+            onFocus={onPasteFocus}
+            placeholder="Vd: Xóm 7, Thôn 6, xã Tiến Thắng, huyện Lý Nhân, tỉnh Hà Nam"
+            className={`${inputCls} min-w-0 flex-1`}
+          />
           <button
             type="button"
             onClick={applyPaste}
-            className={`shrink-0 h-8 px-3 bg-[#0071E3] text-white rounded-lg text-xs font-medium ${compact ? "ml-auto" : ""}`}
+            className="h-10 shrink-0 rounded-full bg-[#0071E3] px-3 text-xs font-medium text-white"
           >
             Tự điền
           </button>
         </div>
-      </div>
-
-      {/* Chon che do dia gioi */}
-      <div className="flex bg-[#F5F5F7] rounded-lg p-0.5 border border-[#D2D2D7]">
-        <button
-          type="button"
-          onClick={() => changeEra("old")}
-          className={`flex-1 h-8 rounded-md text-[13px] ${
-            value.era === "old"
-              ? "bg-white shadow-sm font-medium text-[#1D1D1F]"
-              : "text-[#6E6E73]"
-          }`}
-        >
-          {compact ? "Địa giới cũ" : "Cũ (trước 07/2025)"}
-        </button>
-        <button
-          type="button"
-          onClick={() => changeEra("new")}
-          className={`flex-1 h-8 rounded-md text-[13px] ${
-            value.era === "new"
-              ? "bg-white shadow-sm font-medium text-[#1D1D1F]"
-              : "text-[#6E6E73]"
-          }`}
-        >
-          {compact ? "Địa giới mới" : "Mới (từ 07/2025)"}
-        </button>
-      </div>
-
-      {/* Ten moi da anh xa / truong hop chia doi */}
-      {value.era === "old" && value.province && mappedNewDisplay && !sameName && (
-        <div className="text-xs text-[#0071E3]">
-          {value.province} → {mappedNewDisplay} (mới)
-        </div>
       )}
+
       {value.era === "old" && value.province && splitTargets && (
         <div className="text-xs text-amber-700">
-          Tỉnh Tiền Giang chia thành {splitTargets.join(" và ")} — tỉnh mới xác định theo
-          xã/phường khi đẩy đơn, không đoán trước.
+          Tỉnh Tiền Giang chia thành {splitTargets.join(" và ")} — tỉnh mới xác định theo xã/phường khi đẩy đơn.
         </div>
       )}
-      {value.era === "new" && value.province && (
-        <div className="text-xs text-[#6E6E73]">
-          Địa giới mới (từ 07/2025): {value.province} — không còn cấp quận/huyện.
-        </div>
-      )}
-
-      <div className={compact ? `grid gap-2 ${value.era === "old" ? "grid-cols-3" : "grid-cols-2"}` : "space-y-2"}>
-      {/* Tinh / TP */}
-      <div className="min-w-0">
-        <label className={labelCls}>Tỉnh / Thành phố</label>
-        <select
-          value={value.province}
-          onChange={(e) => changeProvince(e.target.value)}
-          className={selectCls}
-        >
-          <option value="">— Chọn tỉnh / thành phố —</option>
-          {provinceOptions.map((p) => (
-            <option key={`${p.code}-${p.name}`} value={p.name}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Quan / Huyen — chi che do cu */}
-      {value.era === "old" && (
-        <div className="min-w-0">
-          <label className={labelCls}>Quận / Huyện</label>
-          <select
-            value={value.district}
-            onChange={(e) => changeDistrict(e.target.value)}
-            disabled={!value.province}
-            className={selectCls}
-          >
-            <option value="">— Chọn quận / huyện —</option>
-            {withCurrent(districts, value.district).map((d) => (
-              <option key={`${d.code}-${d.name}`} value={d.name}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {/* Phuong / Xa */}
-      <div className="min-w-0">
-        <label className={labelCls}>Phường / Xã</label>
-        {wardOther ? (
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              value={value.ward}
-              onChange={(e) => set({ ward: e.target.value })}
-              placeholder="Nhập tên phường / xã..."
-              className={`${inputCls} flex-1`}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setWardOther(false);
-                set({ ward: "" });
-              }}
-              className="shrink-0 h-10 px-2 text-xs text-[#0071E3] font-medium"
-            >
-              Chọn list
-            </button>
-          </div>
-        ) : (
-          <select
-            value={value.ward}
-            onChange={(e) => changeWard(e.target.value)}
-            disabled={!value.province || (value.era === "old" && !value.district && oldWards.length === 0)}
-            className={selectCls}
-          >
-            <option value="">— Chọn phường / xã —</option>
-            {wardOptions.map((w) => (
-              <option key={`${w.code}-${w.name}`} value={w.name}>
-                {w.name}
-              </option>
-            ))}
-            <option value={OTHER_VALUE}>Tên khác (nhập tay)…</option>
-          </select>
-        )}
-      </div>
-      </div>
-
-      {/* So nha / duong / thon xom */}
-      <div>
-        <label className={labelCls}>Số nhà, đường, thôn / xóm</label>
-        <input
-          type="text"
-          value={value.detail}
-          onChange={(e) => set({ detail: e.target.value })}
-          placeholder="Vd: Số 12 đường Nguyễn Trãi, Xóm 7"
-          className={inputCls}
-        />
-      </div>
-
-      {note && <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">{note}</div>}
+      {note && <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-700">{note}</div>}
     </div>
   );
 }

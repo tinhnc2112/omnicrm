@@ -40,7 +40,7 @@ export function MobileTabBar() {
             <Link
               key={item.href}
               href={item.href}
-              prefetch={true}
+              prefetch={item.href === "/conversations" || item.href === "/orders"}
               className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 min-h-[56px] py-2 cursor-pointer active:scale-[0.98] transition-colors ${
                 isActive
                   ? "text-[#0071E3] shadow-[inset_0_2px_0_#0071E3]"

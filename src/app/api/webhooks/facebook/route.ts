@@ -38,11 +38,19 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const rawBody = await req.text();
+    if (rawBody.length > 1024 * 1024) {
+      return new Response("Payload Too Large", { status: 413 });
+    }
     const signature = req.headers.get("x-hub-signature-256");
     const config = await getFbWebhookConfig();
     const appSecret = process.env.FACEBOOK_APP_SECRET || (config as any).appSecret;
 
-    // Xác thực chữ ký HMAC-SHA256 từ Meta để chống giả mạo tin nhắn
+    // Xác thực chữ ký HMAC-SHA256 từ Meta để chống giả mạo tin nhắn.
+    // Fail-closed: thiếu App Secret thì từ chối, không xử lý payload.
+    if (!appSecret) {
+      console.error("-> WEBHOOK BỊ TỪ CHỐI: Chưa cấu hình FACEBOOK_APP_SECRET");
+      return new Response("Forbidden: Webhook secret not configured", { status: 403 });
+    }
     if (appSecret) {
       if (!signature) {
         console.error("-> WEBHOOK BỊ TỪ CHỐI: Thiếu header x-hub-signature-256");
@@ -64,10 +72,6 @@ export async function POST(req: NextRequest) {
         console.error("-> WEBHOOK BỊ TỪ CHỐI: Chữ ký x-hub-signature-256 không hợp lệ!");
         return new Response("Forbidden: Invalid signature", { status: 403 });
       }
-    } else {
-      console.warn(
-        "-> [CẢNH BÁO BẢO MẬT]: Chưa thiết lập FACEBOOK_APP_SECRET trong biến môi trường. Webhook đang chạy ở chế độ tương thích."
-      );
     }
 
     const body = JSON.parse(rawBody);
@@ -77,6 +81,9 @@ export async function POST(req: NextRequest) {
         ...(config.connectedPages || []).map((p) => p.pageId),
         config.pageId || "",
       ]);
+      if (!Array.isArray(body.entry) || body.entry.length > 100) {
+        return new Response("Bad Request", { status: 400 });
+      }
       for (const entry of body.entry) {
         const pageId = entry.id;
         // Bo qua su kien cua trang chua ket noi: tranh tin nhan gia mao
@@ -84,7 +91,7 @@ export async function POST(req: NextRequest) {
         if (!knownPageIds.has(pageId)) continue;
 
         if (entry.messaging && Array.isArray(entry.messaging)) {
-          for (const event of entry.messaging) {
+          for (const event of entry.messaging.slice(0, 100)) {
             const senderPsid = event.sender?.id;
             // Khach da doc tin Trang gui: chi cap nhat watermark, khong
             // tao tin nhan. Truoc day route truc tiep bo qua event nay vi
@@ -155,10 +162,6 @@ export async function POST(req: NextRequest) {
             }
             if ((!effectiveText && webhookAttachments.length === 0) || senderPsid === pageId) continue;
 
-            console.log(`=== [TIN NHẮN REAL-TIME TỪ FACEBOOK] ===`);
-            console.log(`Page ID: ${pageId}`);
-            console.log(`Khách hàng (PSID): ${senderPsid}`);
-            console.log(`Nội dung: ${effectiveText} (${webhookAttachments.length} đính kèm)`);
 
             // Lưu tin nhắn và khách hàng vào kho dữ liệu thật
             try {

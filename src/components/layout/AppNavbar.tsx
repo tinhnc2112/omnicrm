@@ -16,7 +16,12 @@ import {
   LogOut,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
-import { ConnectChannelModal } from "@/components/modals/ConnectChannelModal";
+import dynamic from "next/dynamic";
+
+const ConnectChannelModal = dynamic(
+  () => import("@/components/modals/ConnectChannelModal").then((m) => m.ConnectChannelModal),
+  { ssr: false }
+);
 import { ChannelSelect } from "@/components/layout/ChannelSelect";
 
 export function AppNavbar() {
@@ -108,7 +113,7 @@ export function AppNavbar() {
               <Link
                 key={item.href}
                 href={item.href}
-                prefetch={true}
+                prefetch={item.href === "/conversations" || item.href === "/orders"}
                 className={`h-9 px-3 rounded-full text-sm transition-all duration-200 active:scale-[0.98] flex items-center space-x-1.5 cursor-pointer border ${
                   isActive
                     ? "bg-[#F5F5F7] border-[#D2D2D7] text-[#1D1D1F] font-medium"

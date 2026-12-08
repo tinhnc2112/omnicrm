@@ -766,7 +766,7 @@ export function PosOrderRightColumn() {
   return (
     <div className="hidden md:flex w-[30%] min-w-[320px] max-w-[380px] h-full bg-white flex-col select-none border-l border-[#D2D2D7]">
       {/* Tabs */}
-      <div className="h-16 border-b border-[#D2D2D7] flex items-center px-3 bg-white space-x-1 shrink-0">
+      <div className="h-12 border-b border-[#D2D2D7] flex items-center px-3 bg-white space-x-1 shrink-0">
         <button
           onClick={() => setActiveRightTab("INFO")}
           className={`flex-1 h-9 text-[13px] rounded-lg active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer font-medium border ${
@@ -805,7 +805,7 @@ export function PosOrderRightColumn() {
       )}
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {activeRightTab === "INFO" ? (
           /* TAB 1: THÔNG TIN KHÁCH */
           <div className="space-y-3.5 text-[13px]">
@@ -1047,7 +1047,7 @@ export function PosOrderRightColumn() {
           </div>
         ) : (
           /* TAB 2: TẠO ĐƠN HÀNG */
-          <div className="space-y-4 text-[13px]">
+          <div className="space-y-3 text-[13px]">
             {/* Customer Box in POS: Direct editing + Click to open detailed modal */}
             <div className="p-3 bg-[#F5F5F7] border border-[#D2D2D7] rounded-[18px] space-y-2.5 text-[13px]">
               <div className="flex items-center justify-between">
@@ -1377,29 +1377,27 @@ export function PosOrderRightColumn() {
                 />
               </div>
 
-              <div className="flex justify-between items-center pt-2 border-t border-[#D2D2D7] font-medium">
-                <span className="text-[#1D1D1F] font-medium">Tổng thu hộ (COD):</span>
-                <span className="text-[14px] font-semibold text-[#1D1D1F] tabular-nums">
-                  {codAmount.toLocaleString("vi-VN")}₫
-                </span>
-              </div>
             </div>
-
-            {/* Submit button */}
-            <button
-              onClick={handleCreateOrder}
-              disabled={isSubmitting || draftOrder.items.length === 0}
-              className={`w-full h-10 rounded-lg text-[13px] font-semibold active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-none ${
-                draftOrder.items.length > 0 && !isSubmitting
-                  ? "bg-[#0071E3] hover:bg-[#0077ED] text-white"
-                  : "bg-[#F5F5F7] text-[#86868B] cursor-not-allowed"
-              }`}
-            >
-              {isSubmitting ? "Đang lưu đơn hàng..." : "Lưu / Tạo đơn hàng"}
-            </button>
           </div>
         )}
       </div>
+
+      {activeRightTab === "ORDER" && (
+        <div className="flex shrink-0 items-center gap-3 border-t border-[#D2D2D7] bg-white px-3 py-2.5" style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}>
+          <div className="shrink-0 leading-tight">
+            <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
+            <div className="text-[14px] font-semibold tabular-nums text-[#1D1D1F]">{codAmount.toLocaleString("vi-VN")}₫</div>
+          </div>
+          <button
+            type="button"
+            onClick={handleCreateOrder}
+            disabled={isSubmitting || draftOrder.items.length === 0}
+            className={`h-10 min-w-0 flex-1 rounded-full text-[13px] font-semibold transition-colors ${draftOrder.items.length > 0 && !isSubmitting ? "bg-[#0071E3] text-white hover:bg-[#0077ED]" : "cursor-not-allowed bg-[#F5F5F7] text-[#86868B]"}`}
+          >
+            {isSubmitting ? "Đang lưu..." : "Lưu / Tạo đơn"}
+          </button>
+        </div>
+      )}
 
       {/* Modal Chỉnh Sửa Chi Tiết Thông Tin Khách Hàng */}
       {isCustomerModalOpen && (

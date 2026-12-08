@@ -565,7 +565,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       const result = await res.json();
       if (result.success) {
         if (result.pageInfo) {
-          set({ facebookConnectedPage: result.pageInfo });
+          const prevPage = get().facebookConnectedPage;
+          if (!prevPage || prevPage.id !== result.pageInfo.id || prevPage.name !== result.pageInfo.name || prevPage.avatar !== result.pageInfo.avatar) {
+            set({ facebookConnectedPage: result.pageInfo });
+          }
         }
         // Shape moi (flat) + fallback ve `data` cu.
         const convs = result.conversations ?? result.data?.conversations;
@@ -631,7 +634,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               }
             }
           }
-          set((state) => ({
+          const isEmptyDelta =
+            useDelta &&
+            convs.length === 0 &&
+            deletedIds.length === 0 &&
+            (!msgs || Object.keys(msgs).length === 0) &&
+            (!custs || Object.keys(custs).length === 0);
+          if (!isEmptyDelta) set((state) => ({
             conversations: mergedConversations,
             selectedConversationId:
               state.selectedConversationId &&
@@ -655,7 +664,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           // Hook avatar cho tin nhan moi: hoi thoai moi/cap nhat nhung chua
           // co anh that -> hoi Extension lay avatar ngay (quét nho 10
           // thread moi nhat). Chay ca khi poll nen 5s.
-          void resolveAvatarsForFreshConversations(mergedConversations, prevById);
+          if (convs.length > 0) void resolveAvatarsForFreshConversations(mergedConversations, prevById);
 
           // Quét nền UID & Avatar từ Extension chỉ khi không phải background polling định kỳ
           if (!options?.isBackgroundPoll) {

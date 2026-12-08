@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isCronAuthorized } from "@/lib/cronAuth";
 import { reconcileMissingAutoOrders } from "@/lib/autoOrderFromPhone";
 import {
   fastSyncLatestConversationsDetailed,
@@ -32,24 +33,10 @@ export const maxDuration = 300;
  * sot khach.
  */
 export async function GET(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  const auth = req.headers.get("authorization") || "";
-  const ua = (req.headers.get("user-agent") || "").toLowerCase();
-  const bearerOk = !!secret && auth === `Bearer ${secret}`;
-  const isVercelCron = ua.includes("vercel-cron");
-  const pullHeader = req.headers.get("x-pull-secret") || "";
   const cfg = await getFbWebhookConfig().catch(() => null);
-  const pullSecret = cfg?.fbWorkerPullSecret || "";
-  const pullOk = !!pullSecret && pullHeader === pullSecret;
-  if (secret && !bearerOk && !isVercelCron && !pullOk) {
+  if (!isCronAuthorized(req, cfg?.fbWorkerPullSecret)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
-  if (!secret) {
-    console.warn(
-      "[cron reconcile-auto-orders] CRON_SECRET chua cau hinh — chap nhan request; Worker pull secret duoc chap nhan khi co."
-    );
-  }
-
   const startedAt = Date.now();
   try {
     const workerPull = await pullWorkerMessages().catch((err) => {

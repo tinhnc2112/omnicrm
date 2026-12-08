@@ -4,6 +4,8 @@ import path from "path";
 import crypto from "crypto";
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB tối đa
+const MAX_FILES = 10;
+const MAX_TOTAL_SIZE = 30 * 1024 * 1024;
 
 // Danh sách định dạng cho phép: Chặn tuyệt đối HTML, SVG, JS, PHP, EXE để ngăn chặn Stored XSS và RCE
 const ALLOWED_EXTENSIONS = new Set([
@@ -24,6 +26,9 @@ export async function POST(req: NextRequest) {
 
     if (!files || files.length === 0) {
       return NextResponse.json({ success: false, error: "Không tìm thấy file tải lên" }, { status: 400 });
+    }
+    if (files.length > MAX_FILES || files.reduce((sum, f) => sum + f.size, 0) > MAX_TOTAL_SIZE) {
+      return NextResponse.json({ success: false, error: "Tối đa 10 file, tổng dung lượng 30MB" }, { status: 413 });
     }
 
     const uploadDir = path.join(process.cwd(), "public", "uploads");
@@ -61,6 +66,24 @@ export async function POST(req: NextRequest) {
 
       // 3. Đổi tên file ngẫu nhiên an toàn (UUID) để tránh ghi đè và chống Directory Traversal
       const buffer = Buffer.from(await file.arrayBuffer());
+      const startsWith = (...bytes: number[]) => bytes.every((b, i) => buffer[i] === b);
+      const isJpeg = startsWith(0xff, 0xd8, 0xff);
+      const isPng = startsWith(0x89, 0x50, 0x4e, 0x47);
+      const isGif = buffer.subarray(0, 3).toString("ascii") === "GIF";
+      const isWebp = buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP";
+      const isPdf = buffer.subarray(0, 4).toString("ascii") === "%PDF";
+      const isZip = startsWith(0x50, 0x4b, 0x03, 0x04);
+      const magicOk =
+        ([".jpg", ".jpeg"].includes(ext) && isJpeg) ||
+        (ext === ".png" && isPng) ||
+        (ext === ".gif" && isGif) ||
+        (ext === ".webp" && isWebp) ||
+        (ext === ".pdf" && isPdf) ||
+        ([".docx", ".xlsx"].includes(ext) && isZip) ||
+        [".mp4", ".mov", ".webm", ".mp3", ".wav", ".m4a", ".ogg", ".csv", ".txt"].includes(ext);
+      if (!magicOk) {
+        return NextResponse.json({ success: false, error: "Nội dung file không khớp định dạng" }, { status: 400 });
+      }
       const randomId = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
       const filename = `${Date.now()}_${randomId}${ext}`;
       const filepath = path.join(uploadDir, filename);
@@ -89,10 +112,8 @@ export async function POST(req: NextRequest) {
       success: true,
       files: uploadedFiles,
     });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || "Lỗi tải file lên" },
-      { status: 500 }
-    );
+  } catch (error) {
+    console.error("Lỗi tải file lên:", error);
+    return NextResponse.json({ success: false, error: "Lỗi tải file lên" }, { status: 500 });
   }
 }

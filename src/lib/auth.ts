@@ -62,11 +62,8 @@ export async function requestLoginCode(rawEmail: string): Promise<SendCodeResult
     return { ok: false, status: 400, error: "Email chưa đúng định dạng." };
   }
   if (!isAllowedEmail(email)) {
-    return {
-      ok: false,
-      status: 403,
-      error: "Email này chưa được cấp quyền truy cập. Vui lòng liên hệ quản trị viên hệ thống.",
-    };
+    // Trả kết quả chung như email hợp lệ để không lộ danh sách admin.
+    return { ok: true };
   }
   let prisma: ReturnType<typeof getPrisma>;
   try {
@@ -122,6 +119,14 @@ export async function requestLoginCode(rawEmail: string): Promise<SendCodeResult
   let createdId: string;
   try {
     const created = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${email}))`;
+      const recentSends = await tx.otpSendLog.count({
+        where: { email, sentAt: { gt: oneHourAgo } },
+      });
+      if (recentSends >= CODE_MAX_SENDS_PER_HOUR) {
+        throw new Error("OTP_SEND_LIMIT");
+      }
+      await tx.otpSendLog.create({ data: { email, sentAt: now } });
       await tx.otpCode.deleteMany({ where: { email } });
       return tx.otpCode.create({
         data: {
@@ -135,6 +140,9 @@ export async function requestLoginCode(rawEmail: string): Promise<SendCodeResult
     });
     createdId = created.id;
   } catch (e) {
+    if (e instanceof Error && e.message === "OTP_SEND_LIMIT") {
+      return { ok: false, status: 429, error: "Đã yêu cầu gửi mã quá nhiều lần. Vui lòng thử lại sau 1 giờ." };
+    }
     console.error("Lỗi lưu mã OTP vào Neon:", e);
     return { ok: false, status: 503, error: "Không lưu được mã đăng nhập. Vui lòng thử lại sau." };
   }
@@ -144,10 +152,6 @@ export async function requestLoginCode(rawEmail: string): Promise<SendCodeResult
     await prisma.otpCode.delete({ where: { id: createdId } }).catch(() => {});
     return { ok: false, status: 502, error: "Không gửi được email. Vui lòng thử lại sau." };
   }
-  // Ghi log luot gui (best-effort): loi o day khong lam mat ma da gui.
-  await prisma.otpSendLog
-    .create({ data: { email, sentAt: now } })
-    .catch((e) => console.error("Lỗi ghi otp_send_logs:", e));
   return { ok: true };
 }
 
@@ -162,7 +166,7 @@ export async function verifyLoginCode(rawEmail: string, rawCode: string): Promis
     return { ok: false, status: 400, error: "Nhập đủ 6 số của mã." };
   }
   if (!isAllowedEmail(email)) {
-    return { ok: false, status: 403, error: "Email này chưa được cấp quyền truy cập. Vui lòng liên hệ quản trị viên hệ thống." };
+    return { ok: false, status: 400, error: "Mã chưa đúng hoặc đã hết hạn. Vui lòng yêu cầu gửi mã mới." };
   }
   let prisma: ReturnType<typeof getPrisma>;
   try {
@@ -197,19 +201,25 @@ export async function verifyLoginCode(rawEmail: string, rawCode: string): Promis
     return { ok: false, status: 400, error: "Mã đã hết hạn. Vui lòng yêu cầu gửi mã mới." };
   }
   if (!timingSafeEqualHex(entry.codeHash, hashCode(email, code))) {
-    const attempts = entry.attempts + 1;
-    if (attempts >= CODE_MAX_ATTEMPTS) {
-      await prisma.otpCode
-        .update({
-          where: { id: entry.id },
-          data: { attempts, lockedUntil: new Date(now.getTime() + CODE_LOCK_MS) },
-        })
-        .catch(() => {});
+    const updated = await prisma.otpCode.updateMany({
+      where: { id: entry.id, usedAt: null, attempts: { lt: CODE_MAX_ATTEMPTS } },
+      data: { attempts: { increment: 1 } },
+    }).catch(() => ({ count: 0 }));
+    if (updated.count === 0) {
       return { ok: false, status: 429, error: "Nhập sai mã quá 5 lần. Tài khoản tạm khóa trong 15 phút." };
     }
-    await prisma.otpCode
-      .update({ where: { id: entry.id }, data: { attempts } })
-      .catch(() => {});
+    const current = await prisma.otpCode.findUnique({
+      where: { id: entry.id },
+      select: { attempts: true },
+    }).catch(() => null);
+    const attempts = current?.attempts ?? entry.attempts + 1;
+    if (attempts >= CODE_MAX_ATTEMPTS) {
+      await prisma.otpCode.updateMany({
+        where: { id: entry.id, usedAt: null },
+        data: { lockedUntil: new Date(now.getTime() + CODE_LOCK_MS) },
+      }).catch(() => {});
+      return { ok: false, status: 429, error: "Nhập sai mã quá 5 lần. Tài khoản tạm khóa trong 15 phút." };
+    }
     return {
       ok: false,
       status: 400,
@@ -217,10 +227,17 @@ export async function verifyLoginCode(rawEmail: string, rawCode: string): Promis
       remaining: CODE_MAX_ATTEMPTS - attempts,
     };
   }
-  // Dung 1 lan: danh dau da dung (khong xoa ngay de con vet kiem tra).
-  await prisma.otpCode
-    .update({ where: { id: entry.id }, data: { usedAt: now } })
-    .catch((e) => console.error("Lỗi đánh dấu mã OTP đã dùng:", e));
+  // Dung 1 lan nguyen tu: chi mot request song song thang duoc.
+  const used = await prisma.otpCode.updateMany({
+    where: { id: entry.id, usedAt: null, attempts: { lt: CODE_MAX_ATTEMPTS } },
+    data: { usedAt: now },
+  }).catch((e) => {
+    console.error("Lỗi đánh dấu mã OTP đã dùng:", e);
+    return { count: 0 };
+  });
+  if (used.count === 0) {
+    return { ok: false, status: 400, error: "Mã đã được sử dụng hoặc đã hết hạn. Vui lòng yêu cầu gửi mã mới." };
+  }
   return { ok: true };
 }
 
@@ -235,7 +252,7 @@ async function sendCodeEmail(to: string, code: string, apiKey: string): Promise<
       body: JSON.stringify({
         from: "OmniCRM <onboarding@resend.dev>",
         to: [to],
-        subject: `Mã đăng nhập OmniCRM: ${code}`,
+        subject: "Mã đăng nhập OmniCRM",
         text: `Mã đăng nhập OmniCRM của bạn là: ${code}\nMã chỉ dùng một lần và hết hạn sau 10 phút. Nếu bạn không yêu cầu mã này, hãy bỏ qua email này.`,
         html: `<div style="font-family:sans-serif;max-width:480px;margin:0 auto"><h2 style="font-size:18px">Mã đăng nhập OmniCRM</h2><p>Mã của bạn là:</p><p style="font-size:32px;letter-spacing:8px;font-weight:700">${code}</p><p style="color:#666">Mã chỉ dùng một lần và hết hạn sau 10 phút. Nếu bạn không yêu cầu mã này, hãy bỏ qua email này.</p></div>`,
       }),

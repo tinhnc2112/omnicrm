@@ -155,6 +155,8 @@ export function CustomerAvatar({
           <img
             src={avatar}
             alt={cleanName}
+            loading="lazy"
+            decoding="async"
             onError={() => setImageError(true)}
             className="w-full h-full object-cover"
           />

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import dynamic from "next/dynamic";
 import {
   Search,
   Trash2,
@@ -34,15 +35,24 @@ import {
   Layers,
   Scale,
 } from "lucide-react";
-import * as XLSX from "xlsx";
 import { useCrmStore, canCancelOrder } from "@/stores/useCrmStore";
 import { CarrierProvider, Order, OrderItem, OrderStatus, Product, ProductVariant } from "@/types";
 import { detectCarrier } from "@/lib/vietnameseAddressParser";
 import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
 import { CustomerAvatar } from "@/components/conversations/CustomerAvatar";
-import { OrderPancakeDetailModal } from "@/components/modals/OrderPancakeDetailModal";
-import { SpxLabelPrintModal } from "@/components/modals/SpxLabelPrintModal";
-import { CancelOrderModal } from "@/components/orders/CancelOrderModal";
+const OrderPancakeDetailModal = dynamic(
+  () => import("@/components/modals/OrderPancakeDetailModal").then((m) => m.OrderPancakeDetailModal),
+  { ssr: false }
+);
+const SpxLabelPrintModal = dynamic(
+  () => import("@/components/modals/SpxLabelPrintModal").then((m) => m.SpxLabelPrintModal),
+  { ssr: false }
+);
+const CancelOrderModal = dynamic(
+  () => import("@/components/orders/CancelOrderModal").then((m) => m.CancelOrderModal),
+  { ssr: false }
+);
+import { AddressPicker, EMPTY_ADDRESS, buildFullAddress, type AddressPickerValue } from "@/components/orders/AddressPicker";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge, badgeVariants } from "@/components/ui/badge";
@@ -616,6 +626,7 @@ export default function OrdersPage() {
   const [createCustName, setCreateCustName] = useState("");
   const [createCustPhone, setCreateCustPhone] = useState("");
   const [createCustAddress, setCreateCustAddress] = useState("");
+  const [createAddressValue, setCreateAddressValue] = useState<AddressPickerValue>(EMPTY_ADDRESS);
   const [createChannelId, setCreateChannelId] = useState("");
   const [createWarehouseId, setCreateWarehouseId] = useState("");
   const [createProductSearch, setCreateProductSearch] = useState("");
@@ -1070,6 +1081,7 @@ export default function OrdersPage() {
     setCreateCustName("");
     setCreateCustPhone("");
     setCreateCustAddress("");
+    setCreateAddressValue(EMPTY_ADDRESS);
     setCreateChannelId(defCh ? defCh.id : "");
     setCreateWarehouseId(defWh ? defWh.id : "wh_default");
     setCreateProductSearch("");
@@ -1263,6 +1275,10 @@ export default function OrdersPage() {
           customerName: createCustName.trim(),
           customerPhone: createCustPhone.trim(),
           customerAddress: createCustAddress.trim(),
+          province: createAddressValue.province,
+          district: createAddressValue.district,
+          ward: createAddressValue.ward,
+          detailAddress: createAddressValue.detail,
           items,
           shippingFee: createShippingFee || 0,
           discount: createDiscount || 0,
@@ -1299,7 +1315,7 @@ export default function OrdersPage() {
   };
 
   // Xuất file Excel tất cả thông tin đơn hàng
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (filteredOrders.length === 0) {
       alert("Không có đơn hàng nào trong bộ lọc hiện tại để xuất Excel!");
       return;
@@ -1322,7 +1338,16 @@ export default function OrdersPage() {
       };
     });
 
-    const worksheet = XLSX.utils.json_to_sheet(exportRows);
+    const XLSX = await import("xlsx");
+    const safeRows = exportRows.map((row) =>
+      Object.fromEntries(
+        Object.entries(row).map(([key, value]) => [
+          key,
+          typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value,
+        ])
+      )
+    );
+    const worksheet = XLSX.utils.json_to_sheet(safeRows);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Danh_sach_don_hang");
     XLSX.writeFile(workbook, `FB_CRM_DonHang_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -2987,7 +3012,7 @@ export default function OrdersPage() {
                   </DropdownMenuItem>
                 </HoverDropdownMenu>
               </div>
-              <div className="flex-1 overflow-y-auto p-3 space-y-3">
+              <div className="min-h-0 flex-1 overflow-y-auto p-3 space-y-2">
                 <div className="bg-card rounded-2xl border border-border p-4">
                   <div className="flex items-center justify-between">
                     <span className="text-[14px] font-semibold">Sản phẩm</span>
@@ -3305,12 +3330,12 @@ export default function OrdersPage() {
                     </div>
                     <div>
                       <Label className="mb-1 block text-xs">Địa chỉ giao hàng</Label>
-                      <textarea
-                        rows={2}
-                        value={createCustAddress}
-                        onChange={(e) => setCreateCustAddress(e.target.value)}
-                        placeholder="Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố..."
-                        className="w-full px-3 py-2 bg-background border border-input rounded-xl text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none"
+                      <AddressPicker
+                        value={createAddressValue}
+                        onChange={(v) => {
+                          setCreateAddressValue(v);
+                          setCreateCustAddress(buildFullAddress(v));
+                        }}
                       />
                     </div>
                     {createMobileShipEditOpen && (
@@ -3344,22 +3369,26 @@ export default function OrdersPage() {
                   </div>
                 </div>
               </div>
-              <div className="shrink-0 px-3 py-3 bg-background border-t border-border">
-                {createError && (
-                  <p className="text-[13px] text-destructive mb-2">{createError}</p>
-                )}
-                <button
-                  type="button"
-                  onClick={handleConfirmCreate}
-                  disabled={isCreating}
-                  className="w-full h-11 rounded-xl bg-[#0071E3] text-white text-[14px] font-semibold disabled:opacity-50"
-                >
-                  {isCreating ? "Đang tạo..." : "Lưu"}
-                </button>
+              <div className="shrink-0 border-t border-border bg-background px-3 pt-2.5" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}>
+                {createError && <p className="mb-2 text-[13px] text-destructive">{createError}</p>}
+                <div className="flex items-center gap-3">
+                  <div className="shrink-0 leading-tight">
+                    <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
+                    <div className="text-[15px] font-semibold tabular-nums">{formatVND(createPaymentMethod === "COD" ? createTotal : 0)}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleConfirmCreate}
+                    disabled={isCreating}
+                    className="h-11 min-w-0 flex-1 rounded-full bg-[#0071E3] text-[14px] font-semibold text-white disabled:opacity-50"
+                  >
+                    {isCreating ? "Đang tạo..." : "Lưu"}
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-[13px] max-md:hidden">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3 text-[13px] max-md:hidden">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label className="mb-1 block text-xs">Tên khách hàng</Label>
@@ -3384,13 +3413,13 @@ export default function OrdersPage() {
               </div>
               <div>
                 <Label className="mb-1 block text-xs">Địa chỉ giao hàng</Label>
-                <textarea
-                  rows={2}
-                  value={createCustAddress}
-                  onChange={(e) => setCreateCustAddress(e.target.value)}
-                  placeholder="Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố..."
-                  className="w-full px-3 py-2 bg-background border border-input rounded-md text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none"
-                />
+                <AddressPicker
+                value={createAddressValue}
+                onChange={(v) => {
+                  setCreateAddressValue(v);
+                  setCreateCustAddress(buildFullAddress(v));
+                }}
+                      />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -3608,18 +3637,18 @@ export default function OrdersPage() {
                   <span className="text-muted-foreground">Giảm giá</span>
                   <span className="tabular-nums">-{formatVND(createDiscount || 0)}</span>
                 </div>
-                <div className="flex justify-between border-t border-border pt-1.5">
-                  <span className="font-medium">Tổng tiền cần thu</span>
-                  <span className="font-semibold text-destructive tabular-nums">{formatVND(createTotal)}</span>
-                </div>
               </div>
               {createError && <p className="text-[13px] text-destructive">{createError}</p>}
             </div>
-            <DialogFooter className="shrink-0 border-t border-border px-5 py-4 max-md:hidden">
-              <Button variant="outline" onClick={() => setIsModalOpen(false)} disabled={isCreating} className="text-[13px]">
+            <DialogFooter className="shrink-0 items-center border-t border-border px-4 py-2.5 max-md:hidden sm:justify-between">
+              <div className="mr-auto leading-tight">
+                <div className="text-[11px] text-[#6E6E73]">Tổng thu hộ (COD)</div>
+                <div className="text-[15px] font-semibold tabular-nums">{formatVND(createPaymentMethod === "COD" ? createTotal : 0)}</div>
+              </div>
+              <Button variant="outline" onClick={() => setIsModalOpen(false)} disabled={isCreating} className="rounded-full text-[13px]">
                 Hủy bỏ
               </Button>
-              <Button onClick={handleConfirmCreate} disabled={isCreating} className="text-[13px] font-semibold">
+              <Button onClick={handleConfirmCreate} disabled={isCreating} className="rounded-full bg-[#0071E3] px-5 text-[13px] font-semibold hover:bg-[#0077ED]">
                 {isCreating ? "Đang tạo..." : "Tạo đơn"}
               </Button>
             </DialogFooter>

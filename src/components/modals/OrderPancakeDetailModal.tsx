@@ -1370,11 +1370,11 @@ export function OrderPancakeDetailModal({
             ))}
           </div>
           {/* Noi dung cuon */}
-          <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2">
             {mobileTab === "PRODUCT" && (
               <>
                 {/* The Thong tin */}
-                <div className="rounded-2xl bg-white p-4">
+                <div className="rounded-[18px] bg-white p-3">
                   <div className="flex items-center gap-2">
                     <span className="text-[14px] font-semibold text-foreground">Thông tin</span>
                     <HoverDropdownMenu
@@ -1432,7 +1432,7 @@ export function OrderPancakeDetailModal({
                   </div>
                 </div>
                 {/* The San pham */}
-                <div className="rounded-2xl bg-white p-4">
+                <div className="rounded-[18px] bg-white p-3">
                   <div className="flex items-center">
                     <span className="text-[14px] font-semibold text-foreground">Sản phẩm</span>
                     <button
@@ -1559,7 +1559,7 @@ export function OrderPancakeDetailModal({
             {mobileTab === "CUSTOMER" && (
               <>
                 {/* Khach hang + nhan hang gon: ten/SDT/dia chi chi hien 1 lan */}
-                <div className="rounded-2xl bg-white p-4">
+                <div className="rounded-[18px] bg-white p-3">
                   <div className="flex items-center gap-2">
                     <CustomerAvatar
                       name={customerName}
@@ -1644,7 +1644,7 @@ export function OrderPancakeDetailModal({
                   {showMoreInfo && <div className="mt-3">{renderMoreInfo("mobile")}</div>}
                 </div>
                 {/* The Van chuyen */}
-                <div className="rounded-2xl bg-white p-4">
+                <div className="rounded-[18px] bg-white p-3">
                   <div className="flex items-center">
                     <span className="text-[14px] font-semibold text-foreground">Vận chuyển</span>
                     <button
@@ -1709,7 +1709,7 @@ export function OrderPancakeDetailModal({
             {mobileTab === "PAYMENT" && (
               <>
                 {/* The Thanh toan */}
-                <div className="rounded-2xl bg-white p-4">
+                <div className="rounded-[18px] bg-white p-3">
                   <div className="flex items-center">
                     <span className="text-[14px] font-semibold text-foreground">Thanh toán</span>
                     <button
@@ -1804,7 +1804,7 @@ export function OrderPancakeDetailModal({
                   )}
                 </div>
                 {/* The Ghi chu */}
-                <div className="rounded-2xl bg-white p-4">
+                <div className="rounded-[18px] bg-white p-3">
                   <div className="text-[14px] font-semibold text-foreground">Ghi chú</div>
                   <textarea
                     value={internalNote}
@@ -1825,11 +1825,15 @@ export function OrderPancakeDetailModal({
             )}
           </div>
           {/* Footer: Thao tac + Luu */}
-          <div className="flex shrink-0 gap-3 bg-white px-3 pb-4 pt-3">
+          <div className="flex shrink-0 items-center gap-2 border-t border-[#D2D2D7] bg-white px-3 pt-2.5" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}>
+            <div className="shrink-0 leading-tight">
+              <div className="text-[11px] text-[#6E6E73]">COD</div>
+              <div className="text-[14px] font-semibold tabular-nums text-[#1D1D1F]">{codAmount.toLocaleString("vi-VN")}₫</div>
+            </div>
             <button
               type="button"
               onClick={() => setMobileActionsOpen(true)}
-              className="h-12 flex-1 rounded-xl border border-[#D2D2D7] bg-white text-[14px] font-medium text-foreground"
+              className="h-11 flex-1 rounded-full border border-[#D2D2D7] bg-white text-[14px] font-medium text-foreground"
             >
               Thao tác
             </button>
@@ -1837,7 +1841,7 @@ export function OrderPancakeDetailModal({
               type="button"
               onClick={handleSave}
               disabled={isSaving}
-              className="h-12 flex-1 rounded-xl bg-[#2563EB] text-[14px] font-semibold text-white disabled:opacity-60"
+              className="h-11 flex-1 rounded-full bg-[#0071E3] text-[14px] font-semibold text-white disabled:opacity-60"
             >
               {isSaving ? "Đang lưu..." : "Lưu"}
             </button>
@@ -1991,7 +1995,7 @@ export function OrderPancakeDetailModal({
         </div>
 
         {/* 2. MAIN BODY (SCROLLABLE 2 COLUMNS) — chi hien tren desktop */}
-        <div className="grid flex-1 grid-cols-1 gap-3.5 overflow-y-auto bg-muted/60 p-3.5 max-md:hidden lg:grid-cols-12">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto bg-[#F5F5F7] p-3 max-md:hidden lg:grid-cols-12">
           {/* LEFT COLUMN: PRODUCTS, FINANCIALS, PAYMENT, NOTES (8 cols) */}
           <div className="space-y-3.5 lg:col-span-8">
             {/* BOX 1: SẢN PHẨM & TÌM KIẾM */}
