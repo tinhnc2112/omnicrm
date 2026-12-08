@@ -20,9 +20,8 @@ export function CarrierConfigModal({
   const [inspectionPolicy, setInspectionPolicy] = useState("VIEW_NOT_TRY");
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  // Ten/SDT nguoi gui SPX luu qua POST /api/spx action "save-config".
-  // Dia chi lay hang khong con luu rieng o day: server lay tu kho xuat
-  // hang cua don (kho mac dinh khi xem cau hinh) va tra ve de hien thi.
+  // Địa chỉ kho/lấy hàng SPX lưu riêng qua POST /api/spx action
+  // "save-config", tách khỏi địa chỉ in trên nhãn và kho GV01.
   const [sender, setSender] = useState({
     name: "",
     phone: "",
@@ -63,13 +62,14 @@ export function CarrierConfigModal({
   if (!isOpen) return null;
 
   const senderMissing =
-    carrierCode === "SPX" && (!sender.name.trim() || !sender.phone.trim());
+    carrierCode === "SPX" &&
+    (!sender.name.trim() || !sender.phone.trim() || !sender.state.trim() || !sender.city.trim() || !sender.detailAddress.trim());
 
   const handleSave = async () => {
     // SPX: luu that dia chi lay hang; thieu thi bao loi, khong dong modal.
     if (carrierCode === "SPX") {
       if (senderMissing) {
-        setSaveError("Chưa đủ tên/SĐT người gửi. Địa chỉ lấy hàng được lấy từ kho xuất hàng trong tab Kho hàng.");
+        setSaveError("Chưa đủ địa chỉ kho/lấy hàng SPX: cần tên người gửi, SĐT, tỉnh, quận/huyện và số nhà/đường.");
         return;
       }
       setSaving(true);
@@ -78,7 +78,7 @@ export function CarrierConfigModal({
         const res = await fetch("/api/spx", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "save-config", sender: { name: sender.name, phone: sender.phone }, payer }),
+          body: JSON.stringify({ action: "save-config", sender, payer }),
         });
         const j = await res.json().catch(() => null);
         if (!res.ok || !j?.success) {
@@ -151,9 +151,9 @@ export function CarrierConfigModal({
           {carrierCode === "SPX" && (
             <div className="space-y-2 rounded-[12px] border border-[#D2D2D7] bg-[#F5F5F7]/60 p-3">
               <div>
-                <p className="text-xs font-medium text-[#1D1D1F]">Người gửi và địa chỉ lấy hàng SPX</p>
+                <p className="text-xs font-medium text-[#1D1D1F]">Địa chỉ kho/lấy hàng SPX</p>
                 <p className="text-[11px] text-[#6E6E73]">
-                  Địa chỉ lấy hàng tự lấy từ kho xuất hàng của từng đơn; phần dưới đang hiện kho mặc định. Muốn đổi địa chỉ, hãy sửa trong tab Kho hàng. Cấu hình này chỉ lưu tên/SĐT người gửi.
+                  Đây là địa chỉ SPX dùng để lấy hàng/tính phí/đẩy đơn. Địa chỉ in trên nhãn là cấu hình riêng trong Cài đặt mẫu nhãn SPX.
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -182,8 +182,7 @@ export function CarrierConfigModal({
                   <input
                     type="text"
                     value={sender.state}
-                    readOnly
-                    disabled
+                    onChange={(e) => setSender({ ...sender, state: e.target.value })}
                     placeholder="VD: Hải Phòng"
                     className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg bg-white text-[13px]"
                   />
@@ -193,8 +192,7 @@ export function CarrierConfigModal({
                   <input
                     type="text"
                     value={sender.city}
-                    readOnly
-                    disabled
+                    onChange={(e) => setSender({ ...sender, city: e.target.value })}
                     placeholder="VD: Tứ Kỳ"
                     className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg bg-white text-[13px]"
                   />
@@ -204,8 +202,7 @@ export function CarrierConfigModal({
                   <input
                     type="text"
                     value={sender.district}
-                    readOnly
-                    disabled
+                    onChange={(e) => setSender({ ...sender, district: e.target.value })}
                     placeholder="VD: Tân Kỳ"
                     className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg bg-white text-[13px]"
                   />
@@ -215,8 +212,7 @@ export function CarrierConfigModal({
                   <input
                     type="text"
                     value={sender.detailAddress}
-                    readOnly
-                    disabled
+                    onChange={(e) => setSender({ ...sender, detailAddress: e.target.value })}
                     placeholder="VD: Đội 3, Thôn Nghi Khê"
                     className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg bg-white text-[13px]"
                   />

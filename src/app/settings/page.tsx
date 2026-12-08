@@ -75,6 +75,8 @@ export default function SettingsPage() {
   const [isLabelPreviewOpen, setIsLabelPreviewOpen] = useState(false);
   const [labelPreviewHtml, setLabelPreviewHtml] = useState("");
   const [labelPreviewLoading, setLabelPreviewLoading] = useState(false);
+  const [labelAddress, setLabelAddress] = useState("Thất Hùng, Kinh Môn, Hải Dương");
+  const [labelAddressSaving, setLabelAddressSaving] = useState(false);
 
   const loadLabelTemplate = async (): Promise<string> => {
     try {
@@ -83,10 +85,33 @@ export default function SettingsPage() {
       if (j?.success) {
         setLabelTemplate(j.html || "");
         setLabelTemplateIsDefault(!!j.isDefault);
+        if (typeof j.labelAddress === "string" && j.labelAddress.trim()) {
+          setLabelAddress(j.labelAddress);
+        }
         return j.html || "";
       }
     } catch {}
     return labelTemplate;
+  };
+
+  const saveLabelAddress = async () => {
+    setLabelAddressSaving(true);
+    setLabelMsg("");
+    try {
+      const r = await fetch("/api/settings/spx-label-template", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ labelAddress }),
+      });
+      const j = await r.json();
+      if (!j.success) throw new Error(j.error || "Không lưu được địa chỉ in trên nhãn.");
+      setLabelAddress(j.labelAddress || labelAddress);
+      setLabelMsg("Đã lưu địa chỉ in trên nhãn.");
+    } catch (e: any) {
+      setLabelMsg(e?.message || "Không lưu được địa chỉ in trên nhãn.");
+    } finally {
+      setLabelAddressSaving(false);
+    }
   };
 
   const openLabelEditor = async () => {
@@ -168,6 +193,8 @@ export default function SettingsPage() {
         if (j?.data?.spx) setSpxStatus(j.data.spx);
       })
       .catch(() => {});
+    loadLabelTemplate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [copiedFbWebhook, setCopiedFbWebhook] = useState(false);
   const [isExtensionDetected, setIsExtensionDetected] = useState(false);
@@ -1440,13 +1467,36 @@ export default function SettingsPage() {
                   </div>
                   <p className="text-xs text-[#6E6E73] leading-relaxed">
                     Mẫu nhãn giao hàng SPX dùng để in vận đơn: có mã vạch, mã QR, mã phân
-                    loại, địa chỉ người gửi/người nhận và bảng nội dung hàng. Khi in nhãn
-                    ở trang Đơn hàng, app tự điền dữ liệu thật của đơn vào mẫu này.
+                    loại, địa chỉ in trên nhãn, địa chỉ người nhận và bảng nội dung hàng.
+                    Địa chỉ in trên nhãn là cấu hình riêng, tách khỏi địa chỉ kho/lấy hàng SPX.
                   </p>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[#1D1D1F] block">
+                      Địa chỉ in trên nhãn
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={labelAddress}
+                        onChange={(e) => setLabelAddress(e.target.value)}
+                        className="flex-1 h-9 px-3 border border-[#D2D2D7] rounded-lg bg-white text-[13px]"
+                      />
+                      <button
+                        onClick={saveLabelAddress}
+                        disabled={labelAddressSaving || !labelAddress.trim()}
+                        className="px-3 h-9 text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded-lg disabled:opacity-50"
+                      >
+                        Lưu địa chỉ nhãn
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[#6E6E73]">
+                      Chỉ dùng để in trên nhãn. Địa chỉ kho/lấy hàng SPX vẫn sửa trong cấu hình SPX.
+                    </p>
+                  </div>
                   <p className="text-xs text-[#6E6E73] leading-relaxed">
                     Dữ liệu tự điền: {"{PRINTING_COUNT}"} {"{PRINTING_TIME}"}{" "}
                     {"{TRACKING_BARCODE}"} {"{TRACKING_QR}"} {"{SORT_CODE}"}{" "}
-                    {"{WAREHOUSE_ADDRESS}"} {"{WAREHOUSE_PHONE_NUMBER_HIDE}"}{" "}
+                    {"{LABEL_SENDER_ADDRESS}"} {"{WAREHOUSE_PHONE_NUMBER_HIDE}"}{" "}
                     {"{SHIPPING_ADDRESS_HIDE}"} {"{BUYER_PHONE_NUMBER_HIDDEN}"}{" "}
                     {"{TOTAL_PRODUCT_QUANTITY}"} {"{PRODUCT_CUSTOM}"}.
                   </p>

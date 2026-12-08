@@ -180,7 +180,7 @@ export function buildSpxOrderPayload(
 ) {
   const sender = config.sender;
   if (!sender || !sender.name || !sender.phone || !sender.state || !sender.city || !sender.detailAddress) {
-    throw new Error("Chưa đủ địa chỉ lấy hàng từ kho xuất hàng. Hãy bổ sung địa chỉ kho trong tab Kho hàng.");
+    throw new Error("Chưa nhập đủ địa chỉ kho/lấy hàng của shop trong cấu hình người gửi SPX.");
   }
   if (!input.totalWeightGrams || input.totalWeightGrams <= 0) {
     throw new Error("Đơn chưa có cân nặng nên chưa tạo được vận đơn SPX.");

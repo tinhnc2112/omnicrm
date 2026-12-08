@@ -13,11 +13,7 @@ import {
   type LabelOrderRow,
   type LabelProductRow,
 } from "./dataStorage";
-import { resolveWarehouseSender } from "./spxConfig";
-import {
-  senderFromWarehouse,
-  type WarehouseSender,
-} from "./warehouseSender";
+import { getSpxConfig } from "./spxConfig";
 import { spxCookieTrackOrder, spxCookieGetSortCode } from "./spxCookieClient";
 import {
   SPX_LABEL_TEMPLATE_DEFAULT,
@@ -28,6 +24,7 @@ import {
 } from "./spxLabelTemplate";
 import {
   getLabelPrintCounts,
+  loadSpxLabelSenderAddress,
   loadSpxLabelTemplate,
   recordLabelPrints,
 } from "./spxLabelStorage";
@@ -152,7 +149,8 @@ async function buildLabelHtml(template: string, input: LabelInput): Promise<stri
     trackingBarcodeHtml:
       code128Svg(input.trackingCode, { moduleWidth: 1, height: 55 }) +
       `<div style="font-size:18px;font-weight:700;letter-spacing:0.5px;line-height:1.15;font-family:Arial,Helvetica,sans-serif;text-align:left;white-space:nowrap;">${escapeHtml(input.trackingCode)}</div>`,
-    warehouseAddress: input.senderAddress || input.senderName || "",
+    labelSenderAddress: input.senderAddress,
+    warehouseAddress: input.senderAddress,
     warehousePhoneHidden: maskVnPhone(input.senderPhone),
     shippingAddressHidden:
       input.receiverAddress || (input.receiverName ? `${input.receiverName}` : ""),
@@ -170,21 +168,23 @@ async function buildLabelHtml(template: string, input: LabelInput): Promise<stri
   );
 }
 
-async function loadDefaultSender(): Promise<WarehouseSender> {
-  try {
-    return await resolveWarehouseSender();
-  } catch {
-    // Khong doc duoc kho thi van in nhan, de trong dia chi gui;
-    // tuyet doi khong fallback dia chi cu trong cau hinh SPX.
-    return senderFromWarehouse(null);
-  }
+interface LabelSender {
+  senderName: string;
+  senderPhone: string;
+  senderAddress: string;
 }
 
-function labelSender(sender: WarehouseSender) {
+async function loadLabelSender(): Promise<LabelSender> {
+  const [labelAddress, config] = await Promise.all([
+    loadSpxLabelSenderAddress(),
+    getSpxConfig().catch(() => null),
+  ]);
   return {
-    senderName: sender.name,
-    senderPhone: sender.phone,
-    senderAddress: sender.addressText,
+    senderName: config?.sender?.name || "",
+    senderPhone: config?.sender?.phone || "",
+    // Chỉ địa chỉ cấu hình riêng cho nhãn; không dùng kho GV01 hay
+    // địa chỉ kho/lấy hàng trong cấu hình người gửi SPX.
+    senderAddress: labelAddress,
   };
 }
 
@@ -240,7 +240,7 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
   const uniqueIds = [...new Set(orderIds.filter(Boolean))];
   const [template, sender, counts, labelData] = await Promise.all([
     loadTemplate(),
-    loadDefaultSender(),
+    loadLabelSender(),
     readPrintCounts(uniqueIds),
     getOrdersForLabels(uniqueIds.filter((id) => id !== "sample")),
   ]);
@@ -252,7 +252,7 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
     if (orderId === "sample") {
       const html = await buildLabelHtml(template, {
         ...SAMPLE,
-        ...labelSender(sender),
+        ...sender,
         printCount: (counts[orderId] || 0) + 1,
       });
       return {
@@ -293,12 +293,9 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
     });
     const sortCode = await lookupSortCode(trackingCode);
     const printCount = (counts[orderId] || 0) + 1;
-    const orderSender = order.warehouse
-      ? senderFromWarehouse(order.warehouse, sender)
-      : sender;
     const html = await buildLabelHtml(template, {
       trackingCode,
-      ...labelSender(orderSender),
+      ...sender,
       receiverName: order.receiverName || order.customerName || "",
       receiverPhone: order.receiverPhone || order.customerPhone || "",
       receiverAddress:

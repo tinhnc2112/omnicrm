@@ -55,7 +55,7 @@ export const SPX_LABEL_TEMPLATE_DEFAULT = `<style>
 </div>
 <div style="display: flex; margin-top: 2px;">
 <div style="flex: 1; padding-right: 4px;"><span style="font-size: 9px;"><strong style="line-height: 1.25;">Từ: </strong></span>
-<div><span style="font-size: 9px; line-height: 1.25;">{WAREHOUSE_ADDRESS}</span></div>
+<div><span style="font-size: 9px; line-height: 1.25;">{LABEL_SENDER_ADDRESS}</span></div>
 <div><span style="font-size: 9px; line-height: 1.25;">SĐT: {WAREHOUSE_PHONE_NUMBER_HIDE}</span></div>
 </div>
 <div style="flex: 1; padding-left: 4px;"><span style="font-size: 9px;"><strong style="line-height: 1.25;">Đến: </strong></span>
@@ -73,7 +73,9 @@ export interface SpxLabelData {
   printingCount: number;
   printingTime: string; // da dinh dang, vd "13:34 03/12/2026" (khong khoang trang dau)
   trackingBarcodeHtml: string;
-  warehouseAddress: string;
+  labelSenderAddress: string;
+  /** @deprecated Alias cũ; luôn map sang địa chỉ in trên nhãn. */
+  warehouseAddress?: string;
   warehousePhoneHidden: string;
   shippingAddressHidden: string;
   buyerPhoneHidden: string;
@@ -87,7 +89,8 @@ export const SPX_LABEL_PLACEHOLDERS: { key: string; desc: string }[] = [
   { key: "{PRINTING_COUNT}", desc: "Số lần in (tự tăng mỗi lần in)" },
   { key: "{PRINTING_TIME}", desc: "Giờ in" },
   { key: "{TRACKING_BARCODE}", desc: "Mã vạch của mã vận đơn" },
-  { key: "{WAREHOUSE_ADDRESS}", desc: "Địa chỉ kho / người gửi" },
+  { key: "{LABEL_SENDER_ADDRESS}", desc: "Địa chỉ in trên nhãn (cấu hình riêng, không phải địa chỉ kho/lấy hàng SPX)" },
+  { key: "{WAREHOUSE_ADDRESS}", desc: "Tên cũ của {LABEL_SENDER_ADDRESS}; vẫn in địa chỉ trên nhãn" },
   { key: "{WAREHOUSE_PHONE_NUMBER_HIDE}", desc: "SĐT người gửi (che giữa)" },
   { key: "{SHIPPING_ADDRESS_HIDE}", desc: "Địa chỉ người nhận" },
   { key: "{BUYER_PHONE_NUMBER_HIDDEN}", desc: "SĐT người nhận (che giữa)" },
@@ -105,7 +108,8 @@ export function fillSpxLabelTemplate(template: string, d: SpxLabelData): string 
     "{PRINTING_COUNT}": String(d.printingCount),
     "{PRINTING_TIME}": d.printingTime,
     "{TRACKING_BARCODE}": d.trackingBarcodeHtml,
-    "{WAREHOUSE_ADDRESS}": escapeHtml(d.warehouseAddress),
+    "{LABEL_SENDER_ADDRESS}": escapeHtml(d.labelSenderAddress || d.warehouseAddress || ""),
+    "{WAREHOUSE_ADDRESS}": escapeHtml(d.labelSenderAddress || d.warehouseAddress || ""),
     "{WAREHOUSE_PHONE_NUMBER_HIDE}": escapeHtml(d.warehousePhoneHidden),
     "{SHIPPING_ADDRESS_HIDE}": escapeHtml(d.shippingAddressHidden),
     "{BUYER_PHONE_NUMBER_HIDDEN}": escapeHtml(d.buyerPhoneHidden),

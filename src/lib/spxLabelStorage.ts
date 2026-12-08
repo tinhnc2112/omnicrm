@@ -10,6 +10,8 @@ import { SPX_LABEL_TEMPLATE_DEFAULT } from "./spxLabelTemplate";
 import { sanitizeLabelHtml } from "./labelSanitize";
 
 export const SPX_LABEL_TEMPLATE_KEY = "spx_label_template_html";
+export const SPX_LABEL_SENDER_ADDRESS_KEY = "spx_label_sender_address";
+export const DEFAULT_SPX_LABEL_SENDER_ADDRESS = "Thất Hùng, Kinh Môn, Hải Dương";
 const LEGACY_TEMPLATE_FILE = path.join(process.cwd(), "data", "spx_label_template.json");
 const LEGACY_COUNTS_FILE = path.join(process.cwd(), "data", "spx_label_print_counts.json");
 
@@ -61,6 +63,23 @@ export async function loadSpxLabelTemplate(): Promise<{ html: string; isDefault:
     return { html: clean, isDefault: false };
   }
   return { html: SPX_LABEL_TEMPLATE_DEFAULT, isDefault: true };
+}
+
+export async function loadSpxLabelSenderAddress(): Promise<string> {
+  const row = await getPrisma().appConfig.findUnique({
+    where: { key: SPX_LABEL_SENDER_ADDRESS_KEY },
+  });
+  return row?.value?.trim() || DEFAULT_SPX_LABEL_SENDER_ADDRESS;
+}
+
+export async function saveSpxLabelSenderAddress(address: string): Promise<string> {
+  const clean = address.trim().replace(/\s+/g, " ");
+  await getPrisma().appConfig.upsert({
+    where: { key: SPX_LABEL_SENDER_ADDRESS_KEY },
+    create: { key: SPX_LABEL_SENDER_ADDRESS_KEY, value: clean },
+    update: { value: clean },
+  });
+  return clean;
 }
 
 export async function saveSpxLabelTemplate(html: string): Promise<string> {

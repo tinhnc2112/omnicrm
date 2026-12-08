@@ -11,11 +11,6 @@
 //   tren nen tang mo SPX. Day la dinh danh cua APP tich hop (FB CRM).
 import { getPrisma } from "./prisma";
 import { Prisma } from "@prisma/client";
-import {
-  missingWarehouseSenderFields,
-  senderFromWarehouse,
-  type WarehouseSender,
-} from "./warehouseSender";
 
 export interface SpxSenderInfo {
   name: string;
@@ -37,24 +32,24 @@ export interface SpxCarrierConfig {
   updatedAt?: string;
 }
 
-function senderIdentityOnly(sender: any): SpxSenderInfo | undefined {
+function normalizeSender(sender: any): SpxSenderInfo | undefined {
   if (!sender) return undefined;
-  // Dia chi trong settings.sender la cau hinh cu. Nguon su that hien tai
-  // la Warehouse cua don/kho mac dinh, nen chi giu ten + SDT nguoi gui.
+  // Địa chỉ kho/lấy hàng SPX là cấu hình riêng trong settings.sender.
+  // Nó tách khỏi địa chỉ in trên nhãn (AppConfig) và địa chỉ kho GV01.
   return {
     name: String(sender.name || "").trim(),
     phone: String(sender.phone || "").trim(),
-    state: "",
-    city: "",
-    district: "",
-    detailAddress: "",
+    state: String(sender.state || "").trim(),
+    city: String(sender.city || "").trim(),
+    district: String(sender.district || "").trim(),
+    detailAddress: String(sender.detailAddress || "").trim(),
   };
 }
 
 function toSpxConfig(row: any): SpxCarrierConfig | null {
   if (!row) return null;
   const settings = (row.settings || {}) as any;
-  // Duong cookie tam thoi chi can nguoi gui (ten/SDT) + dia chi kho,
+  // Duong cookie tam thoi chi can cau hinh nguoi gui/lay hang SPX,
   // khong can key chinh thuc — nen hang chi co sender van doc duoc.
   if (!row.shopId && !row.apiToken && !settings.sender) return null;
   return {
@@ -63,7 +58,7 @@ function toSpxConfig(row: any): SpxCarrierConfig | null {
     appId: row.clientId || "",
     appSecret: settings.appSecret || "",
     payer: settings.payer === "SHOP" ? "SHOP" : "CUSTOMER",
-    sender: senderIdentityOnly(settings.sender),
+    sender: normalizeSender(settings.sender),
     useTestHost: !!settings.useTestHost,
     updatedAt: row.updatedAt
       ? row.updatedAt instanceof Date
@@ -93,7 +88,7 @@ export async function saveSpxConfig(
     appId: (patch.appId ?? current?.appId ?? "").trim(),
     appSecret: patch.appSecret ? patch.appSecret.trim() : (current?.appSecret ?? ""),
     payer: patch.payer ?? current?.payer ?? "CUSTOMER",
-    sender: senderIdentityOnly(patch.sender ?? current?.sender),
+    sender: normalizeSender(patch.sender ?? current?.sender),
     useTestHost: patch.useTestHost ?? current?.useTestHost ?? false,
     updatedAt: new Date().toISOString(),
   };
@@ -132,53 +127,6 @@ export async function saveSpxConfig(
   return updated;
 }
 
-const WAREHOUSE_SENDER_SELECT = {
-  id: true,
-  name: true,
-  code: true,
-  phone: true,
-  province: true,
-  district: true,
-  ward: true,
-  detailAddress: true,
-  isDefault: true,
-  isActive: true,
-} as const;
-
-/**
- * Nguoi gui/lay hang luon lay dia chi tu kho xuat hang cua don.
- * Khong co warehouseId (nhan mau, kiem tra cau hinh) thi dung kho mac
- * dinh, sau do kho dang hoat dong dau tien. Ten/SDT nguoi gui lay tu
- * cau hinh SPX neu co; SDT kho thang SDT cau hinh cu.
- */
-export async function resolveWarehouseSender(
-  warehouseId?: string | null
-): Promise<WarehouseSender> {
-  const prisma = getPrisma();
-  const [config, warehouse] = await Promise.all([
-    getSpxConfig(),
-    warehouseId
-      ? prisma.warehouse.findUnique({
-          where: { id: warehouseId },
-          select: WAREHOUSE_SENDER_SELECT,
-        })
-      : prisma.warehouse.findFirst({
-          where: { isDefault: true },
-          select: WAREHOUSE_SENDER_SELECT,
-        }),
-  ]);
-  const fallbackWarehouse =
-    warehouse ||
-    (warehouseId
-      ? null
-      : await prisma.warehouse.findFirst({
-          where: { isActive: true },
-          orderBy: { createdAt: "asc" },
-          select: WAREHOUSE_SENDER_SELECT,
-        }));
-  return senderFromWarehouse(fallbackWarehouse, config?.sender);
-}
-
 export function maskCode(code: string): string {
   const c = (code || "").trim();
   if (c.length <= 4) return "•".repeat(Math.max(c.length, 1));
@@ -189,27 +137,33 @@ export function maskUserCode(userCode: string): string {
   return maskCode(userCode);
 }
 
+export function missingSpxSenderFields(sender?: SpxSenderInfo): string[] {
+  const missing: string[] = [];
+  if (!sender?.name) missing.push("tên người gửi");
+  if (!sender?.phone) missing.push("SĐT người gửi");
+  if (!sender?.detailAddress) missing.push("địa chỉ chi tiết kho/lấy hàng SPX");
+  if (!sender?.city) missing.push("quận/huyện kho/lấy hàng SPX");
+  if (!sender?.state) missing.push("tỉnh/thành phố kho/lấy hàng SPX");
+  return missing;
+}
+
 // Ban cong khai: du de giao dien hien thi trang thai, KHONG chua secretKey/appSecret.
 // configured = du ca 4 key thi client moi goi duoc API.
 export async function publicSpxConfig() {
-  const [config, sender] = await Promise.all([
-    getSpxConfig(),
-    resolveWarehouseSender(),
-  ]);
-  const senderMissing = missingWarehouseSenderFields(sender);
-  const senderPublic = {
-    ...sender,
-    source: "warehouse" as const,
-    missingFields: senderMissing,
-  };
+  const config = await getSpxConfig();
+  const sender = config?.sender;
+  const senderMissing = missingSpxSenderFields(sender);
+  const senderPublic = sender
+    ? { ...sender, source: "spx-config" as const, missingFields: senderMissing }
+    : undefined;
   if (!config) {
     return {
       configured: false,
       maskedUserCode: "",
       maskedAppId: "",
-      hasSenderAddress: senderMissing.length === 0,
+      hasSenderAddress: false,
       sender: senderPublic,
-      senderSource: "warehouse" as const,
+      senderSource: "spx-config" as const,
       senderMissing,
       payer: "CUSTOMER" as const,
       useTestHost: false,
@@ -221,10 +175,9 @@ export async function publicSpxConfig() {
     maskedUserCode: maskCode(config.userCode),
     maskedAppId: maskCode(config.appId),
     hasSenderAddress: senderMissing.length === 0,
-    // Dia chi lay hang lay tu kho mac dinh; cau hinh SPX chi giu ten/SDT
-    // nguoi gui va nguoi tra cuoc. Chi tra qua route da dang nhap.
+    // Đây là địa chỉ kho/lấy hàng SPX, tách riêng địa chỉ in trên nhãn.
     sender: senderPublic,
-    senderSource: "warehouse" as const,
+    senderSource: "spx-config" as const,
     senderMissing,
     payer: config.payer,
     useTestHost: !!config.useTestHost,
