@@ -229,12 +229,35 @@ export async function getInitialConversations(limit = 100): Promise<Conversation
   if (convs.length > 0) {
     const topId = convs[0].id;
     // 100 tin MOI NHAT cua hoi thoai moi nhat (desc roi dao lai asc).
-    const rows = await prisma.message.findMany({
-      where: { conversationId: topId },
-      orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
-      take: 100,
-    });
-    messages[topId] = rows.reverse().map((m: any) => toMessage(m));
+    // The SPX lay rieng va gop vao: moc van chuyen co the nam ngoai cua
+    // so 100 tin nhung van phai thay trong timeline.
+    const [rows, systemRows] = await Promise.all([
+      prisma.message.findMany({
+        where: { conversationId: topId },
+        orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
+        take: 100,
+      }),
+      prisma.message.findMany({
+        where: {
+          conversationId: topId,
+          senderType: "SYSTEM",
+          id: { startsWith: "spx_event_" },
+        },
+        orderBy: MSG_ORDER,
+        take: 200,
+      }),
+    ]);
+    const mergedRows = [...rows.reverse()];
+    const seenRowIds = new Set(mergedRows.map((m: any) => m.id));
+    for (const m of systemRows as any[]) {
+      if (!seenRowIds.has(m.id)) mergedRows.push(m);
+    }
+    mergedRows.sort(
+      (a: any, b: any) =>
+        new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+        Number(a.seq || 0) - Number(b.seq || 0)
+    );
+    messages[topId] = mergedRows.map((m: any) => toMessage(m));
   }
   return {
     serverTime: Date.now(),
@@ -372,12 +395,35 @@ export async function getConversationMessages(
   // Lay 100 tin MOI NHAT (lay desc roi dao lai asc de hien thi): lay asc
   // + take se tra 100 tin CU NHAT, hoi thoai dai (>100 tin) se thieu tin
   // moi — dung nhu ten goi o route ("100 tin moi nhat").
-  const rows = await prisma.message.findMany({
-    where: { conversationId },
-    orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
-    take: limit,
-  });
-  return rows.reverse().map((m: any) => toMessage(m));
+  const [rows, systemRows] = await Promise.all([
+    prisma.message.findMany({
+      where: { conversationId },
+      orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
+      take: limit,
+    }),
+    // The thong bao SPX khong duoc bien mat chi vi hoi thoai da co hon
+    // 100 tin sau moc giao hang.
+    prisma.message.findMany({
+      where: {
+        conversationId,
+        senderType: "SYSTEM",
+        id: { startsWith: "spx_event_" },
+      },
+      orderBy: MSG_ORDER,
+      take: 200,
+    }),
+  ]);
+  const mergedRows = [...rows.reverse()];
+  const seenRowIds = new Set(mergedRows.map((m: any) => m.id));
+  for (const m of systemRows as any[]) {
+    if (!seenRowIds.has(m.id)) mergedRows.push(m);
+  }
+  mergedRows.sort(
+    (a: any, b: any) =>
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+      Number(a.seq || 0) - Number(b.seq || 0)
+  );
+  return mergedRows.map((m: any) => toMessage(m));
 }
 
 /**
@@ -518,6 +564,35 @@ async function nextSeq(prisma: any, conversationId: string): Promise<number> {
 
 function uiAvatar(name: string, bg = "0284c7"): string {
   return `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=${bg}&color=ffffff&size=128&bold=true`;
+}
+
+
+const pendingReadKey = (pageId: string, psid: string) =>
+  `fb_pending_read_${pageId}_${psid}`;
+
+async function applyPendingReadWatermark(
+  prisma: any,
+  pageId: string,
+  psid: string,
+  conversationId: string
+): Promise<void> {
+  const key = pendingReadKey(pageId, psid);
+  const row = await prisma.appConfig.findUnique({ where: { key } }).catch(() => null);
+  const watermark = Number(row?.value || 0);
+  if (!watermark) return;
+  const conv = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    select: { lastReadAt: true },
+  });
+  if (!conv) return;
+  const prev = conv.lastReadAt ? conv.lastReadAt.getTime() : 0;
+  if (watermark > prev) {
+    await prisma.conversation.update({
+      where: { id: conversationId },
+      data: { lastReadAt: new Date(watermark) },
+    });
+  }
+  await prisma.appConfig.delete({ where: { key } }).catch(() => {});
 }
 
 /**
@@ -689,6 +764,13 @@ export async function handleIncomingWebhookMessage(event: {
     }
   }
 
+  await applyPendingReadWatermark(
+    prisma,
+    event.pageId,
+    event.senderPsid,
+    conversationId
+  ).catch(() => {});
+
   // Tu tao don khi khach gui SDT (chi tin moi that — ham tu chan tin cu
   // qua moc thoi gian, de backfill/dong bo lich su khong sinh don oat).
   if (phones.length > 0) {
@@ -795,26 +877,44 @@ export async function appendSentFacebookMessage(opts: {
 
 /**
  * Cap nhat moc "khach da doc" cho hoi thoai (tu event messaging_reads).
- * Chi tang, khong bao gio lui. Khong doi updatedAt.
+ * Chi tang, khong bao gio lui. updatedAt doi de delta poll lan toi UI;
+ * lastMessageAt/snippet/unread khong doi nen hoi thoai khong nhay len dau.
  */
 export async function markConversationRead(opts: {
   pageId: string;
   readerPsid: string;
   watermark: number;
-}): Promise<{ conversationId: string; lastReadAt: number } | null> {
+}): Promise<{ conversationId: string; lastReadAt: number; pending?: boolean } | null> {
   const prisma = getPrisma();
   const customerId = `fb_cust_${opts.readerPsid}`;
   const pageConvId = `fb_conv_${opts.pageId}_${opts.readerPsid}`;
   const legacyConvId = `fb_conv_${opts.readerPsid}`;
   const conv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId);
-  if (!conv) return null;
+  if (!conv) {
+    // Read event co the den truoc khi Graph dong bo tao hoi thoai. Luu
+    // watermark cho thay vi bo mat; handleIncoming/merge Graph se ap lai.
+    const key = pendingReadKey(opts.pageId, opts.readerPsid);
+    const row = await prisma.appConfig.findUnique({ where: { key } });
+    const next = Math.max(Number(row?.value || 0), opts.watermark);
+    await prisma.appConfig.upsert({
+      where: { key },
+      create: { key, value: String(next) },
+      update: { value: String(next) },
+    });
+    return { conversationId: "", lastReadAt: next, pending: true };
+  }
   const prev = conv.lastReadAt ? conv.lastReadAt.getTime() : 0;
-  if (opts.watermark <= prev) return { conversationId: conv.id, lastReadAt: prev };
-  await prisma.conversation.update({
-    where: { id: conv.id },
-    data: { lastReadAt: new Date(opts.watermark) },
-  });
-  return { conversationId: conv.id, lastReadAt: opts.watermark };
+  const next = Math.max(prev, opts.watermark);
+  if (next > prev) {
+    await prisma.conversation.update({
+      where: { id: conv.id },
+      data: { lastReadAt: new Date(next) },
+    });
+  }
+  await prisma.appConfig
+    .delete({ where: { key: pendingReadKey(opts.pageId, opts.readerPsid) } })
+    .catch(() => {});
+  return { conversationId: conv.id, lastReadAt: next };
 }
 
 // ---------------------------------------------------------------------------
@@ -1259,6 +1359,12 @@ async function mergeRawConversation(
       update: {},
     });
   }
+  await applyPendingReadWatermark(
+    prisma,
+    page.pageId,
+    customerPsid,
+    conversationId
+  ).catch(() => {});
   // Tag chi gan khi tao moi (khong doi tag cua hoi thoai da co).
   if (!existingConv) {
     const tagIds = hasPhone ? ["tag-1", "tag-2"] : ["tag-1"];

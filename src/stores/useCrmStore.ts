@@ -406,7 +406,28 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   fetchConversationMessages: async (conversationId: string) => {
     if (!conversationId) return;
     const loaded = (globalThis as any).__convMessagesLoaded as Set<string> | undefined;
-    if (loaded?.has(conversationId)) return;
+    const loadedAtMap = (globalThis as any).__convMessagesLoadedAt as
+      | Map<string, number>
+      | undefined;
+    const loadedAt = loadedAtMap?.get(conversationId) || 0;
+    const convUpdatedAt = Date.parse(
+      String(
+        get().conversations.find((c) => c.id === conversationId)?.updatedAt || ""
+      )
+    );
+    // Da tai truoc do nhung hoi thoai vua co cap nhat moi (vd the SPX
+    // vua duoc tao o server) thi tai lai; chi bo qua khi ban da tai con
+    // moi hon moc cap nhat cua hoi thoai. Cua so 15s chong goi trung
+    // khi selectConversation va effect cung kich hoat.
+    if (
+      loaded?.has(conversationId) &&
+      loadedAt > 0 &&
+      (Date.now() - loadedAt < 15000 ||
+        !Number.isFinite(convUpdatedAt) ||
+        convUpdatedAt <= loadedAt)
+    ) {
+      return;
+    }
     const inflight = (globalThis as any).__convMessagesInflight as Set<string> | undefined;
     if (inflight?.has(conversationId)) return;
     // KHONG dung lai khi store da co vai tin: poll delta chi dua tin moi
@@ -438,6 +459,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         });
         if (!loaded) (globalThis as any).__convMessagesLoaded = new Set<string>();
         (globalThis as any).__convMessagesLoaded.add(conversationId);
+        if (!loadedAtMap) {
+          (globalThis as any).__convMessagesLoadedAt = new Map<string, number>();
+        }
+        (globalThis as any).__convMessagesLoadedAt.set(conversationId, Date.now());
       }
     } catch {
       // Loi mang: khong danh dau da tai de lan bam sau thu lai.
@@ -593,7 +618,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                 const existing = nextMessages[cid] || [];
                 const seen = new Set(existing.map((m: any) => m.id));
                 const fresh = (arr as any[]).filter((m: any) => !seen.has(m.id));
-                nextMessages[cid] = [...existing, ...fresh];
+                // The SPX co createdAt la moc giao hang that, co the cu
+                // hon tin cuoi trong store. Phai sap lai theo thoi gian,
+                // khong append xuong cuoi timeline.
+                nextMessages[cid] = [...existing, ...fresh].sort(
+                  (a: any, b: any) =>
+                    new Date(a.createdAt || 0).getTime() -
+                    new Date(b.createdAt || 0).getTime()
+                );
               } else {
                 nextMessages[cid] = arr as any[];
               }

@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { extractPhonesFromText, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 import { getFbWebhookConfig } from "@/lib/webhookConfig";
-import { handleIncomingWebhookMessage } from "@/lib/realConversationsStore";
+import {
+  appendSentFacebookMessage,
+  handleIncomingWebhookMessage,
+  markConversationRead,
+} from "@/lib/realConversationsStore";
 
 /**
  * 1. GET: Xác thực Webhook với Meta for Developers
@@ -82,6 +86,18 @@ export async function POST(req: NextRequest) {
         if (entry.messaging && Array.isArray(entry.messaging)) {
           for (const event of entry.messaging) {
             const senderPsid = event.sender?.id;
+            // Khach da doc tin Trang gui: chi cap nhat watermark, khong
+            // tao tin nhan. Truoc day route truc tiep bo qua event nay vi
+            // khong co message.text, nen dau Da xem khong bao gio hien
+            // khi Worker forward thang ve app.
+            if (event.read?.watermark && senderPsid && senderPsid !== pageId) {
+              await markConversationRead({
+                pageId,
+                readerPsid: senderPsid,
+                watermark: Number(event.read.watermark) || 0,
+              }).catch((err) => console.error("Lỗi cập nhật đã xem:", err));
+              continue;
+            }
             const messageText = event.message?.text || "";
             const messageId = event.message?.mid;
             const rawAttachments = event.message?.attachments;
@@ -118,6 +134,25 @@ export async function POST(req: NextRequest) {
             }
 
             const effectiveText = messageText || templateText;
+            if (event.message?.is_echo && senderPsid === pageId) {
+              const recipientPsid = event.recipient?.id;
+              if (recipientPsid && messageId) {
+                const page = (config.connectedPages || []).find(
+                  (p: any) => p.pageId === pageId
+                );
+                await appendSentFacebookMessage({
+                  pageId,
+                  pageName: page?.pageName || config.pageName || "Fanpage Facebook",
+                  recipientPsid,
+                  messageId,
+                  text: effectiveText || "[Tệp đính kèm]",
+                  attachments:
+                    webhookAttachments.length > 0 ? webhookAttachments : undefined,
+                  timestamp,
+                }).catch((err) => console.error("Lỗi lưu tin echo:", err));
+              }
+              continue;
+            }
             if ((!effectiveText && webhookAttachments.length === 0) || senderPsid === pageId) continue;
 
             console.log(`=== [TIN NHẮN REAL-TIME TỪ FACEBOOK] ===`);

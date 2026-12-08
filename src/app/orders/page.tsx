@@ -2082,29 +2082,6 @@ export default function OrdersPage() {
           })}
         </HoverDropdownMenu>
       </div>
-      {/* 3. Thanh tac vu khi co don duoc chon: chi 2 nut Day don + In don.
-          Dong tieu de bang (thead) cung an khi co don duoc chon (xem muc 4). */}
-      {selectedOrderIds.length > 0 && (
-        <div className="bg-sky-50 border-b border-border px-4 py-1.5 hidden md:flex items-center gap-1.5 shrink-0">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setPushResult(null);
-              setIsCarrierModalOpen(true);
-            }}
-            className="text-xs"
-          >
-            <Truck />
-            <span>Đẩy đơn</span>
-          </Button>
-          <Button variant="outline" size="sm" onClick={handlePrintLabelForSelected} className="text-xs">
-            <Printer />
-            <span>In đơn</span>
-          </Button>
-        </div>
-      )}
-
       {/* 4. Bang danh sach: 10 cot du lieu (checkbox | ID | VC | Khach hang |
           SDT | San pham | Dia chi | Hanh trinh | Thoi gian | The/Ghi chu |
           Trang thai). Chi hien tren desktop (md+); mobile dung danh sach the
@@ -2129,16 +2106,56 @@ export default function OrdersPage() {
             <col className="w-[110px]" />
             <col className="w-[176px]" />
           </colgroup>
-          {selectedOrderIds.length === 0 && (
           <TableHeader className="bg-muted sticky top-0 z-10 whitespace-nowrap">
+            {selectedOrderIds.length > 0 ? (
+              <TableRow className="border-b bg-sky-50 hover:bg-sky-50">
+                <TableHead className="h-10 w-9 px-3 py-0 text-center text-xs font-medium text-muted-foreground">
+                  <Checkbox
+                    checked={
+                      filteredOrders.length > 0 &&
+                      selectedOrderIds.length === filteredOrders.length
+                        ? true
+                        : "indeterminate"
+                    }
+                    onCheckedChange={() => handleSelectAll(false)}
+                    aria-label="Bỏ chọn tất cả đơn hàng"
+                    title="Bỏ chọn tất cả"
+                  />
+                </TableHead>
+                <TableHead colSpan={10} className="h-10 px-2 py-0">
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setPushResult(null);
+                        setIsCarrierModalOpen(true);
+                      }}
+                      className="text-xs"
+                    >
+                      <Truck />
+                      <span>Đẩy đơn</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handlePrintLabelForSelected}
+                      className="text-xs"
+                    >
+                      <Printer />
+                      <span>In đơn</span>
+                    </Button>
+                  </div>
+                </TableHead>
+              </TableRow>
+            ) : (
             <TableRow className="border-b hover:bg-muted">
               <TableHead className="h-10 w-9 px-3 py-0 text-center text-xs font-medium text-muted-foreground">
                 <Checkbox
-                  checked={
-                    selectedOrderIds.length > 0 &&
-                    selectedOrderIds.length === filteredOrders.length
-                  }
+                  checked={false}
                   onCheckedChange={(v) => handleSelectAll(v === true)}
+                  aria-label="Chọn tất cả đơn hàng đang hiển thị"
+                  title="Chọn tất cả"
                 />
               </TableHead>
               <TableHead className="h-10 w-[92px] px-3 py-0 text-xs font-medium text-muted-foreground">ID</TableHead>
@@ -2152,8 +2169,8 @@ export default function OrdersPage() {
               <TableHead className="h-10 w-[110px] px-2 py-0 text-xs font-medium text-muted-foreground">Thẻ/Ghi chú</TableHead>
               <TableHead className="h-10 w-[176px] px-2 py-0 text-xs font-medium text-muted-foreground">Trạng thái</TableHead>
             </TableRow>
+            )}
           </TableHeader>
-          )}
 
           <TableBody className="divide-y divide-border text-foreground">
             {filteredOrders.length === 0 ? (

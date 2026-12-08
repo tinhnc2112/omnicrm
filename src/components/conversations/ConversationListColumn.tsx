@@ -649,7 +649,7 @@ export function ConversationListColumn({
                       </span>
 
                       {isSeen && (
-                        <span className="text-[10px] text-[#86868B] tabular-nums max-md:hidden">Đã xem</span>
+                        <span className="text-[10px] text-[#86868B] tabular-nums">✓✓ Đã xem</span>
                       )}
 
                       {/* Mobile kieu Pancake: badge do tron + phong bi

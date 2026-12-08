@@ -204,7 +204,12 @@ export function ChatMiddleColumn({
     )
     .map((m) => new Date(m.createdAt || 0).getTime())
     .filter((t) => Number.isFinite(t) && t > 0);
-  const visibleConversationMessages = conversationMessages.filter((m) => {
+  const sortedConversationMessages = [...conversationMessages].sort(
+    (a, b) =>
+      new Date(a.createdAt || 0).getTime() -
+      new Date(b.createdAt || 0).getTime()
+  );
+  const visibleConversationMessages = sortedConversationMessages.filter((m) => {
     if (m.senderType !== "AGENT" || m.content !== "Tin nhắn Facebook") return true;
     const t = new Date(m.createdAt || 0).getTime();
     if (!Number.isFinite(t) || t <= 0) return true;
@@ -217,8 +222,29 @@ export function ChatMiddleColumn({
   const lastReadAt = activeConv?.lastReadAt || 0;
   const isLastAgentSeen =
     lastAgentMessageAt > 0 && lastReadAt > 0 && lastReadAt >= lastAgentMessageAt;
+  const isSeenInHeader =
+    isLastAgentSeen && activeConv?.lastMessageSenderType === "AGENT";
+  // Dau Da xem nam duoi tin Trang gui cuoi cung da duoc khach doc, ke ca
+  // khi sau do khach da tra loi. Khong suy doan tu viec khach tra loi:
+  // chi dung watermark that tu Meta.
+  const seenAgentMessageId = (() => {
+    if (!lastReadAt) return "";
+    const seen = [...visibleConversationMessages]
+      .reverse()
+      .find(
+        (m) =>
+          m.senderType === "AGENT" &&
+          new Date(m.createdAt || 0).getTime() > 0 &&
+          new Date(m.createdAt || 0).getTime() <= lastReadAt
+      );
+    return seen?.id || "";
+  })();
   const seenTime = isLastAgentSeen
-    ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(
+    ? new Intl.DateTimeFormat("vi-VN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: "Asia/Ho_Chi_Minh",
+        }).format(
         new Date(lastReadAt)
       )
     : "";
@@ -605,8 +631,8 @@ export function ChatMiddleColumn({
                 (neu khach da xem tin Trang gui cuoi); chua xem thi hien
                 kenh. Desktop giu dong mo ta cu. */}
             <span className="text-xs text-[#6E6E73] block truncate mt-0.5 md:hidden">
-              {isLastAgentSeen
-                ? `Đã xem lúc ${seenTime}`
+              {isSeenInHeader
+                ? `✓✓ Đã xem lúc ${seenTime}`
                 : isComment
                   ? "Bình luận trên bài viết"
                   : activeConv.channelName || "Facebook Messenger"}
@@ -1099,10 +1125,10 @@ export function ChatMiddleColumn({
                     </div>
                   )}
 
-                  {isLastMessage && (
+                  {(isLastMessage || msg.id === seenAgentMessageId) && (
                     <div className="flex items-center space-x-1 mt-1 px-1 text-[10px] text-[#86868B] tabular-nums">
-                      <span>{msg.timestamp}</span>
-                      {isAgent && isLastAgentSeen ? (
+                      {isLastMessage && <span>{msg.timestamp}</span>}
+                      {isAgent && msg.id === seenAgentMessageId ? (
                         <span className="inline-flex items-center gap-1 text-[#6E6E73] font-medium" title={`Khách đã xem lúc ${seenTime}`}>
                           <CheckCheck className="w-3.5 h-3.5" />
                           <span>Đã xem lúc {seenTime}</span>

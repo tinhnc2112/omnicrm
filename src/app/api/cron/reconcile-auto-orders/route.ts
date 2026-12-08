@@ -7,6 +7,7 @@ import {
 import { pullWorkerMessages } from "@/lib/fbWebhookPull";
 import { getPrisma } from "@/lib/prisma";
 import { getFbWebhookConfig } from "@/lib/webhookConfig";
+import { refreshSpxTrackingIfDue } from "@/lib/spxTrackingRefresh";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -21,6 +22,9 @@ export const maxDuration = 300;
  * 3) Dong bo binh luan ca 2 Trang (bai thuong + bai an; bai ads khi da
  *    cau hinh ads_read).
  * 4) Quet lai SDT 48h va tao don bu chong trung.
+ * 5) Lam moi hanh trinh SPX cho don cho lay/dang giao (throttle 10 phut,
+ *    lease chong chay trung) de the thong bao vao timeline hoi thoai.
+ *    Loi SPX chi ghi health/error, khong lam gay dong bo tin nhan.
  *
  * Cloudflare Worker goi endpoint nay moi 5 phut bang scheduled handler;
  * Vercel Cron daily la lop du phong. Neu watermark/binh luan chua bat
@@ -71,6 +75,18 @@ export async function GET(req: NextRequest) {
     const comments = await syncCommentsFromMeta(true);
     const commentsCaughtUp = !comments.error && comments.pages.every((page) => !page.error);
     const reconcile = await reconcileMissingAutoOrders();
+    const spxTracking = await refreshSpxTrackingIfDue().catch((err) => {
+      console.warn("[cron reconcile-auto-orders] lam moi SPX loi:", err);
+      return {
+        ok: false,
+        skipped: false,
+        reason: "error",
+        stale: true,
+        lastAttemptAt: null,
+        lastSuccessAt: null,
+        lastError: String(err?.message || err),
+      };
+    });
     const caughtUp = conversationsCaughtUp && commentsCaughtUp && !reconcile.scannedTruncated;
 
     // Tom tat don hom nay theo gio Viet Nam (chi ma/gio/trang thai/nguon,
@@ -120,7 +136,7 @@ export async function GET(req: NextRequest) {
       );
     } else {
       console.log(
-        `[sync-health] OK caught-up rounds=${conversationRounds.length} comments=${comments.comments} reconcileCreated=${reconcile.created} todayOrders=${orderSummary.count}`
+        `[sync-health] OK caught-up rounds=${conversationRounds.length} comments=${comments.comments} reconcileCreated=${reconcile.created} todayOrders=${orderSummary.count} spxSkipped=${spxTracking.skipped} spxStale=${spxTracking.stale}`
       );
     }
 
@@ -134,6 +150,7 @@ export async function GET(req: NextRequest) {
       comments,
       commentsCaughtUp,
       ...reconcile,
+      spxTracking,
       orderSummary,
     });
   } catch (err) {
