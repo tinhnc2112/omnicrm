@@ -345,7 +345,12 @@ export function ConversationListColumn({
   const handleSyncMeta = async () => {
     const res = await syncRealFacebookNow();
     if (res.success) {
-      setSyncAlert(`Đã đồng bộ ${res.count ?? 0} cuộc trò chuyện`);
+      const spxText = res.spxSkipped
+        ? "; SPX đang cập nhật ở lượt khác"
+        : typeof res.spxRefreshed === "number"
+          ? `; SPX cập nhật ${res.spxRefreshed} đơn${res.spxFailed ? `, ${res.spxFailed} đơn lỗi` : ""}`
+          : "";
+      setSyncAlert(`Đã đồng bộ ${res.count ?? 0} cuộc trò chuyện${spxText}`);
       setTimeout(() => setSyncAlert(null), 3000);
     } else {
       setSyncAlert(res.error || "Không thể đồng bộ");

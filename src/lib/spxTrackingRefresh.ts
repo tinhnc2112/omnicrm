@@ -430,3 +430,88 @@ export async function refreshSpxTrackingIfDue(): Promise<SpxTrackingAutoRefreshR
       .catch(() => {});
   }
 }
+
+/**
+ * Manual SPX refresh for the explicit "Đồng bộ" button.
+ *
+ * Unlike refreshSpxTrackingIfDue(), this is not throttled: pressing the
+ * button always checks active SPX orders. It shares the same DB lease as
+ * automatic refresh, so manual/auto/cron runs cannot overlap. Errors are
+ * returned as a summary instead of thrown, allowing message sync to
+ * succeed even when SPX is unavailable or its cookie has expired.
+ */
+export async function refreshSpxTrackingManual(): Promise<SpxTrackingAutoRefreshResult> {
+  const prisma = getPrisma();
+  const token = randomUUID();
+  let leaseAcquired = false;
+  try {
+    leaseAcquired = await acquireLease(prisma, token);
+    if (!leaseAcquired) {
+      return {
+        ok: true,
+        skipped: true,
+        reason: "lease_held",
+        stale: false,
+        lastAttemptAt: null,
+        lastSuccessAt: null,
+        lastError: "",
+      };
+    }
+
+    const attemptAt = new Date().toISOString();
+    await setCfg(prisma, "spx_tracking_manual_last_attempt_at", attemptAt);
+    const refresh = await refreshSpxTracking({
+      statuses: ["WAITING_SHIPPER", "SHIPPED"],
+      includeLegacy: false,
+    });
+    const { results: _results, ...summary } = refresh;
+    const failedHard = refresh.cookieExpired || refresh.failed > 0;
+    const successAt = failedHard ? null : new Date().toISOString();
+    await setCfg(
+      prisma,
+      "spx_tracking_manual_last_result",
+      JSON.stringify(summary)
+    );
+    await setCfg(
+      prisma,
+      "spx_tracking_manual_last_error",
+      failedHard ? refresh.error || "spx_refresh_failed" : ""
+    );
+    if (successAt) {
+      await setCfg(prisma, "spx_tracking_manual_last_success_at", successAt);
+    }
+    return {
+      ok: !failedHard,
+      skipped: false,
+      stale: failedHard,
+      lastAttemptAt: attemptAt,
+      lastSuccessAt: successAt,
+      lastError: failedHard ? refresh.error || "spx_refresh_failed" : "",
+      refresh: summary,
+    };
+  } catch (err: any) {
+    const msg = String(err?.message || err);
+    await setCfg(prisma, "spx_tracking_manual_last_error", msg).catch(() => {});
+    return {
+      ok: false,
+      skipped: false,
+      reason: "error",
+      stale: true,
+      lastAttemptAt: new Date().toISOString(),
+      lastSuccessAt: null,
+      lastError: msg,
+    };
+  } finally {
+    if (leaseAcquired) {
+      await prisma.appConfig
+        .updateMany({
+          where: {
+            key: "spx_tracking_auto_lease",
+            value: { endsWith: `|${token}` },
+          },
+          data: { value: `${new Date(0).toISOString()}|released` },
+        })
+        .catch(() => {});
+    }
+  }
+}

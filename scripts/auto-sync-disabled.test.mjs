@@ -26,6 +26,20 @@ test("poll route gates background sync but manual sync stays complete", () => {
   assert.match(route, /syncCommentsFromMeta\(true\)/);
   assert.match(route, /reconcileMissingAutoOrders\(\)/);
   assert.match(route, /runManualSync\(limit\)/);
+  assert.match(route, /refreshSpxTrackingManual\(\)/);
+  assert.match(route, /spxTracking,/);
+});
+
+test("manual SPX refresh is unthrottled, leased and non-fatal", () => {
+  const source = read("src/lib/spxTrackingRefresh.ts");
+  assert.match(source, /export async function refreshSpxTrackingManual/);
+  assert.match(source, /acquireLease\(prisma, token\)/);
+  assert.match(source, /statuses: \["WAITING_SHIPPER", "SHIPPED"\]/);
+  assert.match(source, /spx_tracking_manual_last_attempt_at/);
+  assert.doesNotMatch(
+    source.slice(source.indexOf("refreshSpxTrackingManual")),
+    /AUTO_MIN_INTERVAL_MS/
+  );
 });
 
 test("cron sync endpoints no-op while auto sync is disabled", () => {

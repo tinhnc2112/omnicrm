@@ -14,6 +14,7 @@ import { RequestTiming } from "@/lib/timing";
 import { pullWorkerMessages } from "@/lib/fbWebhookPull";
 import { maybeReconcileMissingAutoOrders, reconcileMissingAutoOrders, RECONCILE_INTERVAL_MS } from "@/lib/autoOrderFromPhone";
 import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
+import { refreshSpxTrackingManual } from "@/lib/spxTrackingRefresh";
 
 export const maxDuration = 300;
 
@@ -30,7 +31,22 @@ async function runManualSync(limit = 60) {
     console.warn("[manual-sync] reconcile failed:", err);
     return { created: 0, scanned: 0, scannedTruncated: false, error: "reconcile_failed" };
   });
-  return { workerPull, merged, commentSync, reconcile };
+  // Manual sync also refreshes active SPX journeys/statuses because
+  // automatic SPX tracking is disabled. SPX failure is reported in the
+  // response but must not fail the whole message synchronization.
+  const spxTracking = await refreshSpxTrackingManual().catch((err) => {
+    console.warn("[manual-sync] SPX tracking refresh failed:", err);
+    return {
+      ok: false,
+      skipped: false,
+      reason: "error",
+      stale: true,
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastError: String(err?.message || err),
+    };
+  });
+  return { workerPull, merged, commentSync, reconcile, spxTracking };
 }
 
 // GET /api/facebook/conversations
@@ -291,7 +307,7 @@ export async function POST(req: NextRequest) {
     // Manual sync is intentionally complete even while automatic sync is
     // off: Worker/D1 pull, Graph conversations, comments, then reconcile
     // phone-number orders.
-    const { workerPull, merged, commentSync, reconcile } = await runManualSync(limit);
+    const { workerPull, merged, commentSync, reconcile, spxTracking } = await runManualSync(limit);
     // Sau dong bo, tra initial load moi (frontend fetch lai bang since=0).
     const delta = await getInitialConversations(100);
 
@@ -302,6 +318,7 @@ export async function POST(req: NextRequest) {
       commentCount: commentSync.comments,
       workerPull,
       reconcileCreated: reconcile.created,
+      spxTracking,
       autoSyncEnabled: AUTO_SYNC_ENABLED,
       hasMore: delta.conversations.length >= 100,
       conversations: delta.conversations,

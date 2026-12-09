@@ -121,7 +121,7 @@ interface CrmStore {
   isSyncingFacebook: boolean;
   facebookConnectedPage: { id: string; name: string; avatar: string } | null;
   fetchRealFacebookConversations: (options?: { isBackgroundPoll?: boolean; forceFull?: boolean; manualSync?: boolean }) => Promise<void>;
-  syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string }>;
+  syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string; spxRefreshed?: number; spxFailed?: number; spxSkipped?: boolean }>;
   // Tai them hoi thoai cu (cuon xuong cuoi danh sach).
   hasMoreConversations: boolean;
   isLoadingMoreConversations: boolean;
@@ -1134,7 +1134,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       if (data.success) {
         // Sau Dong bo: lay lai initial load day du (since=0).
         await get().fetchRealFacebookConversations({ forceFull: true, manualSync: true });
-        return { success: true, count: data.count };
+        return {
+          success: true,
+          count: data.count,
+          spxRefreshed: data.spxTracking?.refresh?.refreshed,
+          spxFailed: data.spxTracking?.refresh?.failed,
+          spxSkipped: data.spxTracking?.skipped,
+        };
       } else {
         return { success: false, error: data.error || "Không thể đồng bộ từ Facebook" };
       }
