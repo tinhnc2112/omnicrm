@@ -5,7 +5,7 @@
 // createdAt tong hop tu luc import (thu tu dung nho seq).
 import { Conversation, Customer, Message, MessageAttachment, TelecomCarrier } from "@/types";
 import { detectCarrier, extractPhonesFromText, parseVietnameseAddress } from "./vietnameseAddressParser";
-import { maybeCreateOrderFromPhone, resolvePhoneCustomer } from "./autoOrderFromPhone";
+import { maybeCreateOrderFromPhone, maybeCreateRepeatOrderForConversation, resolvePhoneCustomer } from "./autoOrderFromPhone";
 import { metaClient } from "./metaFacebookClient";
 import { getFbWebhookConfig } from "./webhookConfig";
 import { getPrisma } from "./prisma";
@@ -823,6 +823,10 @@ export async function handleIncomingWebhookMessage(event: {
         console.log(`[auto-order] khong tao don: khach ${customerId}, ly do ${autoRes.reason}`);
       }
     }
+  }
+
+  if (phones.length === 0) {
+    await maybeCreateRepeatOrderForConversation(conversationId);
   }
 
   // Ghi moc "tin ve qua webhook push" (AppConfig) de endpoint
