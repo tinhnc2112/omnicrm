@@ -23,6 +23,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Conversation, Tag } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { formatListTime, formatMessageTooltip } from "@/lib/messageTime";
+import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 
 
 // Hang hoi thoai memo: poll chi render lai hang co du lieu doi (conv
@@ -295,6 +296,7 @@ export function ConversationListColumn({
     // Dam bao co danh sach Trang cho dropdown doi Trang o header mobile
     // (AppNavbar thuong da tai roi; goi lai la GET lanh, khong anh huong gi).
     fetchChannels();
+    if (!AUTO_SYNC_ENABLED) return;
     const interval = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) {
         fetchRealFacebookConversations({ isBackgroundPoll: true });

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isCronAuthorized } from "@/lib/cronAuth";
+import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 
 import { backfillConversationsPage } from "@/lib/realConversationsStore";
 
@@ -25,6 +26,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
 
+  if (!AUTO_SYNC_ENABLED) {
+    return NextResponse.json({ ok: true, skipped: true, reason: "auto_sync_disabled" });
+  }
   try {
     const cursor = req.nextUrl.searchParams.get("cursor");
     const result = await backfillConversationsPage(cursor || null);

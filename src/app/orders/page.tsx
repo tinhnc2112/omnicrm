@@ -39,6 +39,7 @@ import { useCrmStore, canCancelOrder } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
 import { CarrierProvider, Order, OrderItem, OrderStatus, Product, ProductVariant } from "@/types";
 import { detectCarrier } from "@/lib/phoneHelpers";
+import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 import {
   getOrderPaymentSummary,
   sanitizeInternalNote,
@@ -543,6 +544,7 @@ export default function OrdersPage() {
   // Tao nhip de hieu ung tra hanh trinh chay lai sau khi het thoi gian cho,
   // ke ca khi danh sach don khong doi. Neu khong, loi cu bi giu suot phien.
   useEffect(() => {
+    if (!AUTO_SYNC_ENABLED) return;
     const timer = window.setInterval(
       () => setJourneyRetryTick((tick) => tick + 1),
       60 * 1000
@@ -606,6 +608,7 @@ export default function OrdersPage() {
   // sau 15 phút; đơn mới xuất hiện sau cũng được tra).
   // Gọi nối tiếp, cách nhau 500ms để khỏi dồn dập SPX; tối đa 10 đơn/lượt.
   useEffect(() => {
+    if (!AUTO_SYNC_ENABLED) return;
     if (!orders || orders.length === 0) return;
     const targets = orders
       .filter((o) => (o.carrierTrackingCode || "").trim())

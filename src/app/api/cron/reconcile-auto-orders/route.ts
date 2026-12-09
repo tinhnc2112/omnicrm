@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isCronAuthorized } from "@/lib/cronAuth";
+import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 import { reconcileMissingAutoOrders } from "@/lib/autoOrderFromPhone";
 import {
   fastSyncLatestConversationsDetailed,
@@ -36,6 +37,9 @@ export async function GET(req: NextRequest) {
   const cfg = await getFbWebhookConfig().catch(() => null);
   if (!isCronAuthorized(req, cfg?.fbWorkerPullSecret)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  }
+  if (!AUTO_SYNC_ENABLED) {
+    return NextResponse.json({ ok: true, skipped: true, reason: "auto_sync_disabled" });
   }
   const startedAt = Date.now();
   try {

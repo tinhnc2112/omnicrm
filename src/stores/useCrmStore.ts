@@ -22,6 +22,7 @@ import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension, cancelBatchVia
 import type { BatchProgress } from "@/lib/extensionBridge";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 import { sanitizeInternalNote } from "@/lib/orderPayment";
+import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 
 export interface DraftOrderState {
   warehouseId: string;
@@ -119,7 +120,7 @@ interface CrmStore {
   // Facebook Live Real Data
   isSyncingFacebook: boolean;
   facebookConnectedPage: { id: string; name: string; avatar: string } | null;
-  fetchRealFacebookConversations: (options?: { isBackgroundPoll?: boolean; forceFull?: boolean }) => Promise<void>;
+  fetchRealFacebookConversations: (options?: { isBackgroundPoll?: boolean; forceFull?: boolean; manualSync?: boolean }) => Promise<void>;
   syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string }>;
   // Tai them hoi thoai cu (cuon xuong cuoi danh sach).
   hasMoreConversations: boolean;
@@ -943,7 +944,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   facebookConnectedPage: null,
   avatarBackfill: { status: "idle", scanned: 0, withAvatar: 0, saved: 0, skipped: 0, total: 0, nextBefore: null },
 
-  fetchRealFacebookConversations: async (options?: { isBackgroundPoll?: boolean; forceFull?: boolean }) => {
+  fetchRealFacebookConversations: async (options?: { isBackgroundPoll?: boolean; forceFull?: boolean; manualSync?: boolean }) => {
     if ((globalThis as any).__isFetchingFacebookConversations) return;
     (globalThis as any).__isFetchingFacebookConversations = true;
 
@@ -1070,10 +1071,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           // Hook avatar cho tin nhan moi: hoi thoai moi/cap nhat nhung chua
           // co anh that -> hoi Extension lay avatar ngay (quét nho 10
           // thread moi nhat). Chay ca khi poll nen 5s.
-          if (convs.length > 0) void resolveAvatarsForFreshConversations(mergedConversations, prevById);
+          if ((AUTO_SYNC_ENABLED || options?.manualSync) && convs.length > 0) void resolveAvatarsForFreshConversations(mergedConversations, prevById);
 
           // Quét nền UID & Avatar từ Extension chỉ khi không phải background polling định kỳ
-          if (!options?.isBackgroundPoll) {
+          if ((AUTO_SYNC_ENABLED || options?.manualSync) && !options?.isBackgroundPoll) {
             setTimeout(async () => {
               try {
                 const pageId = result.pageInfo?.id || "1268198526371807";
@@ -1132,7 +1133,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       const data = await res.json();
       if (data.success) {
         // Sau Dong bo: lay lai initial load day du (since=0).
-        await get().fetchRealFacebookConversations({ forceFull: true });
+        await get().fetchRealFacebookConversations({ forceFull: true, manualSync: true });
         return { success: true, count: data.count };
       } else {
         return { success: false, error: data.error || "Không thể đồng bộ từ Facebook" };

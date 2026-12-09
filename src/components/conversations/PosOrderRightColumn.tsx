@@ -22,6 +22,7 @@ import {
   type AddressPickerValue,
 } from "@/components/orders/AddressPicker";
 import { baseProductName } from "@/lib/utils";
+import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 import dynamic from "next/dynamic";
 const OrderPancakeDetailModal = dynamic(
   () => import("../modals/OrderPancakeDetailModal").then((m) => m.OrderPancakeDetailModal),
@@ -669,6 +670,7 @@ export function PosOrderRightColumn() {
   // dập SPX; tối đa 5 đơn/lượt mở). Đổi mã vận đơn thì tra lại (key theo
   // mã vận đơn nên đơn vừa đẩy xong sẽ được tra ngay).
   useEffect(() => {
+    if (!AUTO_SYNC_ENABLED) return;
     const targets = customerOrders
       .filter((o) => (o.carrierTrackingCode || "").trim())
       .filter(

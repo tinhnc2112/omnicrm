@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isCronAuthorized } from "@/lib/cronAuth";
+import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 
 
 import { getPrisma } from "@/lib/prisma";
@@ -64,9 +65,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
 
+  if (!AUTO_SYNC_ENABLED) {
+    return NextResponse.json({ ok: true, skipped: true, reason: "auto_sync_disabled" });
+  }
+
   try {
     const prisma = getPrisma();
-
     const now = Date.now();
 
     const windowStart = new Date(now - WINDOW_HOURS * 60 * 60 * 1000);

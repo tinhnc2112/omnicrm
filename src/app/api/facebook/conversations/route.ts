@@ -12,7 +12,26 @@ import {
 import { getFbWebhookConfig, getAppConfigValues } from "@/lib/webhookConfig";
 import { RequestTiming } from "@/lib/timing";
 import { pullWorkerMessages } from "@/lib/fbWebhookPull";
-import { maybeReconcileMissingAutoOrders, RECONCILE_INTERVAL_MS } from "@/lib/autoOrderFromPhone";
+import { maybeReconcileMissingAutoOrders, reconcileMissingAutoOrders, RECONCILE_INTERVAL_MS } from "@/lib/autoOrderFromPhone";
+import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
+
+export const maxDuration = 300;
+
+// Full manual synchronization used by the explicit "Đồng bộ" button and
+// by ?sync=true. This remains available while AUTO_SYNC_ENABLED is false.
+async function runManualSync(limit = 60) {
+  const workerPull = await pullWorkerMessages().catch((err) => {
+    console.warn("[manual-sync] Worker pull failed:", err);
+    return { pulled: 0, added: 0, skipped: true, error: "worker_pull_failed" };
+  });
+  const merged = await syncConversationsFromMeta(limit);
+  const commentSync = await syncCommentsFromMeta(true);
+  const reconcile = await reconcileMissingAutoOrders().catch((err) => {
+    console.warn("[manual-sync] reconcile failed:", err);
+    return { created: 0, scanned: 0, scannedTruncated: false, error: "reconcile_failed" };
+  });
+  return { workerPull, merged, commentSync, reconcile };
+}
 
 // GET /api/facebook/conversations
 // - ?poll=true&since=<ms>&limit=50 : poll delta — chi tra hoi thoai/tin
@@ -116,7 +135,9 @@ export async function GET(req: NextRequest) {
     // co the bi dong bang ngay sau khi tra response, giet tac vu nen
     // dang chay do (tin moi khong ve kho du frontend da goi poll — dung
     // vu Dieu Tram 05/12: tin 20:22 chi ve sau khi anh bam Dong bo tay).
-    after(() => pullWorkerMessages().catch(() => {}));
+    if (AUTO_SYNC_ENABLED) {
+      after(() => pullWorkerMessages().catch(() => {}));
+    }
 
     // Quet Graph API theo moc thoi gian (watermark) lam luoi an toan —
     // chay toi da 1 lan moi POLL_SYNC_COOLDOWN_MS (15 phut) nho moc
@@ -132,12 +153,12 @@ export async function GET(req: NextRequest) {
     const isStale = !lastSyncedAt || Date.now() - lastSyncedAt > POLL_SYNC_COOLDOWN_MS;
     const canSync = (config.pageAccessToken && config.pageId) || connectedPages.length > 0;
 
-    if (canSync && (forceSync || isStale)) {
+    if (canSync && (forceSync || (AUTO_SYNC_ENABLED && isStale))) {
       if (forceSync) {
         try {
-          await fastSyncLatestConversations();
+          await runManualSync(60);
         } catch (syncErr) {
-          console.warn("Background fast sync failed, using cached store:", syncErr);
+          console.warn("Manual sync failed, using cached store:", syncErr);
         }
       } else {
         // after(): dam bao dong bo nen chay xong sau khi tra response,
@@ -171,7 +192,7 @@ export async function GET(req: NextRequest) {
 
     // Dong bo binh luan nhe (chi khi cooldown rieng 10 phut troi qua):
     // chay nen, khong chan response poll; tin moi se ve o lan poll sau.
-    if (commentsStale) {
+    if (AUTO_SYNC_ENABLED && commentsStale) {
       after(() =>
         syncCommentsFromMeta(false).catch((e) =>
           console.warn("Background comment sync failed:", e)
@@ -183,7 +204,7 @@ export async function GET(req: NextRequest) {
     // ma chua co don mo thi tao bu. Toi da 1 lan moi 15 phut (moc
     // auto_order_reconcile_last_run_at), chay nen khong chan response
     // poll; chay lai an toan (khong tao trung nho lop chong trung).
-    if (reconcileStale) {
+    if (AUTO_SYNC_ENABLED && reconcileStale) {
       after(() =>
         maybeReconcileMissingAutoOrders().catch((e) =>
           console.warn("[auto-order] quet lai (poll) loi:", e)
@@ -267,10 +288,10 @@ export async function POST(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const limit = Number(searchParams.get("limit")) || 60;
-    const merged = await syncConversationsFromMeta(limit);
-    // Dong bo binh luan luon (force, bo qua cooldown 10 phut) — nut Dong bo
-    // tay phai dua ca binh luan moi ve kho.
-    const commentSync = await syncCommentsFromMeta(true);
+    // Manual sync is intentionally complete even while automatic sync is
+    // off: Worker/D1 pull, Graph conversations, comments, then reconcile
+    // phone-number orders.
+    const { workerPull, merged, commentSync, reconcile } = await runManualSync(limit);
     // Sau dong bo, tra initial load moi (frontend fetch lai bang since=0).
     const delta = await getInitialConversations(100);
 
@@ -279,6 +300,9 @@ export async function POST(req: NextRequest) {
       count: merged,
       commentThreads: commentSync.threads,
       commentCount: commentSync.comments,
+      workerPull,
+      reconcileCreated: reconcile.created,
+      autoSyncEnabled: AUTO_SYNC_ENABLED,
       hasMore: delta.conversations.length >= 100,
       conversations: delta.conversations,
       messages: delta.messages,
