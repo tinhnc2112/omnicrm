@@ -154,11 +154,11 @@ export class MetaFacebookClient {
    * Meta AI (Business Agent) trên Trang có thể đang giữ đoạn chat — chỉ
    * có MỘT ứng dụng được gửi tin trong một đoạn chat tại một thời điểm.
    * Chỉ ứng dụng mặc định của Trang (default routing app) mới được phép
-   * lấy lại quyền bằng take_thread_control. Nếu OmniCRM chưa phải ứng
-   * dụng mặc định, Meta trả lỗi 2018464 (Conversation Routing chưa bật
-   * / app không phải mặc định) — route gửi sẽ báo rõ để đổi trong
-   * Cài đặt Trang thay vì cố gửi (sẽ lỗi #10 "another app is
-   * controlling this thread").
+   * lấy lại quyền bằng take_thread_control. Nếu Conversation Routing
+   * chưa bật, Meta trả lỗi #27/2018464 cho riêng lệnh này; điều đó không
+   * chứng minh ứng dụng khác đang giữ thread. Route gửi vì vậy thử gửi
+   * trực tiếp trước và chỉ gọi hàm này khi Meta xác nhận thread đang bị
+   * ứng dụng khác kiểm soát.
    * POST https://graph.facebook.com/v21.0/{page_id}/take_thread_control?access_token=...
    * body: { recipient: { id: <PSID> }, metadata: "omnicrm-take-control" }
    */

@@ -4,9 +4,8 @@ import { getFbWebhookConfig } from "@/lib/webhookConfig";
 import { RequestTiming } from "@/lib/timing";
 import {
   invalidateThreadControl,
-  isThreadControlCached,
-  isThreadControlError,
   markThreadControlOwned,
+  sendWithThreadControlFallback,
 } from "@/lib/threadControlCache";
 import { isHttpsOrLocalhostUrl } from "@/lib/securityUtils";
 import { appendSentFacebookMessage } from "@/lib/realConversationsStore";
@@ -71,35 +70,27 @@ export async function POST(req: NextRequest) {
 
     const pageId = channelPage?.pageId || config.pageId || "";
 
-    // take_thread_control only when ownership is not cached (10 min);
-    // a thread-control error from Graph invalidates the cache and the
-    // send is retried once after re-taking control.
-    const ensureThreadControl = async (force: boolean): Promise<void> => {
-      if (!pageId) return;
-      if (!force && isThreadControlCached(pageId, recipientPsid)) return;
-      try {
-        await metaClient.takeThreadControl(pageId, pageAccessToken, recipientPsid);
-        markThreadControlOwned(pageId, recipientPsid);
-      } catch (takeErr) {
-        const metaCode = (takeErr as { metaCode?: number })?.metaCode;
-        const metaSubcode = (takeErr as { metaSubcode?: number })?.metaSubcode;
-        if (metaCode === 27 || metaCode === 2018464 || metaSubcode === 2018464) {
-          throw takeErr;
-        }
-        console.error("Lỗi lấy quyền điều khiển đoạn chat (vẫn thử gửi):", { metaCode, metaSubcode });
-      }
-    };
-
+    // Send directly first. Calling take_thread_control up front breaks
+    // every send when Conversation Routing is off (#27/2018464), even if
+    // no other app holds the thread. Only an explicit thread-control
+    // rejection from the send triggers one take + one retry.
     const sendWithThreadRetry = async <T,>(fn: () => Promise<T>): Promise<T> => {
-      await ensureThreadControl(false);
-      try {
-        return await fn();
-      } catch (err) {
-        if (!pageId || !isThreadControlError(err)) throw err;
-        invalidateThreadControl(pageId, recipientPsid);
-        await ensureThreadControl(true);
-        return fn();
-      }
+      if (!pageId) return fn();
+      return sendWithThreadControlFallback({
+        send: fn,
+        takeThreadControl: () =>
+          metaClient.takeThreadControl(pageId, pageAccessToken, recipientPsid),
+        markOwned: () => markThreadControlOwned(pageId, recipientPsid),
+        invalidate: () => invalidateThreadControl(pageId, recipientPsid),
+        onTakeError: (takeErr) => {
+          const metaCode = (takeErr as { metaCode?: number })?.metaCode;
+          const metaSubcode = (takeErr as { metaSubcode?: number })?.metaSubcode;
+          console.error("Không lấy lại được quyền điều khiển đoạn chat:", {
+            metaCode,
+            metaSubcode,
+          });
+        },
+      });
     };
 
     const persistSent = async (messageId: string, label: string) => {

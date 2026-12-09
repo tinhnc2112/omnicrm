@@ -15,9 +15,12 @@ import { parseRange, safeDisplayName, validateUpload } from "../src/lib/uploadVa
 import { sanitizeLabelHtml } from "../src/lib/labelSanitize.ts";
 import {
   invalidateThreadControl,
+  isConversationRoutingUnavailableError,
   isThreadControlCached,
   isThreadControlError,
+  isThreadControlledByAnotherAppError,
   markThreadControlOwned,
+  sendWithThreadControlFallback,
 } from "../src/lib/threadControlCache.ts";
 import { RequestTiming } from "../src/lib/timing.ts";
 
@@ -138,6 +141,96 @@ test("thread control cache + error detection", () => {
   assert.equal(isThreadControlCached("p1", "u1", now), false);
   assert.equal(isThreadControlError({ metaSubcode: 2018300 }), true);
   assert.equal(isThreadControlError({ metaCode: 10, metaSubcode: 2018278 }), false);
+  assert.equal(
+    isConversationRoutingUnavailableError({ metaCode: 27, metaSubcode: 2018464 }),
+    true
+  );
+  assert.equal(
+    isThreadControlledByAnotherAppError({ metaCode: 27, metaSubcode: 2018464 }),
+    false
+  );
+});
+
+test("send flow tries direct send before take_thread_control", async () => {
+  const calls = [];
+  const result = await sendWithThreadControlFallback({
+    send: async () => {
+      calls.push("send");
+      return { message_id: "m1" };
+    },
+    takeThreadControl: async () => {
+      calls.push("take");
+    },
+    markOwned: () => calls.push("mark"),
+    invalidate: () => calls.push("invalidate"),
+  });
+  assert.equal(result.message_id, "m1");
+  assert.deepEqual(calls, ["send", "mark"]);
+});
+
+test("send flow: routing unavailable on take does not mask controlled-thread error", async () => {
+  let sends = 0;
+  await assert.rejects(
+    sendWithThreadControlFallback({
+      send: async () => {
+        sends += 1;
+        throw { metaCode: 10, metaSubcode: 2018300 };
+      },
+      takeThreadControl: async () => {
+        throw { metaCode: 27, metaSubcode: 2018464 };
+      },
+      markOwned: () => {},
+      invalidate: () => {},
+    }),
+    (err) => err.metaSubcode === 2018300
+  );
+  assert.equal(sends, 1);
+});
+
+test("send flow: controlled thread is retried once after successful take", async () => {
+  let sends = 0;
+  let takes = 0;
+  const result = await sendWithThreadControlFallback({
+    send: async () => {
+      sends += 1;
+      if (sends === 1) throw { metaCode: 10, metaSubcode: 2018300 };
+      return { message_id: "m2" };
+    },
+    takeThreadControl: async () => {
+      takes += 1;
+    },
+    markOwned: () => {},
+    invalidate: () => {},
+  });
+  assert.equal(result.message_id, "m2");
+  assert.equal(sends, 2);
+  assert.equal(takes, 1);
+});
+
+test("send flow: outside-24h and Development errors do not take or retry", async () => {
+  for (const metaError of [
+    { metaCode: 10, metaSubcode: 2018278 },
+    { metaCode: 200, metaSubcode: 2018028 },
+  ]) {
+    let sends = 0;
+    let takes = 0;
+    await assert.rejects(
+      sendWithThreadControlFallback({
+        send: async () => {
+          sends += 1;
+          throw metaError;
+        },
+        takeThreadControl: async () => {
+          takes += 1;
+        },
+        markOwned: () => {},
+        invalidate: () => {},
+      }),
+      (err) => err === metaError
+    );
+    assert.equal(sends, 1);
+    assert.equal(takes, 0);
+  }
 });
 
 test("timing header has stages, no payload", () => {
