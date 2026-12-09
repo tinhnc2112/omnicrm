@@ -2289,9 +2289,9 @@ async function mergePostComments(
   const displayName = excerpt ? postExcerpt(post, 60) : "Bài viết trên Trang";
   const sourceFields = {
     sourceKind: sourceMeta.sourceKind,
-    adNames: sourceMeta.adNames?.length ? sourceMeta.adNames : null,
-    campaignNames: sourceMeta.campaignNames?.length ? sourceMeta.campaignNames : null,
-    adAccountIds: sourceMeta.adAccountIds?.length ? sourceMeta.adAccountIds : null,
+    adNames: sourceMeta.adNames?.length ? sourceMeta.adNames : Prisma.DbNull,
+    campaignNames: sourceMeta.campaignNames?.length ? sourceMeta.campaignNames : Prisma.DbNull,
+    adAccountIds: sourceMeta.adAccountIds?.length ? sourceMeta.adAccountIds : Prisma.DbNull,
   };
 
   await prisma.channel.upsert({
@@ -2751,9 +2751,9 @@ export async function syncCommentsFromMeta(
                 where: { id: `fb_comment_${post.id}`, OR: [{ sourceKind: null }, { sourceKind: { not: "ad_comment" } }] },
                 data: {
                   sourceKind: "ad_comment",
-                  adNames: sourceMeta.adNames || null,
-                  campaignNames: sourceMeta.campaignNames || null,
-                  adAccountIds: sourceMeta.adAccountIds || null,
+                  adNames: sourceMeta.adNames || Prisma.DbNull,
+                  campaignNames: sourceMeta.campaignNames || Prisma.DbNull,
+                  adAccountIds: sourceMeta.adAccountIds || Prisma.DbNull,
                 },
               }).catch(() => {});
             }
