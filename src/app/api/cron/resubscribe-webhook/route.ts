@@ -14,8 +14,9 @@ export const dynamic = "force-dynamic";
  * bao gio tra token ra ngoai). Meta ngung day tin ve Worker tu 02/12
  * 20:41 (nghi do doi Verify Token lam roi dang ky); dang ky lai la buoc
  * khoi phuc duong day tin thoi gian thuc (Meta day -> Worker D1 -> app
- * keo). Truong dang ky: messages, messaging_postbacks, message_reads,
- * message_echoes.
+ * keo). Truong dang ky: giu nguyen truong hien co + messages,
+ * messaging_postbacks, message_reads, message_echoes, feed (binh luan).
+ * Feed chi ghi marker can dong bo tay, khong quet nen.
  *
  * Xac thuc: giong cac endpoint cron khac (CRON_SECRET / Vercel Cron;
  * neu chua dat CRON_SECRET thi chap nhan va ghi canh bao).
@@ -29,12 +30,12 @@ export async function GET(req: NextRequest) {
     const pages = (await getAllConnectedPages()).filter(
       (p) => p.isActive && p.pageAccessToken && p.pageId
     );
-    const results: { pageId: string; pageName: string; subscribed: boolean; error?: string }[] = [];
+    const results: { pageId: string; pageName: string; subscribed: boolean; subscribedFields?: string[]; error?: string }[] = [];
     for (const page of pages) {
       try {
-        const ok = await metaClient.subscribePageToWebhook(page.pageId, page.pageAccessToken);
-        results.push({ pageId: page.pageId, pageName: page.pageName, subscribed: ok });
-        console.log(`[cron resubscribe-webhook] ${page.pageName} (${page.pageId}): ${ok ? "OK" : "FAIL"}`);
+        const sub = await metaClient.subscribePageToWebhookDetailed(page.pageId, page.pageAccessToken);
+        results.push({ pageId: page.pageId, pageName: page.pageName, subscribed: sub.success, subscribedFields: sub.subscribedFields });
+        console.log(`[cron resubscribe-webhook] ${page.pageName} (${page.pageId}): ${sub.success ? "OK" : "FAIL"}`);
       } catch (e: any) {
         results.push({
           pageId: page.pageId,

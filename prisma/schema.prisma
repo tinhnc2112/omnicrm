@@ -282,6 +282,10 @@ model Conversation {
   adOrPostTitle   String?            // Tieu de/noi dung ngan bai viet nguon (binh luan)
   adOrPostThumbnail String?          // Anh thumbnail bai viet/video nguon
   adOrPostType    String?            // Loai nguon: video | photo | post
+  sourceKind      String?            // message | comment | ad_comment | dark_post_comment
+  adNames         Json?              // Ten quang cao (neu nguon la ads)
+  campaignNames   Json?              // Ten chien dich (neu nguon la ads)
+  adAccountIds    Json?              // Ad account chua quang cao nguon
   isAiAgentActive Boolean            @default(false) // Bật/tắt AI Agent tự động trả lời
   assignedToName  String?            // Tên nhân viên phụ trách (chuỗi hiển thị trong JSON)
   // Dấu "Đã xem" (read receipt, thêm 02/12): mốc ms khách đọc tới

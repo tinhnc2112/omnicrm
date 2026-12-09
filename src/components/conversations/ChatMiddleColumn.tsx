@@ -307,7 +307,14 @@ export function ChatMiddleColumn({
   // Hoi thoai binh luan (1 hoi thoai / 1 bai viet) — khung chat hien khoi
   // nguon bai viet/video va tat o gui tin (tra loi binh luan chua ho tro).
   const isComment = activeConv?.kind === "comment";
-  const sourceTypeLabel = activeConv?.adInfo?.type === "video" ? "Video" : "Bài viết";
+  const isAdComment =
+    activeConv?.sourceKind === "ad_comment" ||
+    activeConv?.sourceKind === "dark_post_comment";
+  const sourceTypeLabel = isAdComment
+    ? "Quảng cáo"
+    : activeConv?.adInfo?.type === "video"
+      ? "Video"
+      : "Bài viết";
   const activeCustomer = activeConv
     ? activeCustomerRecord || {
         id: activeConv.customerId,
@@ -945,7 +952,13 @@ export function ChatMiddleColumn({
                 Nguồn: {sourceTypeLabel}
               </span>
               <span className="text-xs text-[#86868B] truncate">
-                {isComment ? "Bài viết có bình luận này" : "Tin nhắn đến từ bài viết này"}
+                {isAdComment
+                  ? [activeConv.adInfo.adNames?.[0], activeConv.adInfo.campaignNames?.[0]]
+                      .filter(Boolean)
+                      .join(" • ") || "Bài quảng cáo có bình luận này"
+                  : isComment
+                    ? "Bài viết có bình luận này"
+                    : "Tin nhắn đến từ bài viết này"}
               </span>
             </div>
             <p className="text-sm text-[#1D1D1F] truncate mt-1">

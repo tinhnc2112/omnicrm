@@ -12,6 +12,19 @@ import { getPrisma } from "./prisma";
 import { Prisma } from "@prisma/client";
 import { formatHHMM, formatLastMessageTime, toConversation, toCustomer, toMessage } from "./mappers";
 import {
+  dedupeAdStories,
+  dedupeComments,
+  extractFeedCommentEvents,
+  resolveStoryPageId,
+  sanitizeMetaError,
+  shouldSealCommentCount,
+} from "./facebookAdsLogic.js";
+import {
+  getAdsConfig,
+  saveAdsLastSyncStatus,
+} from "./facebookAdsConfig";
+import { publicAdsStatus } from "./facebookAdsLogic.js";
+import {
   attachmentPlaceholder,
   graphAttachmentToMessageAttachment,
   normalizeMessageAttachments,
@@ -458,7 +471,14 @@ export async function searchConversations(
   const or: any[] = [
     { customer: { name: { contains: q, mode: "insensitive" } } },
     { snippet: { contains: q, mode: "insensitive" } },
+    { adOrPostTitle: { contains: q, mode: "insensitive" } },
   ];
+  if (/quảng cáo|quang cao|\bads?\b|dark post/i.test(q)) {
+    or.push({ sourceKind: { in: ["ad_comment", "dark_post_comment"] } });
+  }
+  if (/bình luận|binh luan|comment/i.test(q)) {
+    or.push({ sourceKind: { in: ["comment", "ad_comment", "dark_post_comment"] } });
+  }
   if (qDigits.length >= 3) {
     or.push({ customer: { phone: { contains: qDigits } } });
     // SDT trong tin nhan: khop chinh xac phan tu trong mang
@@ -2176,15 +2196,31 @@ export interface CommentsSyncPageResult {
   changedPosts: number;
   threads: number;
   comments: number;
+  newAdComments: number;
   error?: string;
+  errors: string[];
+}
+
+export interface AdsSyncSummary {
+  configured: boolean;
+  state: string;
+  warning: string;
+  accounts: number;
+  adPosts: number;
+  newComments: number;
+  errors: string[];
 }
 
 export interface CommentsSyncResult {
   threads: number;
   comments: number;
+  newAdComments: number;
+  adPosts: number;
+  ads: AdsSyncSummary;
   skippedCooldown?: boolean;
   pages: CommentsSyncPageResult[];
   error?: string;
+  warnings: string[];
 }
 
 let inFlightCommentsSyncPromise: Promise<CommentsSyncResult> | null = null;
@@ -2202,12 +2238,47 @@ function postExcerpt(post: any, maxLen = 120): string {
   return text ? (text.length > maxLen ? text.slice(0, maxLen - 1) + "…" : text) : "";
 }
 
+export interface CommentSourceMeta {
+  sourceKind: "comment" | "ad_comment" | "dark_post_comment";
+  adNames?: string[];
+  campaignNames?: string[];
+  adAccountIds?: string[];
+}
+
+async function hookPhoneOrder(
+  page: { pageId: string; pageName: string },
+  conversationId: string,
+  commentId: string,
+  phone: string,
+  createdAt: Date
+): Promise<void> {
+  const resolved = await resolvePhoneCustomer(phone);
+  if (!resolved) return;
+  const autoRes = await maybeCreateOrderFromPhone({
+    customerId: resolved.customerId,
+    customerName: resolved.customerName,
+    phoneRaw: phone,
+    conversationId,
+    pageId: page.pageId,
+    pageName: page.pageName,
+    messageCreatedAt: createdAt,
+    source: "facebook",
+    creationSource: "auto_phone_comment",
+  });
+  if (!autoRes.created && autoRes.reason && autoRes.reason !== "has-open-order") {
+    console.log(`[auto-order] khong tao don tu binh luan ${commentId}: ${autoRes.reason}`);
+  }
+}
+
 async function mergePostComments(
   prisma: any,
   page: { pageId: string; pageName: string },
   post: any,
-  comments: any[]
+  commentsInput: any[],
+  sourceMeta: CommentSourceMeta = { sourceKind: "comment" },
+  fetchComplete = true
 ): Promise<number> {
+  const comments = dedupeComments(commentsInput);
   const postId = String(post.id);
   const conversationId = `fb_comment_${postId}`;
   const customerId = `fb_post_${postId}`;
@@ -2216,9 +2287,13 @@ async function mergePostComments(
   const thumbnail = post.full_picture || "";
   const sourceType = postSourceType(post);
   const displayName = excerpt ? postExcerpt(post, 60) : "Bài viết trên Trang";
+  const sourceFields = {
+    sourceKind: sourceMeta.sourceKind,
+    adNames: sourceMeta.adNames?.length ? sourceMeta.adNames : null,
+    campaignNames: sourceMeta.campaignNames?.length ? sourceMeta.campaignNames : null,
+    adAccountIds: sourceMeta.adAccountIds?.length ? sourceMeta.adAccountIds : null,
+  };
 
-  // Dam bao kenh + khach hang (bai viet) + hoi thoai ton tai TRUOC khi chen
-  // binh luan (khoa ngoai messages_conversationId_fkey).
   await prisma.channel.upsert({
     where: { id: `fb_${page.pageId}` },
     create: {
@@ -2257,19 +2332,25 @@ async function mergePostComments(
         unreadCount: 0, hasPhone: false, hasOrder: false, isAiAgentActive: false,
         adOrPostId: postId, adOrPostUrl: permalink || null,
         adOrPostTitle: excerpt || null, adOrPostThumbnail: thumbnail || null,
-        adOrPostType: sourceType,
+        adOrPostType: sourceType, ...sourceFields,
       },
       update: {},
     });
     existingConv = await prisma.conversation.findUnique({ where: { id: conversationId } });
     createdConvHere = true;
+  } else if (
+    existingConv.channelId !== `fb_${page.pageId}` &&
+    sourceMeta.sourceKind !== "comment"
+  ) {
+    // A post first seen through the wrong channel gets corrected to the
+    // Page the ad/story actually belongs to (never the reverse).
+    await prisma.conversation.update({
+      where: { id: conversationId },
+      data: { channelId: `fb_${page.pageId}` },
+    });
+    existingConv = { ...existingConv, channelId: `fb_${page.pageId}` };
   }
 
-  // Binh luan tra ve moi nhat truoc -> dao lai de chen theo thu tu cu -> moi.
-  // Luu y: Meta tra created_time cua binh luan tra loi TRUNG KHIT (tung
-  // giay) voi binh luan goc (vd reply cua Trang cung gio voi cau hoi cua
-  // khach) nen phai them tieu chi phu: binh luan goc (khong co parent)
-  // dung truoc binh luan tra loi (co parent) khi cung gio.
   const sorted = [...comments].sort(
     (a, b) =>
       new Date(a.created_time || 0).getTime() - new Date(b.created_time || 0).getTime() ||
@@ -2277,31 +2358,66 @@ async function mergePostComments(
   );
   let seq = await nextSeq(prisma, conversationId);
   const commentIds = sorted.map((c: any) => String(c.id)).filter(Boolean);
-  const existingCommentRows = commentIds.length
-    ? await prisma.message.findMany({
-        where: { id: { in: commentIds } },
-        select: { id: true },
-      })
-    : [];
-  const existingCommentIds = new Set(existingCommentRows.map((m: any) => m.id));
+  const existingRows = await prisma.message.findMany({
+    where: { conversationId },
+    select: { id: true, content: true, senderType: true },
+  });
+  const existingById = new Map<string, any>(existingRows.map((m: any) => [m.id, m]));
   let insertedNew = 0;
+  let changedExisting = 0;
   let newCustomerCount = 0;
   let latestCreated: Date | null = null;
   let latestContent = "";
   let firstPhone: string | null = null;
+
   for (const c of sorted) {
     const msgId = String(c.id);
     const isFromPage = c.from?.id === page.pageId;
     const msgText = String(c.message || "").trim();
     if (!msgText) continue;
     const createdAt = c.created_time ? new Date(c.created_time) : new Date();
-    if (existingCommentIds.has(msgId)) continue;
+    const existing = existingById.get(msgId);
+
+    if (c.is_hidden) {
+      // Hidden comments never create orders; an already-stored comment
+      // that becomes hidden is soft-marked, not deleted.
+      if (existing && !String(existing.content).startsWith("[Bình luận đã ẩn]")) {
+        await prisma.message.update({
+          where: { id: msgId },
+          data: { content: `[Bình luận đã ẩn] ${existing.content}` },
+        }).catch(() => {});
+        changedExisting++;
+      }
+      continue;
+    }
+
     const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
     if (!latestCreated || createdAt.getTime() > latestCreated.getTime()) {
       latestCreated = createdAt;
       latestContent = msgText;
     }
     if (!firstPhone && phones.length > 0) firstPhone = phones[0];
+
+    if (existing) {
+      // Edited comment: update text; a phone added by the edit still
+      // hooks auto-order (dedupe inside maybeCreateOrderFromPhone).
+      if (existing.content !== msgText) {
+        await prisma.message.update({
+          where: { id: msgId },
+          data: {
+            content: msgText,
+            isPhoneDetected: phones.length > 0,
+            detectedPhones: phones,
+          },
+        }).catch(() => {});
+        changedExisting++;
+        if (!isFromPage && phones.length > 0) {
+          await hookPhoneOrder(page, conversationId, msgId, phones[0], createdAt);
+        }
+      }
+      continue;
+    }
+
     try {
       await prisma.message.create({
         data: {
@@ -2314,70 +2430,110 @@ async function mergePostComments(
         },
       });
     } catch (e: any) {
-      // 2 lan dong bo chay song song: lan kia da chen binh luan nay roi.
       if (e?.code === "P2002") continue;
       throw e;
     }
-    existingCommentIds.add(msgId);
+    existingById.set(msgId, { id: msgId, content: msgText });
     insertedNew++;
     if (!isFromPage) newCustomerCount++;
-    // Tu tao don khi khach de SDT trong binh luan (moi SDT 1 don rieng,
-    // khach rieng theo SDT — khong dung khach bai viet chung).
     if (!isFromPage && phones.length > 0) {
-      const resolved = await resolvePhoneCustomer(phones[0]);
-      if (resolved) {
-        const autoRes = await maybeCreateOrderFromPhone({
-          customerId: resolved.customerId,
-          customerName: resolved.customerName,
-          phoneRaw: phones[0],
-          conversationId,
-          pageId: page.pageId,
-          pageName: page.pageName,
-          messageCreatedAt: createdAt,
-          source: "facebook",
-          creationSource: "auto_phone_comment",
-        });
-        if (!autoRes.created && autoRes.reason) {
-          if (autoRes.reason === "old-message") {
-            const delayMin = Math.round((Date.now() - createdAt.getTime()) / 60000);
-            console.log(`[auto-order] bo qua binh luan cu: khach ${resolved.customerId}, gui luc ${createdAt.toISOString()}, xu ly luc ${new Date().toISOString()}, tre ${delayMin} phut`);
-          } else {
-            console.log(`[auto-order] khong tao don tu binh luan ${msgId}: ${autoRes.reason}`);
-          }
-        }
-      }
+      await hookPhoneOrder(page, conversationId, msgId, phones[0], createdAt);
     }
   }
+
+  // Deleted comments: only soft-mark when the fetch is known complete,
+  // so a truncated page can never masquerade as mass deletion.
+  if (fetchComplete && existingRows.length > 0) {
+    const seenIds = new Set(commentIds);
+    for (const row of existingRows) {
+      if (seenIds.has(row.id)) continue;
+      if (String(row.id).startsWith("spx_event_")) continue;
+      if (String(row.content).startsWith("[Bình luận đã bị xóa]")) continue;
+      await prisma.message.update({
+        where: { id: row.id },
+        data: { content: `[Bình luận đã bị xóa] ${row.content}` },
+      }).catch(() => {});
+      changedExisting++;
+    }
+  }
+
   if (firstPhone && !customer.phone) {
     customer = await prisma.customer.update({
       where: { id: customerId },
       data: { phone: firstPhone, carrier: detectCarrier(firstPhone) as TelecomCarrier },
     });
   }
-  // Chi cap nhat hoi thoai khi that su co binh luan moi (khong day updatedAt
-  // vo co — xem sua ngay gio 03/12).
-  if (insertedNew > 0 || createdConvHere) {
+  if (insertedNew > 0 || createdConvHere || changedExisting > 0) {
     await prisma.conversation.update({
       where: { id: conversationId },
       data: {
-        snippet: latestContent || existingConv.snippet,
-        lastMessageAt: latestCreated || existingConv.lastMessageAt,
-        unreadCount: (existingConv.unreadCount || 0) + newCustomerCount,
-        hasPhone: !!existingConv.hasPhone || !!firstPhone,
+        ...(insertedNew > 0 || createdConvHere
+          ? {
+              snippet: latestContent || existingConv.snippet,
+              lastMessageAt: latestCreated || existingConv.lastMessageAt,
+              unreadCount: (existingConv.unreadCount || 0) + newCustomerCount,
+              hasPhone: !!existingConv.hasPhone || !!firstPhone,
+            }
+          : {}),
         adOrPostId: postId, adOrPostUrl: permalink || null,
-        adOrPostTitle: excerpt || null, adOrPostThumbnail: thumbnail || null,
+        adOrPostTitle: excerpt || existingConv.adOrPostTitle || null,
+        adOrPostThumbnail: thumbnail || existingConv.adOrPostThumbnail || null,
         adOrPostType: sourceType,
+        // Never downgrade an ad conversation back to a plain comment
+        // just because a later sync found it via the Page timeline.
+        ...(existingConv.sourceKind === "ad_comment" && sourceMeta.sourceKind === "comment"
+          ? {}
+          : sourceFields),
       },
     });
   }
   return insertedNew;
 }
 
+/**
+ * Record feed webhook comment events as "needs manual sync" markers.
+ * Dedupe by comment id in AppConfig; this never triggers a background
+ * scan (owner decision: manual sync only).
+ */
+export async function recordFeedCommentEvents(entries: any[]): Promise<number> {
+  const events = (entries || []).flatMap((entry) => extractFeedCommentEvents(entry));
+  if (events.length === 0) return 0;
+  const prisma = getPrisma();
+  const key = "fb_feed_comment_pending";
+  const row = await prisma.appConfig.findUnique({ where: { key } }).catch(() => null);
+  let pending: any[] = [];
+  try {
+    pending = row?.value ? JSON.parse(row.value) : [];
+  } catch {
+    pending = [];
+  }
+  const seen = new Set(pending.map((e: any) => e.commentId));
+  let added = 0;
+  for (const event of events) {
+    if (seen.has(event.commentId)) continue;
+    seen.add(event.commentId);
+    pending.push({ ...event, receivedAt: new Date().toISOString() });
+    added++;
+  }
+  pending = pending.slice(-200);
+  await prisma.appConfig.upsert({
+    where: { key },
+    create: { key, value: JSON.stringify(pending) },
+    update: { value: JSON.stringify(pending) },
+  });
+  await prisma.appConfig.upsert({
+    where: { key: "fb_feed_comment_last_event_at" },
+    create: { key: "fb_feed_comment_last_event_at", value: new Date().toISOString() },
+    update: { value: new Date().toISOString() },
+  }).catch(() => {});
+  return added;
+}
+
 export async function syncCommentsFromMeta(
   force = false
 ): Promise<CommentsSyncResult> {
   if (inFlightCommentsSyncPromise) return inFlightCommentsSyncPromise;
-  inFlightCommentsSyncPromise = (async () => {
+  inFlightCommentsSyncPromise = (async (): Promise<CommentsSyncResult> => {
     const prisma = getPrisma();
     const config = await getFbWebhookConfig();
     const allPages = (config.connectedPages || []).filter(
@@ -2397,29 +2553,114 @@ export async function syncCommentsFromMeta(
               },
             ]
           : [];
-    if (pagesToSync.length === 0)
-      return { threads: 0, comments: 0, pages: [], error: "no-connected-page" };
+    const adsConfig = await getAdsConfig().catch(() => null);
+    const adsStatus = adsConfig
+      ? publicAdsStatus(adsConfig)
+      : {
+          configured: false,
+          state: "not_configured",
+          warning: "Chưa cấu hình quảng cáo.",
+          accountIds: [],
+        };
+    const adsSummary: AdsSyncSummary = {
+      configured: Boolean(adsStatus.configured),
+      state: adsStatus.state,
+      warning: adsStatus.warning || "",
+      accounts: adsStatus.accountIds?.length || 0,
+      adPosts: 0,
+      newComments: 0,
+      errors: [],
+    };
+    const emptyResult = (error?: string): CommentsSyncResult => ({
+      threads: 0,
+      comments: 0,
+      newAdComments: 0,
+      adPosts: 0,
+      ads: adsSummary,
+      pages: [],
+      error,
+      warnings: adsSummary.warning ? [adsSummary.warning] : [],
+    });
+    if (pagesToSync.length === 0) return emptyResult("no-connected-page");
     if (!force) {
       const lastRow = await prisma.appConfig.findUnique({ where: { key: "fb_comments_last_synced_at" } });
       if (lastRow?.value) {
         const lastMs = new Date(lastRow.value).getTime();
         if (!Number.isNaN(lastMs) && Date.now() - lastMs < COMMENTS_SYNC_COOLDOWN_MS) {
-          return { threads: 0, comments: 0, pages: [], skippedCooldown: true };
+          return { ...emptyResult(), skippedCooldown: true };
         }
       }
     }
+
     let threads = 0;
     let comments = 0;
     const pageResults: CommentsSyncPageResult[] = [];
+    const warnings: string[] = [];
+    if (adsSummary.warning) warnings.push(adsSummary.warning);
     let syncError: string | undefined;
+
     try {
-      // Cau hinh duong Marketing API (tuy chon): ad account + user token co
-      // ads_read. Chua cau hinh thi bo qua, dong bo chi dung Page token.
-      const adsCfg = await prisma.appConfig.findMany({
-        where: { key: { in: ["fb_ads_account_id", "fb_ads_user_token"] } },
-      });
-      const adsAccountId = adsCfg.find((r) => r.key === "fb_ads_account_id")?.value || "";
-      const adsUserToken = adsCfg.find((r) => r.key === "fb_ads_user_token")?.value || "";
+      // --- Ads discovery ONCE per account (not once per Page) ---
+      const knownPageIds = pagesToSync.map((p) => p.pageId);
+      const pageById = new Map(pagesToSync.map((p) => [p.pageId, p]));
+      const adStoriesByPage = new Map<string, any[]>();
+      if (adsConfig?.userToken && adsConfig.accountIds.length > 0) {
+        const allStories: any[] = [];
+        for (const accountId of adsConfig.accountIds) {
+          try {
+            const result = await metaClient.getAdsForAccount(accountId, adsConfig.userToken);
+            allStories.push(...result.stories);
+            if (result.truncated) {
+              const msg = `Tài khoản quảng cáo ${accountId}: quá nhiều quảng cáo, chỉ quét ${result.scanned} quảng cáo đầu.`;
+              adsSummary.errors.push(msg);
+              warnings.push(msg);
+            }
+          } catch (err: any) {
+            const msg = `Tài khoản quảng cáo ${accountId}: ${sanitizeMetaError(err, [adsConfig.userToken])}`;
+            adsSummary.errors.push(msg);
+            warnings.push(msg);
+            console.error("[ads-sync] account failed:", accountId, sanitizeMetaError(err, [adsConfig.userToken]));
+          }
+        }
+        for (const story of dedupeAdStories(allStories)) {
+          // Resolve the owning Page before fetching comments so a story
+          // is never assigned to the wrong channel. When the spec/prefix
+          // does not identify a connected Page, try each Page token and
+          // accept only a post whose from.id is a connected Page.
+          let pageId = resolveStoryPageId(story, null, knownPageIds);
+          let post: any = null;
+          const candidatePages = pageId
+            ? [pageById.get(pageId)!]
+            : pagesToSync;
+          for (const candidate of candidatePages) {
+            try {
+              const fetched = await metaClient.getPostByIdDetailed(
+                story.storyId,
+                candidate.pageAccessToken
+              );
+              const resolved = resolveStoryPageId(story, fetched, knownPageIds);
+              if (resolved) {
+                pageId = resolved;
+                post = fetched;
+                break;
+              }
+            } catch (err: any) {
+              const msg = `Bài quảng cáo ${story.storyId}: ${sanitizeMetaError(err)}`;
+              adsSummary.errors.push(msg);
+            }
+          }
+          if (!pageId || !post) {
+            const msg = `Bài quảng cáo ${story.storyId} không thuộc 2 Trang đã kết nối hoặc không đọc được, đã bỏ qua.`;
+            adsSummary.errors.push(msg);
+            continue;
+          }
+          const list = adStoriesByPage.get(pageId) || [];
+          list.push({ story, post });
+          adStoriesByPage.set(pageId, list);
+          adsSummary.adPosts++;
+        }
+      }
+
       for (const page of pagesToSync) {
         const pageResult: CommentsSyncPageResult = {
           pageId: page.pageId,
@@ -2427,119 +2668,197 @@ export async function syncCommentsFromMeta(
           posts: 0,
           hiddenPosts: 0,
           adPosts: 0,
-          adsConfigured: !!(adsAccountId && adsUserToken),
+          adsConfigured: adsSummary.configured,
           changedPosts: 0,
           threads: 0,
           comments: 0,
+          newAdComments: 0,
+          errors: [],
         };
         pageResults.push(pageResult);
-        let posts: any[] = [];
+        const postMap = new Map<string, { post: any; sourceMeta: CommentSourceMeta }>();
+        const addPost = (post: any, sourceMeta: CommentSourceMeta) => {
+          if (!post?.id) return;
+          const id = String(post.id);
+          const existing = postMap.get(id);
+          if (!existing) {
+            postMap.set(id, { post, sourceMeta });
+            return;
+          }
+          // Ad source wins over timeline/dark-post discovery of same post.
+          if (existing.sourceMeta.sourceKind !== "ad_comment" && sourceMeta.sourceKind === "ad_comment") {
+            postMap.set(id, { post, sourceMeta });
+          }
+        };
+
         try {
-          posts = await metaClient.getPagePosts(page.pageId, page.pageAccessToken, COMMENTS_POSTS_LIMIT);
+          const timeline = await metaClient.getPagePosts(page.pageId, page.pageAccessToken, COMMENTS_POSTS_LIMIT);
+          for (const post of timeline) addPost(post, { sourceKind: "comment" });
         } catch (err: any) {
-          pageResult.error = String(err?.message || err || "graph-posts-error").slice(0, 300);
-          console.error("Lỗi lấy bài viết để đồng bộ bình luận:", err);
-          continue;
+          const msg = sanitizeMetaError(err);
+          pageResult.errors.push(msg);
+          console.error("Lỗi lấy bài viết để đồng bộ bình luận:", msg);
         }
-        // (a) Bai chua dang / dark post cua Trang (dung chay ads nhung khong
-        // hien tren timeline). 1 lenh Graph/Trang/dot dong bo.
-        let hiddenCount = 0;
+
         try {
           const hidden = await metaClient.getPagePostsIncludingHidden(page.pageId, page.pageAccessToken, 100);
           const dark = hidden.filter((p: any) => p.is_published === false);
-          hiddenCount = dark.length;
-          posts = [...posts, ...dark];
+          pageResult.hiddenPosts = dark.length;
+          for (const post of dark) addPost(post, { sourceKind: "dark_post_comment" });
         } catch (err: any) {
-          pageResult.error = String(err?.message || err || "graph-hidden-posts-error").slice(0, 300);
-          console.error("Lỗi lấy bài ẩn để đồng bộ bình luận:", err);
+          const msg = sanitizeMetaError(err);
+          pageResult.errors.push(msg);
+          console.error("Lỗi lấy bài ẩn để đồng bộ bình luận:", msg);
         }
-        // (b) Bai/video cua quang cao dang ACTIVE (can ads_read, xem 6d).
-        let adPostCount = 0;
-        if (adsAccountId && adsUserToken) {
-          try {
-            const adStories = await metaClient.getActiveAdStoryIds(adsAccountId, adsUserToken);
-            for (const s of adStories) {
-              if (posts.some((p: any) => String(p.id) === s.storyId)) continue;
-              const post = await metaClient.getPostById(s.storyId, page.pageAccessToken);
-              if (post) {
-                posts.push(post);
-                adPostCount++;
-              }
-            }
-          } catch (err: any) {
-            pageResult.error = String(err?.message || err || "graph-ads-error").slice(0, 300);
-            console.error("Lỗi lấy bài quảng cáo đang chạy để đồng bộ bình luận:", err);
-          }
+
+        for (const { story, post } of adStoriesByPage.get(page.pageId) || []) {
+          addPost(post, {
+            sourceKind: "ad_comment",
+            adNames: story.adNames,
+            campaignNames: story.campaignNames,
+            adAccountIds: story.accountIds,
+          });
+          pageResult.adPosts++;
         }
-        // Khu trung theo post.id (bai vua la bai Trang vua la bai ads).
-        const seen = new Set<string>();
-        posts = posts.filter((p: any) => {
-          const id = String(p.id);
-          if (seen.has(id)) return false;
-          seen.add(id);
-          return true;
-        });
-        pageResult.posts = posts.length;
-        pageResult.hiddenPosts = hiddenCount;
-        pageResult.adPosts = adPostCount;
-        console.log(
-          `Đồng bộ bình luận ${page.pageName}: ${posts.length} bài (${hiddenCount} bài ẩn, ${adPostCount} bài ads) để kiểm tra`
-        );
-        const countKeys = posts.map((post: any) => `fb_post_comment_count_${post.id}`);
+
+        const entries = [...postMap.values()];
+        pageResult.posts = entries.length;
+        const countKeys = entries.map(({ post }) => `fb_post_comment_count_${post.id}`);
         const storedCounts = countKeys.length
           ? await prisma.appConfig.findMany({ where: { key: { in: countKeys } } })
           : [];
         const storedCountByKey = new Map(storedCounts.map((r: any) => [r.key, r.value]));
-        for (const post of posts) {
-          const total = post.comments?.summary?.total_count;
-          if (!total || total <= 0) continue;
-          const countKey = `fb_post_comment_count_${post.id}`;
-          const storedValue = storedCountByKey.get(countKey);
-          if (storedValue !== undefined && Number(storedValue) === Number(total)) continue;
-          pageResult.changedPosts++;
-          let list: any[] = [];
-          try {
-            // Phan trang toi 500 thay vi chi 100 moi nhat: bai ads co
-            // hon 100 binh luan moi giua 2 dot dong bo khong bi cat mat
-            // cac SDT cu hon trong cung dot.
-            list = await metaClient.getAllPostComments(post.id, page.pageAccessToken, 500);
-          } catch (err: any) {
-            pageResult.error = String(err?.message || err || "graph-comments-error").slice(0, 300);
-            console.error(`Lỗi lấy bình luận bài ${post.id}:`, err);
+
+        for (const { post, sourceMeta } of entries) {
+          // Wrong-channel guard: a post whose author is another known
+          // Page never lands in this Page's inbox.
+          if (post.from?.id && knownPageIds.includes(String(post.from.id)) && String(post.from.id) !== page.pageId) {
             continue;
           }
-          const merged = await mergePostComments(prisma, page, post, list);
-          comments += merged;
-          pageResult.comments += merged;
-          threads++;
-          pageResult.threads++;
-          await prisma.appConfig.upsert({
-            where: { key: countKey },
-            create: { key: countKey, value: String(total) },
-            update: { value: String(total) },
-          });
+          const total = post.comments?.summary?.total_count;
+          if (typeof total === "number" && total <= 0) continue;
+          const countKey = `fb_post_comment_count_${post.id}`;
+          const storedValue = storedCountByKey.get(countKey);
+          if (
+            typeof total === "number" &&
+            storedValue !== undefined &&
+            Number(storedValue) === Number(total)
+          ) {
+            // Still refresh ad source metadata once for posts first seen
+            // as plain comments before ads were configured.
+            if (sourceMeta.sourceKind === "ad_comment") {
+              await prisma.conversation.updateMany({
+                where: { id: `fb_comment_${post.id}`, OR: [{ sourceKind: null }, { sourceKind: { not: "ad_comment" } }] },
+                data: {
+                  sourceKind: "ad_comment",
+                  adNames: sourceMeta.adNames || null,
+                  campaignNames: sourceMeta.campaignNames || null,
+                  adAccountIds: sourceMeta.adAccountIds || null,
+                },
+              }).catch(() => {});
+            }
+            continue;
+          }
+          pageResult.changedPosts++;
+          let detailed: { comments: any[]; truncated: boolean; fetched: number };
+          try {
+            detailed = await metaClient.getAllPostCommentsDetailed(post.id, page.pageAccessToken, 500);
+          } catch (err: any) {
+            const msg = `Bài ${post.id}: ${sanitizeMetaError(err)}`;
+            pageResult.errors.push(msg);
+            console.error(`Lỗi lấy bình luận bài ${post.id}:`, sanitizeMetaError(err));
+            continue;
+          }
+          try {
+            const merged = await mergePostComments(
+              prisma,
+              page,
+              post,
+              detailed.comments,
+              sourceMeta,
+              !detailed.truncated
+            );
+            comments += merged;
+            pageResult.comments += merged;
+            if (sourceMeta.sourceKind !== "comment") {
+              pageResult.newAdComments += merged;
+              adsSummary.newComments += merged;
+            }
+            threads++;
+            pageResult.threads++;
+          } catch (err: any) {
+            const msg = `Bài ${post.id}: ${sanitizeMetaError(err)}`;
+            pageResult.errors.push(msg);
+            console.error(`Lỗi hợp nhất bình luận bài ${post.id}:`, sanitizeMetaError(err));
+            continue;
+          }
+          if (
+            typeof total === "number" &&
+            shouldSealCommentCount({
+              truncated: detailed.truncated,
+              fetched: detailed.fetched,
+              total,
+            })
+          ) {
+            await prisma.appConfig.upsert({
+              where: { key: countKey },
+              create: { key: countKey, value: String(total) },
+              update: { value: String(total) },
+            });
+          } else if (detailed.truncated) {
+            const msg = `Bài ${post.id} có quá nhiều bình luận, đã lấy ${detailed.fetched} bình luận mới nhất; lần đồng bộ sau sẽ kiểm tra tiếp.`;
+            pageResult.errors.push(msg);
+            warnings.push(msg);
+          }
+        }
+        if (pageResult.errors.length > 0) {
+          pageResult.error = pageResult.errors[0];
         }
       }
+
       await prisma.appConfig.upsert({
         where: { key: "fb_comments_last_synced_at" },
         create: { key: "fb_comments_last_synced_at", value: new Date().toISOString() },
         update: { value: new Date().toISOString() },
       });
-      const pageErrors = pageResults.filter((x) => x.error);
-      if (pageErrors.length === 0) {
+      // Manual sync consumed any feed markers.
+      await prisma.appConfig.upsert({
+        where: { key: "fb_feed_comment_pending" },
+        create: { key: "fb_feed_comment_pending", value: "[]" },
+        update: { value: "[]" },
+      }).catch(() => {});
+      await saveAdsLastSyncStatus({
+        configured: adsSummary.configured,
+        state: adsSummary.state,
+        warning: adsSummary.warning,
+        accounts: adsSummary.accounts,
+        adPosts: adsSummary.adPosts,
+        newComments: adsSummary.newComments,
+        errors: adsSummary.errors.slice(0, 20),
+      });
+      const pageErrors = pageResults.flatMap((x) => x.errors);
+      if (pageErrors.length === 0 && adsSummary.errors.length === 0) {
         await setSyncState(prisma, "fb_comments_last_success_at", new Date().toISOString());
         await setSyncState(prisma, "fb_comments_last_error", "");
       } else {
-        syncError = pageErrors.map((x) => `${x.pageId}:${x.error}`).join(",");
+        syncError = [...adsSummary.errors, ...pageErrors].slice(0, 10).join(" | ");
         await setSyncState(prisma, "fb_comments_last_error", syncError);
-        console.error("[sync-health] STALE binh luan:", syncError);
       }
     } catch (err: any) {
-      syncError = String(err?.message || err || "comments-sync-error").slice(0, 300);
+      syncError = sanitizeMetaError(err);
       await setSyncState(prisma, "fb_comments_last_error", syncError).catch(() => {});
-      console.error("Lỗi syncCommentsFromMeta:", err);
+      console.error("Lỗi syncCommentsFromMeta:", syncError);
     }
-    return { threads, comments, pages: pageResults, error: syncError };
+    return {
+      threads,
+      comments,
+      newAdComments: adsSummary.newComments,
+      adPosts: adsSummary.adPosts,
+      ads: adsSummary,
+      pages: pageResults,
+      error: syncError,
+      warnings: [...new Set(warnings)],
+    };
   })().finally(() => {
     inFlightCommentsSyncPromise = null;
   });

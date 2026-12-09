@@ -106,11 +106,11 @@ interface CrmStore {
   filterType: "ALL" | "UNREAD" | "HAS_PHONE";
   // Loc theo loai hoi thoai: ALL = ca 2, MESSAGE = chi Messenger,
   // COMMENT = chi binh luan tren bai viet.
-  filterKind: "ALL" | "MESSAGE" | "COMMENT";
+  filterKind: "ALL" | "MESSAGE" | "COMMENT" | "AD";
   setSearchQuery: (query: string) => void;
   setFilterTagId: (tagId: string | null) => void;
   setFilterType: (type: "ALL" | "UNREAD" | "HAS_PHONE") => void;
-  setFilterKind: (kind: "ALL" | "MESSAGE" | "COMMENT") => void;
+  setFilterKind: (kind: "ALL" | "MESSAGE" | "COMMENT" | "AD") => void;
   selectConversation: (id: string) => void;
   toggleConversationReadStatus: (id: string, targetStatus?: boolean) => void;
   markAllConversationsAsRead: (channelId?: string) => Promise<void>;
@@ -121,7 +121,7 @@ interface CrmStore {
   isSyncingFacebook: boolean;
   facebookConnectedPage: { id: string; name: string; avatar: string } | null;
   fetchRealFacebookConversations: (options?: { isBackgroundPoll?: boolean; forceFull?: boolean; manualSync?: boolean }) => Promise<void>;
-  syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string; spxRefreshed?: number; spxFailed?: number; spxSkipped?: boolean }>;
+  syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string; spxRefreshed?: number; spxFailed?: number; spxSkipped?: boolean; commentCount?: number; newAdComments?: number; adPosts?: number; adsConfigured?: boolean; adsWarning?: string }>;
   // Tai them hoi thoai cu (cuon xuong cuoi danh sach).
   hasMoreConversations: boolean;
   isLoadingMoreConversations: boolean;
@@ -1140,6 +1140,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           spxRefreshed: data.spxTracking?.refresh?.refreshed,
           spxFailed: data.spxTracking?.refresh?.failed,
           spxSkipped: data.spxTracking?.skipped,
+          commentCount: data.commentCount,
+          newAdComments: data.newAdComments,
+          adPosts: data.adPosts,
+          adsConfigured: data.ads?.configured,
+          adsWarning:
+            data.ads?.warning ||
+            (Array.isArray(data.commentWarnings) ? data.commentWarnings[0] : undefined),
         };
       } else {
         return { success: false, error: data.error || "Không thể đồng bộ từ Facebook" };

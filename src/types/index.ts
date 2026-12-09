@@ -135,6 +135,9 @@ export interface Conversation {
   // viet (1 hoi thoai cho moi bai viet, vi Meta khong tra danh tinh nguoi
   // binh luan). Xem realConversationsStore.syncCommentsFromMeta.
   kind?: "message" | "comment";
+  // Nguon chi tiet: tin nhan / binh luan thuong / binh luan quang cao /
+  // binh luan bai an (dark post). Dung cho badge + loc trong Hop thu.
+  sourceKind?: "message" | "comment" | "ad_comment" | "dark_post_comment";
   adInfo?: {
     id: string;
     title: string;
@@ -142,6 +145,10 @@ export interface Conversation {
     url: string;
     // Loai nguon quang cao/bai viet: "video" | "photo" | "post".
     type?: string;
+    isAd?: boolean;
+    adNames?: string[];
+    campaignNames?: string[];
+    adAccountIds?: string[];
   };
   isAiActive: boolean;
 }

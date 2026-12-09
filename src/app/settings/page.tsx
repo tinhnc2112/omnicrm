@@ -412,10 +412,117 @@ export default function SettingsPage() {
       .catch((err) => console.log("Lỗi tải cấu hình:", err));
   };
 
+  // Quang cao Facebook: user token write-only, khong bao gio nhan lai
+  // gia tri da luu tu server (chi trang thai an toan).
+  const [adsStatus, setAdsStatus] = useState<any>(null);
+  const [adsUserToken, setAdsUserToken] = useState("");
+  const [adsAccountIds, setAdsAccountIds] = useState("");
+  const [adsBusy, setAdsBusy] = useState(false);
+  const [adsMsg, setAdsMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const fetchAdsStatus = () => {
+    fetch("/api/facebook/ads-config")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success) {
+          setAdsStatus(data.ads);
+          if (Array.isArray(data.ads?.accountIds)) {
+            setAdsAccountIds(data.ads.accountIds.join(", "));
+          }
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleSaveAds = async () => {
+    if (!adsUserToken.trim() && !adsAccountIds.trim()) {
+      setAdsMsg({ type: "error", text: "Nhập User Token hoặc Ad Account ID trước khi lưu." });
+      return;
+    }
+    setAdsBusy(true);
+    setAdsMsg(null);
+    try {
+      const res = await fetch("/api/facebook/ads-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save",
+          userToken: adsUserToken.trim(),
+          accountIds: adsAccountIds.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.ads) setAdsStatus(data.ads);
+      if (data.success) {
+        setAdsUserToken("");
+        setAdsMsg({
+          type: "success",
+          text: data.warning || "Đã lưu cấu hình quảng cáo. Bấm Đồng bộ ở Hộp thư để lấy bình luận quảng cáo.",
+        });
+        fetchAdsStatus();
+      } else {
+        setAdsMsg({ type: "error", text: data.warning || data.error || "Chưa lưu được cấu hình quảng cáo." });
+      }
+    } catch (e: any) {
+      setAdsMsg({ type: "error", text: e.message || "Lỗi lưu cấu hình quảng cáo." });
+    } finally {
+      setAdsBusy(false);
+    }
+  };
+
+  const handleCheckAds = async () => {
+    setAdsBusy(true);
+    setAdsMsg(null);
+    try {
+      const res = await fetch("/api/facebook/ads-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "check" }),
+      });
+      const data = await res.json();
+      if (data.ads) setAdsStatus(data.ads);
+      setAdsMsg({
+        type: data.success ? "success" : "error",
+        text: data.success
+          ? data.warning || "Kết nối quảng cáo tốt: token có ads_read và đã có tài khoản quảng cáo."
+          : data.warning || "Kết nối quảng cáo chưa sẵn sàng.",
+      });
+    } catch (e: any) {
+      setAdsMsg({ type: "error", text: e.message || "Lỗi kiểm tra quảng cáo." });
+    } finally {
+      setAdsBusy(false);
+    }
+  };
+
+  const handleSubscribeFeed = async () => {
+    setAdsBusy(true);
+    setAdsMsg(null);
+    try {
+      const res = await fetch("/api/facebook/ads-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "subscribe_feed" }),
+      });
+      const data = await res.json();
+      const failed = (data.pages || []).filter((x: any) => !x.success);
+      setAdsMsg({
+        type: data.success ? "success" : "error",
+        text: data.success
+          ? "Đã đăng ký nhận bình luận (feed) cho các Trang, giữ nguyên tin nhắn Messenger."
+          : `Chưa đăng ký được feed: ${failed.map((x: any) => x.error || x.pageName).join("; ") || "không có Trang nào"}. Bình luận vẫn về khi bấm Đồng bộ.`,
+      });
+    } catch (e: any) {
+      setAdsMsg({ type: "error", text: e.message || "Lỗi đăng ký feed." });
+    } finally {
+      setAdsBusy(false);
+    }
+  };
+
   useEffect(() => {
     setIsMounted(true);
     fetchConfig();
     fetchCookieStatus();
+    fetchAdsStatus();
     fetchQuickReplies();
   }, []);
 
@@ -854,6 +961,148 @@ export default function SettingsPage() {
                     </div>
                   </div>
                   )}
+                </div>
+
+                {/* QUANG CAO FACEBOOK - binh luan ads/dark post */}
+                <div className="p-4 border border-[#D2D2D7]/80 rounded-[18px] bg-white space-y-3.5 shadow-none">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <h3 className="text-[13px] font-medium text-[#1D1D1F]">
+                          Quảng cáo Facebook (bình luận quảng cáo)
+                        </h3>
+                        {adsStatus?.configured ? (
+                          <span className="flex items-center gap-1.5 whitespace-nowrap font-medium text-[#424245] text-xs">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                            Đã kết nối
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1.5 whitespace-nowrap font-medium text-[#424245] text-xs">
+                            <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                            Chưa cấu hình
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#6E6E73] mt-0.5">
+                        Cách ít thao tác nhất: Đổi Token lại một lần, tick quyền{" "}
+                        <strong>ads_read</strong> — app tự lưu User Token và tự lấy tài
+                        khoản quảng cáo. Hoặc nhập trực tiếp ở dưới. Bình luận quảng
+                        cáo về Hộp thư khi anh bấm Đồng bộ.
+                      </p>
+                    </div>
+                  </div>
+
+                  {adsStatus && (
+                    <div className="text-xs text-[#515154] space-y-1">
+                      <p>
+                        User Token:{" "}
+                        {adsStatus.hasUserToken ? (
+                          <span className="text-emerald-700 font-medium">
+                            Đã lưu ✓{adsStatus.hasAdsRead ? " (có ads_read)" : ""}
+                          </span>
+                        ) : (
+                          <span className="text-amber-700 font-medium">Chưa có</span>
+                        )}
+                        {adsStatus.expiresAt
+                          ? ` • hết hạn ${new Date(adsStatus.expiresAt).toLocaleDateString("vi-VN")}`
+                          : ""}
+                        {adsStatus.updatedAt
+                          ? ` • cập nhật ${new Date(adsStatus.updatedAt).toLocaleString("vi-VN")}`
+                          : ""}
+                      </p>
+                      {adsStatus.accounts?.length > 0 && (
+                        <p>
+                          Tài khoản quảng cáo:{" "}
+                          {adsStatus.accounts
+                            .map((a: any) => (a.name ? `${a.name} (${a.id})` : a.id))
+                            .join(", ")}
+                        </p>
+                      )}
+                      {adsStatus.warning && (
+                        <p className="text-amber-700">{adsStatus.warning}</p>
+                      )}
+                      {adsStatus.lastSync && (
+                        <p>
+                          Đồng bộ quảng cáo gần nhất: {adsStatus.lastSync.adPosts ?? 0} bài
+                          quảng cáo, {adsStatus.lastSync.newComments ?? 0} bình luận mới
+                          {adsStatus.lastSync.at
+                            ? ` (${new Date(adsStatus.lastSync.at).toLocaleString("vi-VN")})`
+                            : ""}
+                          .
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <label className="text-[#515154] block mb-1">
+                        User Token có quyền ads_read
+                      </label>
+                      <input
+                        type="password"
+                        value={adsUserToken}
+                        onChange={(e) => setAdsUserToken(e.target.value)}
+                        placeholder={
+                          adsStatus?.hasUserToken
+                            ? "Đã lưu — nhập mới để thay đổi"
+                            : "Dán User Token (không phải Page Token)..."
+                        }
+                        className="w-full p-2 bg-white border border-[#D2D2D7] rounded-lg text-xs font-mono text-[#1D1D1F] outline-hidden focus:border-zinc-400"
+                      />
+                      <p className="text-[#6E6E73] mt-1">
+                        Token chỉ lưu phía máy chủ, không hiện lại sau khi lưu.
+                      </p>
+                    </div>
+                    <div>
+                      <label className="text-[#515154] block mb-1">
+                        Ad Account ID (nhiều tài khoản cách nhau dấu phẩy)
+                      </label>
+                      <input
+                        type="text"
+                        value={adsAccountIds}
+                        onChange={(e) => setAdsAccountIds(e.target.value)}
+                        placeholder="VD: 123456789, act_987654321"
+                        className="w-full p-2 bg-white border border-[#D2D2D7] rounded-lg text-xs font-mono text-[#1D1D1F] outline-hidden focus:border-zinc-400"
+                      />
+                      <p className="text-[#6E6E73] mt-1">
+                        Để trống khi lưu token mới: app tự lấy từ Meta.
+                      </p>
+                    </div>
+                  </div>
+
+                  {adsMsg && (
+                    <p className={`text-xs ${adsMsg.type === "success" ? "text-emerald-700" : "text-[#B91C1C]"}`}>
+                      {adsMsg.text}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveAds}
+                      disabled={adsBusy}
+                      className="h-9 px-3.5 bg-[#0071E3] hover:bg-[#0077ED] disabled:opacity-50 text-white rounded-full text-[13px] font-medium cursor-pointer"
+                    >
+                      {adsBusy ? "Đang xử lý..." : "Lưu & kiểm tra quảng cáo"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCheckAds}
+                      disabled={adsBusy}
+                      className="h-9 px-3.5 bg-white border border-[#D2D2D7] text-[#424245] rounded-full text-[13px] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      Kiểm tra kết nối
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSubscribeFeed}
+                      disabled={adsBusy}
+                      className="h-9 px-3.5 bg-white border border-[#D2D2D7] text-[#424245] rounded-full text-[13px] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      Đăng ký nhận bình luận (feed)
+                    </button>
+                  </div>
                 </div>
 
                 {/* 4. CẤU HÌNH COOKIE FACEBOOK - MỞ TRANG CÁ NHÂN NHƯ PANCAKE V2 */}

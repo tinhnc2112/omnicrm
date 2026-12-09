@@ -6,6 +6,7 @@ import {
   appendSentFacebookMessage,
   handleIncomingWebhookMessage,
   markConversationRead,
+  recordFeedCommentEvents,
 } from "@/lib/realConversationsStore";
 import {
   attachmentPlaceholder,
@@ -104,6 +105,15 @@ export async function POST(req: NextRequest) {
         // Bo qua su kien cua trang chua ket noi: tranh tin nhan gia mao
         // chen vao kho chi bang mot POST tu tao (webhook POST chua ky HMAC).
         if (!knownPageIds.has(pageId)) continue;
+
+        // Feed comment events: only record a "needs manual sync"
+        // marker (deduped by comment id). No background scan — the
+        // owner presses Đồng bộ manually.
+        if (Array.isArray(entry.changes) && entry.changes.length > 0) {
+          await recordFeedCommentEvents([entry]).catch((err) =>
+            console.error("Lỗi ghi marker bình luận feed:", err)
+          );
+        }
 
         if (entry.messaging && Array.isArray(entry.messaging)) {
           for (const event of entry.messaging.slice(0, 100)) {

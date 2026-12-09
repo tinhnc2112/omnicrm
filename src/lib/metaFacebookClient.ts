@@ -3,6 +3,15 @@
  * Kết nối trực tiếp chính chủ Meta (Facebook), độc lập 100%, không qua trung gian.
  */
 
+import {
+  buildSubscribedFields,
+  collectPaginated,
+  dedupeComments,
+  mapAdToStory,
+  normalizeAdAccountId,
+  shouldIncludeAd,
+} from "./facebookAdsLogic.js";
+
 export interface MetaSendResponse {
   recipient_id: string;
   message_id: string;
@@ -40,6 +49,22 @@ export interface MetaPageProfile {
 export class MetaFacebookClient {
   private apiVersion = "v21.0";
   private baseUrl = "https://graph.facebook.com";
+
+  // Graph GET with the token in the Authorization header (never in the
+  // URL, so it cannot leak into logs). Throws MetaApiError with the
+  // Meta error code preserved for caller-side classification.
+  private async graphGet(path: string, token: string, params: Record<string, string> = {}) {
+    const url = new URL(`${this.baseUrl}/${this.apiVersion}/${path.replace(/^\//, "")}`);
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    const res = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok || data?.error) {
+      throwMetaError(data, `Meta Graph lỗi ${res.status}`);
+    }
+    return data;
+  }
 
   /**
    * 1. Gửi tin nhắn văn bản trực tiếp đến Messenger của khách
@@ -225,16 +250,40 @@ export class MetaFacebookClient {
    * 4. Đăng ký nhận Webhook cho Fanpage (Subscribed Apps)
    * POST https://graph.facebook.com/v21.0/{page_id}/subscribed_apps
    */
-  async subscribePageToWebhook(pageId: string, pageAccessToken: string) {
-    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_reads,message_echoes&access_token=${pageAccessToken}`;
-
-    const res = await fetch(url, { method: "POST" });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Lỗi đăng ký Webhook với Fanpage");
+  async subscribePageToWebhookDetailed(pageId: string, pageAccessToken: string) {
+    // Read current subscriptions first so adding `feed` (comment events)
+    // never drops fields the Page already has (messages, reads, echoes).
+    let existingFields: string[] = [];
+    try {
+      const current = await this.graphGet(`${pageId}/subscribed_apps`, pageAccessToken);
+      for (const app of current.data || []) {
+        for (const field of app.subscribed_fields || []) existingFields.push(String(field));
+      }
+    } catch {
+      // Read failure: fall back to the full required set below, which
+      // still preserves every Messenger field this app depends on.
     }
+    const fields = buildSubscribedFields(existingFields);
+    const url = new URL(`${this.baseUrl}/${this.apiVersion}/${pageId}/subscribed_apps`);
+    url.searchParams.set("subscribed_fields", fields.join(","));
+    const res = await fetch(url.toString(), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${pageAccessToken}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.error) {
+      throwMetaError(data, "Lỗi đăng ký Webhook với Fanpage");
+    }
+    return {
+      success: data.success === true,
+      subscribedFields: fields,
+      previousFields: [...new Set(existingFields)],
+    };
+  }
 
-    return data.success === true;
+  async subscribePageToWebhook(pageId: string, pageAccessToken: string) {
+    const result = await this.subscribePageToWebhookDetailed(pageId, pageAccessToken);
+    return result.success;
   }
 
   /**
@@ -357,13 +406,22 @@ export class MetaFacebookClient {
    */
   async getPagePostsIncludingHidden(pageId: string, pageAccessToken: string, limit = 100) {
     const fields = "id,message,created_time,permalink_url,full_picture,is_published,from{id,name,picture},status_type,attachments{type,media_type},likes.summary(true),comments.summary(true)";
-    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/posts?fields=${fields}&include_hidden=true&limit=${limit}&access_token=${pageAccessToken}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không đọc được bài viết (kèm bài ẩn) từ Facebook");
+    const max = Math.max(limit, 500);
+    const all: any[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const data = await this.graphGet(`${pageId}/posts`, pageAccessToken, {
+        fields,
+        include_hidden: "true",
+        limit: "100",
+        ...(after ? { after } : {}),
+      });
+      const batch = data.data || [];
+      all.push(...batch);
+      after = data.paging?.cursors?.after;
+      if (!after || batch.length === 0 || all.length >= max) break;
     }
-    return data.data || [];
+    return all.slice(0, max);
   }
 
   /**
@@ -372,46 +430,77 @@ export class MetaFacebookClient {
    * dong bo bo qua bai do thay vi dung ca dot.
    */
   async getPostById(postId: string, pageAccessToken: string) {
-    const fields = "id,message,created_time,permalink_url,full_picture,is_published,from{id,name,picture},status_type,attachments{type,media_type},comments.summary(true)";
-    const url = `${this.baseUrl}/${this.apiVersion}/${postId}?fields=${fields}&access_token=${pageAccessToken}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!res.ok) {
-      console.error(`Không đọc được bài ${postId}:`, data.error?.message);
+    try {
+      return await this.getPostByIdDetailed(postId, pageAccessToken);
+    } catch (err: any) {
+      console.error(`Không đọc được bài ${postId}:`, err?.message || err);
       return null;
     }
-    return data;
+  }
+
+  async getPostByIdDetailed(postId: string, pageAccessToken: string) {
+    const fields = "id,message,created_time,permalink_url,full_picture,is_published,from{id,name,picture},status_type,attachments{type,media_type},comments.summary(true)";
+    return this.graphGet(encodeURIComponent(postId), pageAccessToken, { fields });
   }
 
   /**
-   * 6d. Lấy post/video ID cua cac quang cao dang ACTIVE trong 1 ad account.
-   * GET /act_{ad_account_id}/ads?filtering=effective_status IN [ACTIVE],
-   * fields creative{effective_object_story_id,object_story_id}.
-   * CAN QUYEN ads_read tren USER token — Page Access Token KHONG co quyen
-   * nay (goi bang Page token tra #200/#10). Chi dung khi da cau hinh
-   * fb_ads_account_id + fb_ads_user_token (user token co ads_read) trong
-   * AppConfig; chua cau hinh thi dong bo binh luan bo qua buoc nay.
+   * 6d. Liệt kê quảng cáo của MỘT ad account (phân trang đầy đủ).
+   * Lấy ACTIVE + quảng cáo vừa tạm dừng (30 ngày) để bình luận muộn
+   * không mất, nhưng không quét toàn bộ lịch sử. CAN user token co
+   * ads_read — Page token khong dung duoc. Tra ve ca co truncated khi
+   * cham tran an toan de noi goi bao ro thay vi im lang thieu du lieu.
    */
+  async getAdsForAccount(
+    adAccountId: string,
+    userAccessToken: string,
+    maxAds = 1000
+  ): Promise<{ ads: any[]; stories: any[]; truncated: boolean; scanned: number }> {
+    const accountId = normalizeAdAccountId(adAccountId);
+    const filtering = JSON.stringify([
+      {
+        field: "ad.effective_status",
+        operator: "IN",
+        value: [
+          "ACTIVE",
+          "PAUSED",
+          "CAMPAIGN_PAUSED",
+          "ADSET_PAUSED",
+          "IN_PROCESS",
+          "WITH_ISSUES",
+        ],
+      },
+    ]);
+    const fields =
+      "id,name,effective_status,updated_time,campaign{id,name},adset{id,name},creative{effective_object_story_id,object_story_id,object_story_spec{page_id}}";
+    const { items: ads, truncated } = await collectPaginated(
+      (after: string | undefined) =>
+        this.graphGet(`act_${accountId}/ads`, userAccessToken, {
+          fields,
+          filtering,
+          limit: "100",
+          ...(after ? { after } : {}),
+        }),
+      { maxItems: maxAds, maxPages: 50 }
+    );
+    const now = Date.now();
+    const included = ads.filter((ad) => shouldIncludeAd(ad, now));
+    const stories = included
+      .map((ad) => mapAdToStory(ad, accountId))
+      .filter(Boolean);
+    return { ads: included, stories, truncated, scanned: ads.length };
+  }
+
+  /** Backward-compatible wrapper (single account, story list only). */
   async getActiveAdStoryIds(
     adAccountId: string,
     userAccessToken: string
   ): Promise<{ adId: string; adName: string; storyId: string }[]> {
-    const filtering = encodeURIComponent(
-      JSON.stringify([{ field: "ad.effective_status", operator: "IN", value: ["ACTIVE"] }])
-    );
-    const fields = "id,name,effective_status,creative{effective_object_story_id,object_story_id}";
-    const url = `${this.baseUrl}/${this.apiVersion}/act_${adAccountId}/ads?fields=${fields}&filtering=${filtering}&limit=100&access_token=${encodeURIComponent(userAccessToken)}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không đọc được danh sách quảng cáo đang chạy");
-    }
-    const out: { adId: string; adName: string; storyId: string }[] = [];
-    for (const ad of data.data || []) {
-      const storyId = ad.creative?.effective_object_story_id || ad.creative?.object_story_id;
-      if (storyId) out.push({ adId: String(ad.id), adName: String(ad.name || ""), storyId: String(storyId) });
-    }
-    return out;
+    const { stories } = await this.getAdsForAccount(adAccountId, userAccessToken);
+    return stories.map((s: any) => ({
+      adId: s.adId,
+      adName: s.adName,
+      storyId: s.storyId,
+    }));
   }
 
   /**
@@ -434,25 +523,33 @@ export class MetaFacebookClient {
   }
 
   /**
-   * 7b. Lấy toàn bộ bình luận của một bài viết (theo phân trang, tối đa max).
-   * Dùng cho các thao tác hàng loạt: ẩn tất cả, ẩn bình luận có SĐT, tải xuống.
+   * 7b. Lấy toàn bộ bình luận + trả lời (filter=stream, phân trang).
+   * Ban detailed tra them co truncated khi cham tran max ma Meta van
+   * con trang tiep — noi goi KHONG duoc niem phong total_count luc do.
    */
-  async getAllPostComments(postId: string, pageAccessToken: string, max = 500) {
+  async getAllPostCommentsDetailed(postId: string, pageAccessToken: string, max = 500) {
     const fields = "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent";
-    const all: any[] = [];
-    let nextUrl: string | null = `${this.baseUrl}/${this.apiVersion}/${postId}/comments?fields=${fields}&order=reverse_chronological&limit=100&access_token=${pageAccessToken}`;
-    while (nextUrl && all.length < max) {
-      const res: Response = await fetch(nextUrl);
-      const data: any = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error?.message || "Không đọc được bình luận từ Facebook");
-      }
-      const batch = data.data || [];
-      if (batch.length === 0) break;
-      all.push(...batch);
-      nextUrl = data.paging?.next || null;
-    }
-    return all.slice(0, max);
+    const collected = await collectPaginated(
+      (after: string | undefined) =>
+        this.graphGet(`${encodeURIComponent(postId)}/comments`, pageAccessToken, {
+          fields,
+          filter: "stream",
+          order: "reverse_chronological",
+          limit: "100",
+          ...(after ? { after } : {}),
+        }),
+      { maxItems: max, maxPages: 50 }
+    );
+    const all = collected.items;
+    let truncated = collected.truncated;
+    const comments = dedupeComments(all).slice(0, max);
+    if (all.length > max) truncated = true;
+    return { comments, truncated, fetched: comments.length };
+  }
+
+  async getAllPostComments(postId: string, pageAccessToken: string, max = 500) {
+    const { comments } = await this.getAllPostCommentsDetailed(postId, pageAccessToken, max);
+    return comments;
   }
 
   /**

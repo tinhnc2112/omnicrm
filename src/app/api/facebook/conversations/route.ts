@@ -25,7 +25,11 @@ async function runManualSync(limit = 60) {
     console.warn("[manual-sync] Worker pull failed:", err);
     return { pulled: 0, added: 0, skipped: true, error: "worker_pull_failed" };
   });
-  const merged = await syncConversationsFromMeta(limit);
+  // Conversation sync failure must not block comment/ads sync.
+  const merged = await syncConversationsFromMeta(limit).catch((err) => {
+    console.warn("[manual-sync] conversation sync failed:", err);
+    return 0;
+  });
   const commentSync = await syncCommentsFromMeta(true);
   const reconcile = await reconcileMissingAutoOrders().catch((err) => {
     console.warn("[manual-sync] reconcile failed:", err);
@@ -316,6 +320,12 @@ export async function POST(req: NextRequest) {
       count: merged,
       commentThreads: commentSync.threads,
       commentCount: commentSync.comments,
+      newAdComments: commentSync.newAdComments,
+      adPosts: commentSync.adPosts,
+      ads: commentSync.ads,
+      commentWarnings: commentSync.warnings,
+      commentError: commentSync.error || null,
+      commentPages: commentSync.pages,
       workerPull,
       reconcileCreated: reconcile.created,
       spxTracking,

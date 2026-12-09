@@ -137,6 +137,11 @@ export function toConversation(row: any): Conversation {
     tagIds,
     // Hoi thoai binh luan co id tien to fb_comment_ (1 hoi thoai / 1 bai viet).
     kind: typeof row.id === "string" && row.id.startsWith("fb_comment_") ? "comment" : "message",
+    sourceKind:
+      row.sourceKind ||
+      (typeof row.id === "string" && row.id.startsWith("fb_comment_")
+        ? "comment"
+        : "message"),
     adInfo:
       row.adOrPostId || row.adOrPostUrl
         ? {
@@ -145,6 +150,14 @@ export function toConversation(row: any): Conversation {
             thumbnail: row.adOrPostThumbnail || "",
             url: row.adOrPostUrl || "",
             type: row.adOrPostType || undefined,
+            isAd: row.sourceKind === "ad_comment" || row.sourceKind === "dark_post_comment",
+            adNames: Array.isArray(row.adNames) ? row.adNames.map(String) : undefined,
+            campaignNames: Array.isArray(row.campaignNames)
+              ? row.campaignNames.map(String)
+              : undefined,
+            adAccountIds: Array.isArray(row.adAccountIds)
+              ? row.adAccountIds.map(String)
+              : undefined,
           }
         : undefined,
     isAiActive: !!row.isAiAgentActive,

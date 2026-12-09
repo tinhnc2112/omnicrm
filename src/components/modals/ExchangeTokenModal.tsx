@@ -40,6 +40,13 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
       expiresAt: string;
     }>;
     message: string;
+    ads?: {
+      saved: boolean;
+      hasAdsRead: boolean;
+      accounts: Array<{ id: string; name: string }>;
+      warning?: string;
+    } | null;
+    warnings?: string[];
   } | null>(null);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -75,6 +82,8 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
       const data = await res.json();
       if (res.ok && data.success) {
         setResult(data);
+        setShortToken("");
+        setAppSecret("");
         if (onSuccess) onSuccess();
       } else {
         setErrorMsg(data.error || "Không thể đổi Token. Vui lòng kiểm tra lại App Secret và Token.");
@@ -202,9 +211,14 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                   rows={3}
                   value={shortToken}
                   onChange={(e) => setShortToken(e.target.value)}
-                  placeholder="Dán User Token hoặc Page Token ngắn hạn vừa tạo tại Graph API Explorer..."
+                  placeholder="Dán User Token ngắn hạn vừa tạo tại Graph API Explorer (tick đủ quyền, gồm ads_read)..."
                   className="w-full p-2.5 border border-[#D2D2D7] rounded-lg font-mono text-[13px] focus:outline-hidden focus:border-slate-400 bg-white focus:bg-white resize-none"
                 />
+                <p className="text-xs text-[#86868B]">
+                  Nhớ tick quyền <strong>ads_read</strong> khi tạo token: app sẽ tự lưu
+                  User Token quảng cáo và tự lấy tài khoản quảng cáo, bình luận quảng
+                  cáo sẽ về Hộp thư khi bấm Đồng bộ.
+                </p>
               </div>
 
               {/* Options */}
@@ -237,6 +251,26 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="font-medium">{result.message}</span>
               </div>
+
+              {result.ads?.saved && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-[18px] text-emerald-800 text-xs">
+                  Đã lưu User Token quảng cáo (ads_read) với {result.ads.accounts.length}{" "}
+                  tài khoản quảng cáo
+                  {result.ads.accounts.length
+                    ? `: ${result.ads.accounts.map((a) => a.name || a.id).join(", ")}`
+                    : ""}
+                  . Bấm Đồng bộ ở Hộp thư để lấy bình luận quảng cáo.
+                </div>
+              )}
+              {(result.warnings || []).map((w, i) => (
+                <div
+                  key={i}
+                  className="p-3 bg-amber-50 border border-amber-200 rounded-[18px] text-amber-800 text-xs flex items-start space-x-2"
+                >
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>{w}</span>
+                </div>
+              ))}
 
               <div className="space-y-2">
                 <div className="font-medium text-[#1D1D1F] text-xs">

@@ -9,6 +9,7 @@ import {
   CheckCheck,
   Mail,
   MessageSquare,
+  Megaphone,
   ChevronLeft,
   ChevronDown,
   SlidersHorizontal,
@@ -197,9 +198,33 @@ const ConversationRow = React.memo(function ConversationRow({
           (SĐT da co icon dien thoai xanh o cot phai, tag chi hien desktop). */}
       <div className="flex items-center space-x-1.5 mt-1.5 pl-12 empty:hidden">
         {conv.kind === "comment" && (
-          <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-[#E8F1FC] text-[#0071E3] font-medium whitespace-nowrap">
-            <MessageSquare className="w-3 h-3" />
-            Bình luận
+          <span
+            className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-medium whitespace-nowrap ${
+              conv.sourceKind === "ad_comment" || conv.sourceKind === "dark_post_comment"
+                ? "bg-amber-50 text-amber-700"
+                : "bg-[#E8F1FC] text-[#0071E3]"
+            }`}
+            title={
+              conv.adInfo?.adNames?.length
+                ? `Quảng cáo: ${conv.adInfo.adNames.join(", ")}${conv.adInfo.campaignNames?.length ? ` • Chiến dịch: ${conv.adInfo.campaignNames.join(", ")}` : ""}`
+                : undefined
+            }
+          >
+            {conv.sourceKind === "ad_comment" || conv.sourceKind === "dark_post_comment" ? (
+              <Megaphone className="w-3 h-3" />
+            ) : (
+              <MessageSquare className="w-3 h-3" />
+            )}
+            {conv.sourceKind === "ad_comment"
+              ? "Quảng cáo"
+              : conv.sourceKind === "dark_post_comment"
+                ? "Bài ẩn quảng cáo"
+                : "Bình luận"}
+          </span>
+        )}
+        {(conv.adInfo?.adNames?.[0] || conv.adInfo?.campaignNames?.[0]) && (
+          <span className="text-[10px] text-[#86868B] truncate max-w-[140px] max-md:hidden">
+            {conv.adInfo.adNames?.[0] || conv.adInfo.campaignNames?.[0]}
           </span>
         )}
         {conv.customerPhone && (
@@ -350,8 +375,15 @@ export function ConversationListColumn({
         : typeof res.spxRefreshed === "number"
           ? `; SPX cập nhật ${res.spxRefreshed} đơn${res.spxFailed ? `, ${res.spxFailed} đơn lỗi` : ""}`
           : "";
-      setSyncAlert(`Đã đồng bộ ${res.count ?? 0} cuộc trò chuyện${spxText}`);
-      setTimeout(() => setSyncAlert(null), 3000);
+      const commentText =
+        typeof res.commentCount === "number"
+          ? `; ${res.commentCount} bình luận mới${res.newAdComments ? ` (${res.newAdComments} từ quảng cáo)` : ""}${res.adPosts ? `, ${res.adPosts} bài quảng cáo` : ""}`
+          : "";
+      const adsText = res.adsWarning ? ` ⚠ ${res.adsWarning}` : "";
+      setSyncAlert(
+        `Đã đồng bộ ${res.count ?? 0} cuộc trò chuyện${commentText}${spxText}${adsText}`
+      );
+      setTimeout(() => setSyncAlert(null), res.adsWarning ? 8000 : 3000);
     } else {
       setSyncAlert(res.error || "Không thể đồng bộ");
       setTimeout(() => setSyncAlert(null), 4000);
@@ -374,6 +406,12 @@ export function ConversationListColumn({
       // Loc theo loai: Tin nhan (Messenger) / Binh luan (tren bai viet).
       if (filterKind === "MESSAGE" && conv.kind === "comment") return false;
       if (filterKind === "COMMENT" && conv.kind !== "comment") return false;
+      if (
+        filterKind === "AD" &&
+        conv.sourceKind !== "ad_comment" &&
+        conv.sourceKind !== "dark_post_comment"
+      )
+        return false;
       if (filterTagId && !conv.tagIds.includes(filterTagId)) return false;
 
       // Ket qua server da khop chuoi tim roi nen khong loc lai bang chu;
@@ -383,7 +421,11 @@ export function ConversationListColumn({
         const matchName = conv.customerName.toLowerCase().includes(ql);
         const matchSnippet = conv.snippet.toLowerCase().includes(ql);
         const matchPhone = conv.customerPhone?.includes(ql);
-        return matchName || matchSnippet || matchPhone;
+        const matchAd = [...(conv.adInfo?.adNames || []), ...(conv.adInfo?.campaignNames || [])]
+          .join(" ")
+          .toLowerCase()
+          .includes(ql);
+        return matchName || matchSnippet || matchPhone || matchAd;
       }
 
       return true;
@@ -484,6 +526,18 @@ export function ConversationListColumn({
         >
           <MessageSquare className="w-3 h-3" />
           <span>Bình luận</span>
+        </button>
+
+        <button
+          onClick={() => setFilterKind("AD")}
+          className={`px-1.5 py-1.5 rounded-lg whitespace-nowrap shrink-0 active:scale-[0.98] transition-all duration-200 cursor-pointer flex items-center space-x-1 text-[11px] border ${
+            filterKind === "AD"
+              ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+              : "text-[#515154] hover:bg-[#F5F5F7] font-medium border-transparent"
+          }`}
+        >
+          <Megaphone className="w-3 h-3" />
+          <span>Quảng cáo</span>
         </button>
       </div>
 
