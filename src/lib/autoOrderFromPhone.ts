@@ -60,6 +60,8 @@ export interface AutoOrderInput {
   creationSource?: string;
   /** Returning customer confirmed old details but did not resend phone. */
   allowMissingPhone?: boolean;
+  /** Internal detector audit trail, stored in AppConfig (not customer-visible). */
+  creationReason?: string;
 }
 
 export interface AutoOrderResult {
@@ -260,6 +262,13 @@ export async function maybeCreateOrderFromPhone(
           data: { hasOrder: true },
         });
       }
+      if (input.creationReason) {
+        await tx.appConfig.upsert({
+          where: { key: `auto_order_intent_${created.id}` },
+          update: { value: input.creationReason },
+          create: { key: `auto_order_intent_${created.id}`, value: input.creationReason },
+        });
+      }
       return {
         created: true,
         orderId: created.id,
@@ -427,6 +436,17 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
       select: { id: true, type: true },
     });
     const chanMap = new Map(chans.map((c) => [c.id, c]));
+    const agentRows = await prisma.message.findMany({
+      where: { conversationId: { in: convIds }, senderType: "AGENT", createdAt: { gte: since } },
+      select: { id: true, conversationId: true, content: true, createdAt: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take: 5000,
+    });
+    const closedOrders = await prisma.order.findMany({
+      where: { customerId: { in: custIds }, status: { in: [...AUTO_ORDER_CLOSED_STATUSES] } },
+      select: { customerId: true },
+    });
+    const returningCustomerIds = new Set(closedOrders.map((o: any) => o.customerId));
 
     // 3a. Khach cu dat lai nhung khong gui lai SDT: chi tao don cho
     // khi tin dat hang ro rang kem xac nhan dia chi/so cu hoac tu
@@ -436,17 +456,24 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
     // luot dat, nen manual sync chay lap khong tao trung.
     result.repeatCandidates = 0;
     result.repeatCreated = 0;
-    const rowsByConversation = new Map<string, ReconcileRow[]>();
+    const rowsByConversation = new Map<string, any[]>();
     for (const row of rows) {
       const list = rowsByConversation.get(row.conversationId) || [];
-      list.push(row);
+      list.push({ ...row, senderType: "CUSTOMER" });
+      rowsByConversation.set(row.conversationId, list);
+    }
+    for (const row of agentRows) {
+      const list = rowsByConversation.get(row.conversationId) || [];
+      list.push({ ...row, senderType: "AGENT" });
       rowsByConversation.set(row.conversationId, list);
     }
     for (const [conversationId, convRows] of rowsByConversation) {
       if (conversationId.startsWith("fb_comment_")) continue;
       const conv = convMap.get(conversationId);
       if (!conv) continue;
-      const intent = detectRepeatOrderIntent(convRows);
+      const intent = detectRepeatOrderIntent(convRows, {
+        isReturningCustomer: returningCustomerIds.has(conv.customerId),
+      });
       if (!intent) continue;
       const customer = custMap.get(conv.customerId);
       const chan = chanMap.get(conv.channelId);
@@ -467,6 +494,7 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
         messageCreatedAt: intent.messageCreatedAt,
         source: isZalo ? "zalo" : "facebook",
         creationSource: "auto_repeat_order_chat",
+        creationReason: JSON.stringify({ score: intent.score, threshold: intent.threshold, reasons: intent.reasons, messageId: intent.messageId, confirmationMessageId: intent.confirmationMessageId }),
       });
       if (autoRes.created && autoRes.orderCode) {
         result.created++;
@@ -588,7 +616,7 @@ export async function maybeCreateRepeatOrderForConversation(
       return { created: false, reason: "no-conversation" };
     }
     const since = new Date(Date.now() - AUTO_ORDER_RECENT_WINDOW_MS);
-    const [customer, channel, messages] = await Promise.all([
+    const [customer, channel, messages, closedOrder] = await Promise.all([
       prisma.customer.findUnique({
         where: { id: conv.customerId },
         select: { name: true, phone: true },
@@ -600,15 +628,19 @@ export async function maybeCreateRepeatOrderForConversation(
       prisma.message.findMany({
         where: {
           conversationId,
-          senderType: "CUSTOMER",
+          senderType: { in: ["CUSTOMER", "AGENT"] },
           createdAt: { gte: since },
         },
-        select: { id: true, content: true, createdAt: true },
+        select: { id: true, content: true, createdAt: true, senderType: true },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         take: 200,
       }),
+      prisma.order.findFirst({
+        where: { customerId: conv.customerId, status: { in: [...AUTO_ORDER_CLOSED_STATUSES] } },
+        select: { id: true },
+      }),
     ]);
-    const intent = detectRepeatOrderIntent(messages);
+    const intent = detectRepeatOrderIntent(messages, { isReturningCustomer: Boolean(closedOrder) });
     if (!intent) return { created: false, reason: "no-repeat-intent" };
     const isZalo = channel?.type === "ZALO_PERSONAL";
     return maybeCreateOrderFromPhone({
@@ -625,6 +657,7 @@ export async function maybeCreateRepeatOrderForConversation(
       messageCreatedAt: intent.messageCreatedAt,
       source: isZalo ? "zalo" : "facebook",
       creationSource: "auto_repeat_order_chat",
+      creationReason: JSON.stringify({ score: intent.score, threshold: intent.threshold, reasons: intent.reasons, messageId: intent.messageId, confirmationMessageId: intent.confirmationMessageId }),
     });
   } catch (err) {
     console.error("[auto-order] repeat conversation loi:", err);
