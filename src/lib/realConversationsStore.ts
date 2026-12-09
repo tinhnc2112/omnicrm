@@ -2464,7 +2464,7 @@ async function mergePostComments(
       data: { phone: firstPhone, carrier: detectCarrier(firstPhone) as TelecomCarrier },
     });
   }
-  if (insertedNew > 0 || createdConvHere || changedExisting > 0) {
+  if (insertedNew > 0 || createdConvHere || changedExisting > 0 || commentSourceRank(sourceMeta.sourceKind) > commentSourceRank(existingConv.sourceKind)) {
     await prisma.conversation.update({
       where: { id: conversationId },
       data: {
