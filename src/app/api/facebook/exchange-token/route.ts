@@ -117,10 +117,9 @@ export async function POST(req: NextRequest) {
           warning: adsResult.warning,
           status: adsResult.status,
         };
-        if (adsResult.warning) warnings.push(adsResult.warning);
+        // ads_read is optional enrichment; never warn/block Page flow.
       } catch (err: any) {
-        const warning = `Đổi Page token thành công nhưng chưa lưu được cấu hình quảng cáo: ${sanitizeMetaError(err, [longLivedUserToken, appSecret])}`;
-        warnings.push(warning);
+        const warning = `Chưa lưu được cấu hình ads_read bổ sung: ${sanitizeMetaError(err, [longLivedUserToken, appSecret])}`;
         ads = { saved: false, hasAdsRead: false, accounts: [], warning };
       }
 
@@ -153,10 +152,6 @@ export async function POST(req: NextRequest) {
           );
         }
       }
-    } else if (!autoSave) {
-      warnings.push(
-        "Chưa bật tự lưu nên User Token quảng cáo chưa được lưu. Bật tự lưu và đổi lại, hoặc nhập trong Cài đặt → Quảng cáo."
-      );
     }
 
     // Bao mat: KHONG tra longLivedUserToken ve frontend bao gio.
@@ -177,7 +172,7 @@ export async function POST(req: NextRequest) {
       ads,
       webhookSubscriptions,
       warnings,
-      message: `Đã đổi thành công ${pages.length} Page Access Token vĩnh viễn!${autoSave ? " Đã tự động cập nhật vào CRM." : ""}${ads?.saved ? ` Đã lưu User Token quảng cáo (${ads.accounts.length} tài khoản).` : ""}`,
+      message: `Đã đổi thành công ${pages.length} Page Access Token vĩnh viễn!${autoSave ? " Đã tự động cập nhật vào CRM." : ""}${ads?.saved && ads.accounts.length ? ` Đã lưu thêm cấu hình quảng cáo (${ads.accounts.length} tài khoản).` : ""}`,
     });
   } catch (error: any) {
     return NextResponse.json(

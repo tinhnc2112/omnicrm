@@ -6,7 +6,7 @@ import {
   appendSentFacebookMessage,
   handleIncomingWebhookMessage,
   markConversationRead,
-  recordFeedCommentEvents,
+  ingestFeedCommentEvents,
 } from "@/lib/realConversationsStore";
 import {
   attachmentPlaceholder,
@@ -106,12 +106,13 @@ export async function POST(req: NextRequest) {
         // chen vao kho chi bang mot POST tu tao (webhook POST chua ky HMAC).
         if (!knownPageIds.has(pageId)) continue;
 
-        // Feed comment events: only record a "needs manual sync"
-        // marker (deduped by comment id). No background scan — the
-        // owner presses Đồng bộ manually.
+        // Feed comment: ingest exactly this pushed post/comment with
+        // the Page token. This works for ads run by another account;
+        // it is not a background/global sync. Failures keep a retry
+        // marker for the owner's manual Đồng bộ.
         if (Array.isArray(entry.changes) && entry.changes.length > 0) {
-          await recordFeedCommentEvents([entry]).catch((err) =>
-            console.error("Lỗi ghi marker bình luận feed:", err)
+          await ingestFeedCommentEvents([entry]).catch((err) =>
+            console.error("Lỗi ingest bình luận feed:", err)
           );
         }
 

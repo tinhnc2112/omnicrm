@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildSubscribedFields,
+  classifyPagePostSource,
+  commentSourceRank,
+  groupFeedCommentEvents,
+  pagePostBelongsToPage,
   collectPaginated,
   dedupeAdStories,
   dedupeComments,
@@ -53,15 +57,19 @@ test("legacy + new ads config merge, public status never leaks token", () => {
   assert.equal(status.accounts.find((a) => a.id === "222222").name, "Shop Ads");
 });
 
-test("missing config / missing ads_read produce explicit warnings", () => {
-  assert.equal(publicAdsStatus(mergeAdsConfigRows([])).state, "not_configured");
-  assert.match(publicAdsStatus(mergeAdsConfigRows([])).warning, /ads_read/);
+test("missing optional ads_read config does not warn or block Page flow", () => {
+  const empty = publicAdsStatus(mergeAdsConfigRows([]));
+  assert.equal(empty.state, "not_configured");
+  assert.equal(empty.warning, "");
+  assert.equal(empty.optional, true);
+  assert.equal(empty.pageFirst, true);
   const noScope = mergeAdsConfigRows([
     { key: "fb_ads_user_token", value: "tok" },
     { key: "fb_ads_account_ids", value: '["111111"]' },
     { key: "fb_ads_token_meta", value: '{"hasAdsRead":false}' },
   ]);
   assert.equal(publicAdsStatus(noScope).state, "missing_ads_read");
+  assert.equal(publicAdsStatus(noScope).warning, "");
 });
 
 test("ads pagination follows cursors and flags truncation", async () => {
@@ -182,7 +190,7 @@ test("subscribed fields keep Messenger fields and add feed", () => {
   }
 });
 
-test("feed webhook events extracted for manual-sync marker only", () => {
+test("feed webhook events extracted for direct ingest", () => {
   const events = extractFeedCommentEvents({
     id: "111",
     changes: [
@@ -203,8 +211,9 @@ test("feed webhook events extracted for manual-sync marker only", () => {
   assert.equal(events.length, 1);
   assert.equal(events[0].commentId, "111_1_2");
   const webhook = read("src/app/api/webhooks/facebook/route.ts");
-  assert.match(webhook, /recordFeedCommentEvents/);
+  assert.match(webhook, /ingestFeedCommentEvents/);
   assert.doesNotMatch(webhook, /syncCommentsFromMeta/);
+  assert.match(read("src/lib/fbWebhookPull.ts"), /ingestFeedCommentEvents/);
 });
 
 test("exchange-token saves ads user token/accounts without leaking it", () => {
@@ -220,12 +229,32 @@ test("exchange-token saves ads user token/accounts without leaking it", () => {
   assert.match(config, /fb_ads_account_ids/);
 });
 
-test("manual sync surfaces ads state; auto sync stays off", () => {
+test("Page-first classification, ownership and feed grouping", () => {
+  assert.equal(classifyPagePostSource({ is_published: true }, "ads_posts"), "ad_comment");
+  assert.equal(classifyPagePostSource({ is_published: false }, "feed"), "dark_post_comment");
+  assert.equal(classifyPagePostSource({ is_published: true }, "feed"), "comment");
+  assert.ok(commentSourceRank("ad_comment") > commentSourceRank("dark_post_comment"));
+  assert.equal(pagePostBelongsToPage({ id: "111_1", from: { id: "111" } }, "111"), true);
+  assert.equal(pagePostBelongsToPage({ id: "999_1", from: { id: "999" } }, "111"), false);
+  assert.equal(pagePostBelongsToPage({ id: "111_1" }, "111"), true);
+  const groups = groupFeedCommentEvents([
+    { pageId: "111", postId: "111_1", commentId: "c1", verb: "add" },
+    { pageId: "111", postId: "111_1", commentId: "c1", verb: "add" },
+    { pageId: "111", postId: "111_1", commentId: "c2", verb: "add" },
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].events.length, 2);
+});
+
+test("manual sync is Page-first; ads optional; auto sync stays off", () => {
   const route = read("src/app/api/facebook/conversations/route.ts");
   assert.match(route, /newAdComments: commentSync\.newAdComments/);
   assert.match(route, /ads: commentSync\.ads/);
   assert.match(route, /commentWarnings: commentSync\.warnings/);
   const store = read("src/lib/realConversationsStore.ts");
+  assert.match(store, /getPageCommentDiscovery/);
+  assert.match(store, /ingestFeedCommentEvents\(pendingEvents\)/);
+  assert.doesNotMatch(store, /warnings\.push\(adsSummary\.warning\)/);
   assert.match(store, /getAdsForAccount\(accountId, adsConfig\.userToken\)/);
   assert.match(store, /dedupeAdStories\(allStories\)/);
   assert.equal(JSON.parse(read("vercel.json")).crons.length, 0);
@@ -238,4 +267,14 @@ test("error sanitizer strips tokens", () => {
     []
   );
   assert.equal(cleaned.includes("EAAsecret"), false);
+});
+
+test("settings hides ads_read block and shows canonical Worker callback", () => {
+  const settings = read("src/app/settings/page.tsx");
+  assert.doesNotMatch(settings, /Quảng cáo Facebook \(bình luận quảng cáo\)/);
+  assert.match(settings, /canonicalFacebookWebhookUrl/);
+  assert.match(settings, /Đăng ký nhận bình luận \(feed\)/);
+  const urlHelper = read("src/lib/facebookWebhookUrl.ts");
+  assert.match(urlHelper, /giavikinhmon-fb-webhook\.tinhnc1\.workers\.dev/);
+  assert.match(urlHelper, /isStaleBackendWebhookUrl/);
 });

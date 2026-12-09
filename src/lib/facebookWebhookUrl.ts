@@ -8,13 +8,10 @@
  * contained a path (e.g. ".../api/v1/facebook/webhook"), the shown URL came
  * out doubled and must not be pasted into Meta.
  *
- * BAI HOC 29/11: khong phai moi publicDomain deu la origin cua app tren may
- * anh. Gia tri dang luu hien tai la URL day du cua Worker
- * giavikinhmon-backend (".../api/v1/facebook/webhook") — Worker nay co
- * endpoint webhook RIENG, da kiem chung song (tra 403 khi sai token).
- * Neu cat path di roi ghep "/api/webhooks/facebook" thi URL do ra 404 tren
- * Worker, Meta khong xac thuc duoc. Vi vay: URL nao da chua duong dan
- * webhook thi GIU NGUYEN, khong ghep them.
+ * The current OmniCRM receiver is the dedicated
+ * giavikinhmon-fb-webhook Worker at /webhook. The older
+ * giavikinhmon-backend /api/v1/facebook/webhook value is stale for this
+ * app and must not be shown as the Meta callback.
  */
 
 /** Keep only scheme + host (+ port) of a domain/URL; drop any path/query. */
@@ -47,4 +44,27 @@ export function buildFacebookWebhookUrl(publicDomain: string, fallbackOrigin = "
   if (isCompleteWebhookUrl(raw)) return raw;
   const origin = normalizePublicDomain(raw) || fallbackOrigin.trim().replace(/\/+$/, "");
   return origin ? `${origin}/api/webhooks/facebook` : "/api/webhooks/facebook";
+}
+
+
+export const CANONICAL_FB_WEBHOOK_WORKER_URL =
+  "https://giavikinhmon-fb-webhook.tinhnc1.workers.dev";
+
+/** Callback Meta must use for the current Worker -> app path. */
+export function canonicalFacebookWebhookUrl(workerUrl = ""): string {
+  const raw = (workerUrl || "").trim().replace(/\/+$/, "");
+  const origin = normalizePublicDomain(raw);
+  // Never revive the old backend Worker or an arbitrary stored URL as
+  // the Meta callback for OmniCRM.
+  if (origin !== CANONICAL_FB_WEBHOOK_WORKER_URL) {
+    return `${CANONICAL_FB_WEBHOOK_WORKER_URL}/webhook`;
+  }
+  return `${origin}/webhook`;
+}
+
+/** Old backend callback values are display/config leftovers, not app origin. */
+export function isStaleBackendWebhookUrl(value: string): boolean {
+  return /giavikinhmon-backend\.tinhnc1\.workers\.dev\/api\/v1\/facebook\/webhook\/?$/i.test(
+    (value || "").trim()
+  );
 }

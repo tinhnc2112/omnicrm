@@ -211,13 +211,12 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                   rows={3}
                   value={shortToken}
                   onChange={(e) => setShortToken(e.target.value)}
-                  placeholder="Dán User Token ngắn hạn vừa tạo tại Graph API Explorer (tick đủ quyền, gồm ads_read)..."
+                  placeholder="Dán User Token ngắn hạn vừa tạo tại Graph API Explorer..."
                   className="w-full p-2.5 border border-[#D2D2D7] rounded-lg font-mono text-[13px] focus:outline-hidden focus:border-slate-400 bg-white focus:bg-white resize-none"
                 />
                 <p className="text-xs text-[#86868B]">
-                  Nhớ tick quyền <strong>ads_read</strong> khi tạo token: app sẽ tự lưu
-                  User Token quảng cáo và tự lấy tài khoản quảng cáo, bình luận quảng
-                  cáo sẽ về Hộp thư khi bấm Đồng bộ.
+                  Bình luận quảng cáo lấy bằng Page token và webhook feed, kể cả
+                  quảng cáo do tài khoản khác chạy. Quyền ads_read không bắt buộc.
                 </p>
               </div>
 
@@ -254,7 +253,7 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
 
               {result.ads?.saved && (
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-[18px] text-emerald-800 text-xs">
-                  Đã lưu User Token quảng cáo (ads_read) với {result.ads.accounts.length}{" "}
+                  Đã lưu thêm cấu hình quảng cáo với {result.ads.accounts.length}{" "}
                   tài khoản quảng cáo
                   {result.ads.accounts.length
                     ? `: ${result.ads.accounts.map((a) => a.name || a.id).join(", ")}`

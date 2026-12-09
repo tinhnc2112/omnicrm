@@ -377,6 +377,71 @@ export class MetaFacebookClient {
    * GET https://graph.facebook.com/v21.0/{page_id}/posts?fields=id,message,created_time,permalink_url,full_picture,likes.summary(true),comments.summary(true)
    * Cần quyền pages_read_engagement trên Page Access Token.
    */
+  private async graphGetPostEdge(
+    path: string,
+    pageAccessToken: string,
+    params: Record<string, string> = {}
+  ) {
+    const richFields =
+      "id,message,created_time,permalink_url,full_picture,is_published,promotable_id,from{id,name,picture},status_type,attachments{type,media_type},comments.summary(true)";
+    try {
+      return await this.graphGet(path, pageAccessToken, { fields: richFields, ...params });
+    } catch (err: any) {
+      // Some Page edges reject promotable/object fields. Retry once with
+      // the established post fields; comments.summary remains present so
+      // manual sync can still seal total_count correctly.
+      if (err?.metaCode !== 100) throw err;
+      const fields =
+        "id,message,created_time,permalink_url,full_picture,is_published,from{id,name,picture},status_type,attachments{type,media_type},comments.summary(true)";
+      return this.graphGet(path, pageAccessToken, { fields, ...params });
+    }
+  }
+
+  /**
+   * Page-first comment discovery. Ads may be run by another ad account;
+   * the resulting post still belongs to this Page. Try each Page edge
+   * independently and return per-edge errors instead of failing sync.
+   */
+  async getPageCommentDiscovery(pageId: string, pageAccessToken: string) {
+    const specs: Array<{ edge: string; params: Record<string, string>; max: number }> = [
+      { edge: "ads_posts", params: {}, max: 100 },
+      { edge: "feed", params: {}, max: 100 },
+      { edge: "published_posts", params: {}, max: 50 },
+      { edge: "posts", params: { include_hidden: "true" }, max: 500 },
+    ];
+    const entries: Array<{ post: any; edge: string }> = [];
+    const edgeStats: Array<{ edge: string; count: number; error?: string }> = [];
+    for (const spec of specs) {
+      try {
+        const collected = await collectPaginated(
+          (after: string | undefined) =>
+            this.graphGetPostEdge(`${pageId}/${spec.edge}`, pageAccessToken, {
+              ...spec.params,
+              limit: "100",
+              ...(after ? { after } : {}),
+            }),
+          { maxItems: spec.max, maxPages: spec.edge === "posts" ? 10 : 2 }
+        );
+        const posts = collected.items.slice(0, spec.max);
+        edgeStats.push({ edge: spec.edge, count: posts.length });
+        for (const post of posts) entries.push({ post, edge: spec.edge });
+      } catch (err: any) {
+        edgeStats.push({
+          edge: spec.edge,
+          count: 0,
+          error: `${err?.metaCode ? `#${err.metaCode} ` : ""}${err?.message || err}`,
+        });
+      }
+    }
+    return { entries, edgeStats };
+  }
+
+  async getCommentById(commentId: string, pageAccessToken: string) {
+    const fields =
+      "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent";
+    return this.graphGet(encodeURIComponent(commentId), pageAccessToken, { fields });
+  }
+
   async getPagePosts(pageId: string, pageAccessToken: string, limit = 50) {
     // KHÔI PHỤC 02/12 ~15:00: token Trang đổi lại lúc 14:54 đã có đủ 2 quyền
     // (kiểm chứng Graph trực tiếp: /posts kèm likes.summary(true),
@@ -439,8 +504,7 @@ export class MetaFacebookClient {
   }
 
   async getPostByIdDetailed(postId: string, pageAccessToken: string) {
-    const fields = "id,message,created_time,permalink_url,full_picture,is_published,from{id,name,picture},status_type,attachments{type,media_type},comments.summary(true)";
-    return this.graphGet(encodeURIComponent(postId), pageAccessToken, { fields });
+    return this.graphGetPostEdge(encodeURIComponent(postId), pageAccessToken);
   }
 
   /**

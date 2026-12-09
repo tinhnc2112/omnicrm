@@ -6,6 +6,7 @@ export const REQUIRED_PAGE_WEBHOOK_FIELDS = [
   "messaging_postbacks",
   "message_reads",
   "message_echoes",
+  "standby",
   "feed",
 ];
 
@@ -119,26 +120,26 @@ export function publicAdsStatus(config) {
   const accountIds = cfg.accountIds || [];
   const configured = hasToken && accountIds.length > 0;
   let state = "ready";
+  // ads_read is only an optional enrichment path. Page-token discovery
+  // and the feed webhook are the primary route, including ads run by
+  // another ad account on the Page, so missing ads config is not a
+  // warning and must never make manual sync look blocked.
   let warning = "";
   if (!hasToken && accountIds.length === 0) {
     state = "not_configured";
-    warning =
-      "Chưa cấu hình quảng cáo: Đổi Token lại một lần (tick ads_read) hoặc nhập User Token + Ad Account ID trong Cài đặt.";
   } else if (!hasToken) {
     state = "missing_token";
-    warning = "Đã có Ad Account ID nhưng chưa có User Token ads_read.";
   } else if (accountIds.length === 0) {
     state = "missing_account";
-    warning = "Đã có User Token nhưng chưa có Ad Account ID.";
   } else if (cfg.tokenMeta?.hasAdsRead === false) {
     state = "missing_ads_read";
-    warning = "User Token đã lưu không có quyền ads_read.";
   } else if (cfg.tokenMeta?.lastError) {
     state = "error";
-    warning = sanitizeMetaError(cfg.tokenMeta.lastError);
   }
   return {
     configured,
+    optional: true,
+    pageFirst: true,
     state,
     warning,
     hasUserToken: hasToken,
@@ -306,8 +307,8 @@ export function buildSubscribedFields(existingFields) {
 
 /**
  * Extract feed comment events from one webhook entry. Returns safe,
- * dedupe-ready records; the app only marks "needs manual sync" and never
- * scans in the background because of these.
+ * dedupe-ready records for direct ingest of exactly that event; this
+ * never authorizes a background/global scan.
  */
 export function extractFeedCommentEvents(entry) {
   const pageId = String(entry?.id || "");
@@ -322,7 +323,9 @@ export function extractFeedCommentEvents(entry) {
       postId: String(v.post_id || ""),
       parentId: v.parent_id ? String(v.parent_id) : null,
       verb: String(v.verb || "add"),
+      message: String(v.message || ""),
       fromId: String(v.from?.id || ""),
+      fromName: String(v.from?.name || ""),
       createdTime: v.created_time ? Number(v.created_time) * 1000 : null,
     });
   }
@@ -364,4 +367,54 @@ export async function collectPaginated(fetchPage, { maxItems = 1000, maxPages = 
     if (page === maxPages - 1) truncated = true;
   }
   return { items, truncated, pages };
+}
+
+/** Rank comment sources so discovery can upgrade but never downgrade. */
+export function commentSourceRank(sourceKind) {
+  if (sourceKind === "ad_comment") return 3;
+  if (sourceKind === "dark_post_comment") return 2;
+  if (sourceKind === "comment") return 1;
+  return 0;
+}
+
+/**
+ * Classify a post discovered with the Page token. The ad account that
+ * paid for an ad does not own its comments: the post carries the Page
+ * identity, so Page edges/webhook are sufficient for ingestion.
+ */
+export function classifyPagePostSource(post, discoveryEdge = "") {
+  if (discoveryEdge === "ads_posts") return "ad_comment";
+  if (post?.is_published === false) return "dark_post_comment";
+  return "comment";
+}
+
+/**
+ * A Page edge can contain visitor/tagged posts. Only ingest posts that
+ * demonstrably belong to the Page being synced.
+ */
+export function pagePostBelongsToPage(post, pageId) {
+  const expected = String(pageId || "");
+  if (!expected || !post?.id) return false;
+  if (post.from?.id) return String(post.from.id) === expected;
+  return String(post.id).split("_")[0] === expected;
+}
+
+/** Group feed events by Page+post so one webhook batch fetches once. */
+export function groupFeedCommentEvents(events) {
+  const groups = new Map();
+  for (const event of events || []) {
+    if (!event?.pageId || !event?.commentId) continue;
+    const postId = String(event.postId || "");
+    const key = `${event.pageId}:${postId || event.commentId}`;
+    const group = groups.get(key) || {
+      pageId: String(event.pageId),
+      postId,
+      events: [],
+    };
+    if (!group.events.some((x) => x.commentId === event.commentId && x.verb === event.verb)) {
+      group.events.push(event);
+    }
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }

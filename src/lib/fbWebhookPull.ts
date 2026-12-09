@@ -3,7 +3,7 @@ import {
   appendSentFacebookMessage,
   handleIncomingWebhookMessage,
   markConversationRead,
-  recordFeedCommentEvents,
+  ingestFeedCommentEvents,
 } from "./realConversationsStore";
 import { getPrisma } from "./prisma";
 import {
@@ -117,14 +117,15 @@ export function pullWorkerMessages(): Promise<PullResult> {
           continue;
         }
         if (row.type === "comment") {
-          // Feed comment stored by the Worker: record a manual-sync
-          // marker only; comments themselves arrive on manual sync.
+          // Feed comment stored by the Worker: ingest that exact event
+          // with the Page token (manual pull path; no global scan).
           try {
             const raw = row.raw ? JSON.parse(row.raw) : null;
             if (raw) {
-              await recordFeedCommentEvents([
+              const result = await ingestFeedCommentEvents([
                 { id: row.page_id, changes: [raw] },
               ]);
+              added += result.inserted;
             }
           } catch {
             // Malformed raw: watermark still advances below.

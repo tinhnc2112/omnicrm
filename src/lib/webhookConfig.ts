@@ -6,6 +6,7 @@
 // dua len DB (theo thiet ke GD2); duong resolve bang cookie se fallback
 // ve tim kiem.
 import { getPrisma } from "./prisma";
+import { isStaleBackendWebhookUrl } from "./facebookWebhookUrl";
 
 export interface ConnectedPageConfig {
   pageId: string;
@@ -147,7 +148,7 @@ async function loadFbWebhookConfig(): Promise<FbWebhookConfig> {
       cfg.verify_token ||
       process.env.FB_WEBHOOK_VERIFY_TOKEN ||
       "",
-    publicDomain: cfg.public_domain || process.env.PUBLIC_DOMAIN || "",
+    publicDomain: isStaleBackendWebhookUrl(cfg.public_domain || "") ? "" : cfg.public_domain || process.env.PUBLIC_DOMAIN || "",
     pageAccessToken: def?.pageAccessToken || undefined,
     pageId: def?.pageId || undefined,
     pageName: def?.pageName || undefined,

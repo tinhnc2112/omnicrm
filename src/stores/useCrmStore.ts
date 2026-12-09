@@ -1144,9 +1144,9 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           newAdComments: data.newAdComments,
           adPosts: data.adPosts,
           adsConfigured: data.ads?.configured,
-          adsWarning:
-            data.ads?.warning ||
-            (Array.isArray(data.commentWarnings) ? data.commentWarnings[0] : undefined),
+          adsWarning: Array.isArray(data.commentWarnings)
+            ? data.commentWarnings[0]
+            : undefined,
         };
       } else {
         return { success: false, error: data.error || "Không thể đồng bộ từ Facebook" };

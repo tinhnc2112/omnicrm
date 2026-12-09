@@ -391,8 +391,8 @@ export async function checkAdsConnection(opts: {
   const existing = await getAdsConfig();
   if (!existing.userToken) {
     return {
-      ok: false,
-      warning: "Chưa có User Token ads_read đã lưu.",
+      ok: true,
+      warning: "Bình luận quảng cáo lấy bằng Page token/webhook feed; ads_read chỉ là tùy chọn bổ sung.",
       status: publicAdsStatus(existing),
     };
   }

@@ -8,19 +8,20 @@ import {
   removeConnectedPage,
   toggleConnectedPage,
 } from "@/lib/webhookConfig";
-import { buildFacebookWebhookUrl, isCompleteWebhookUrl, normalizePublicDomain } from "@/lib/facebookWebhookUrl";
+import { canonicalFacebookWebhookUrl, isCompleteWebhookUrl, isStaleBackendWebhookUrl, normalizePublicDomain } from "@/lib/facebookWebhookUrl";
 import { validatePublicDomain } from "@/lib/securityUtils";
 
 export async function GET(req: NextRequest) {
   const config = await getFbWebhookConfig();
-  const domain = config.publicDomain || req.nextUrl.origin;
-  const webhookUrl = buildFacebookWebhookUrl(domain, req.nextUrl.origin);
+  const webhookUrl = canonicalFacebookWebhookUrl(config.fbWorkerUrl);
   return NextResponse.json({
     // Bao mat: khong bao gio tra Verify Token ve frontend; chi bao da luu hay chua.
     hasVerifyToken: Boolean(config.verifyToken),
     // Bao mat: tuong tu — khong bao gio tra App Secret ve frontend.
     hasAppSecret: Boolean(config.appSecret),
-    publicDomain: config.publicDomain,
+    publicDomain: isStaleBackendWebhookUrl(config.publicDomain) ? "" : config.publicDomain,
+    fbWorkerUrl: config.fbWorkerUrl,
+    hasWorkerPullSecret: Boolean(config.fbWorkerPullSecret),
     pageId: config.pageId,
     pageName: config.pageName,
     pageAvatar: config.pageAvatar,
@@ -74,13 +75,12 @@ export async function POST(req: NextRequest) {
       // chu dich (nut "Xoa App Secret da luu") = xoa: luu "" vao AppConfig,
       // doc len "" la falsy nen getFbWebhookConfig tra undefined.
       appSecret: appSecret !== undefined ? String(appSecret).trim() : undefined,
-      // Chi luu origin (scheme + host) khi anh dan mot domain thuan.
-      // Neu anh dan ca URL webhook day du (vd .../api/v1/facebook/webhook
-      // cua Worker giavikinhmon-backend) thi GIU NGUYEN — cat path di
-      // se lam URL hien ra sai va Meta khong xac thuc duoc (loi 29/11).
+      // publicDomain is only the app origin for attachments. A stale
+      // complete webhook URL is not an origin; clear it instead of
+      // showing the old backend Worker as the Meta callback.
       publicDomain: publicDomain
-        ? isCompleteWebhookUrl(publicDomain)
-          ? publicDomain.trim().replace(/\/+$/, "")
+        ? isStaleBackendWebhookUrl(publicDomain) || isCompleteWebhookUrl(publicDomain)
+          ? ""
           : normalizePublicDomain(publicDomain)
         : undefined,
       pageAccessToken: pageAccessToken ? pageAccessToken.trim() : undefined,
@@ -101,8 +101,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const domain = updated.publicDomain || req.nextUrl.origin;
-    const webhookUrl = buildFacebookWebhookUrl(domain, req.nextUrl.origin);
+    const webhookUrl = canonicalFacebookWebhookUrl(updated.fbWorkerUrl);
     // Bao mat (audit 03/12): chi loai pageAccessToken + verifyToken la CHUA DU —
     // getFbWebhookConfig() con tra ca fbWorkerPullSecret + appSecret, phai
     // boc ca 2 truong do ra khoi response thi frontend moi khong thay secret.
