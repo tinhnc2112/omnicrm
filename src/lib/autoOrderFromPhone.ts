@@ -28,6 +28,7 @@ import { getPrisma } from "./prisma";
 import { extractPhonesFromText, normalizeVietnamesePhone } from "./vietnameseAddressParser";
 import { duplicateOrderWhere } from "./orderApi";
 import { nextOrderCodeTx } from "./orderCode";
+import { detectRepeatOrderIntent } from "./repeatOrderIntent";
 
 /** Tin gui truoc thoi diem nay thi khong tu tao don (chan backfill/lich su cu hon 48 gio). */
 export const AUTO_ORDER_RECENT_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -57,6 +58,8 @@ export interface AutoOrderInput {
   source: "facebook" | "zalo";
   /** Nguon he thong de truy vet; khong ghi vao ghi chu noi bo. */
   creationSource?: string;
+  /** Returning customer confirmed old details but did not resend phone. */
+  allowMissingPhone?: boolean;
 }
 
 export interface AutoOrderResult {
@@ -81,8 +84,10 @@ export async function maybeCreateOrderFromPhone(
       return { created: false, reason: "old-message" };
     }
 
-    const phone = normalizeVietnamesePhone(input.phoneRaw);
-    if (!phone) return { created: false, reason: "invalid-phone" };
+    const phone = normalizeVietnamesePhone(input.phoneRaw) || "";
+    if (!phone && !input.allowMissingPhone) {
+      return { created: false, reason: "invalid-phone" };
+    }
 
     const prisma = getPrisma();
     const customerName = (input.customerName || "").trim() || "Khách Facebook";
@@ -93,7 +98,7 @@ export async function maybeCreateOrderFromPhone(
     // tao 2 don/trung ma. Day la lop chong trung phia server, khong phu
     // thuoc frontend hay thu tu chay cua cac tac vu nen.
     const txResult = await prisma.$transaction(async (tx: any) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`omnicrm:auto-order:${phone}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`omnicrm:auto-order:${phone || input.customerId}`}))`;
 
       // Chi doc ung vien trung theo customerId/SDT bang WHERE (truoc
       // day doc toan bo don dang mo roi loc trong bo nho). Doi chieu
@@ -116,7 +121,7 @@ export async function maybeCreateOrderFromPhone(
       const sameCustomerOrders = candidateOrders.filter(
         (o: any) =>
           o.customerId === input.customerId ||
-          (o.customerPhone ? normalizeVietnamesePhone(o.customerPhone) === phone : false)
+          Boolean(phone && o.customerPhone && normalizeVietnamesePhone(o.customerPhone) === phone)
       );
       const openClash = sameCustomerOrders.find(
         (o: any) => !AUTO_ORDER_CLOSED_STATUSES.includes(o.status)
@@ -196,7 +201,7 @@ export async function maybeCreateOrderFromPhone(
         create: {
           id: input.customerId,
           name: customerName,
-          phone,
+          phone: phone || null,
           carrier: "Khác",
           avatar: "",
           province: "",
@@ -348,6 +353,8 @@ export interface ReconcileResult {
   created: number;
   skipped: number;
   createdOrders: { orderCode: string; customerId: string }[];
+  repeatCandidates?: number;
+  repeatCreated?: number;
   scannedTruncated?: boolean;
 }
 
@@ -411,7 +418,7 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
     const custIds = [...new Set(convs.map((c) => c.customerId))];
     const custs = await prisma.customer.findMany({
       where: { id: { in: custIds } },
-      select: { id: true, name: true },
+      select: { id: true, name: true, phone: true },
     });
     const custMap = new Map(custs.map((c) => [c.id, c]));
     const chanIds = [...new Set(convs.map((c) => c.channelId))];
@@ -420,6 +427,55 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
       select: { id: true, type: true },
     });
     const chanMap = new Map(chans.map((c) => [c.id, c]));
+
+    // 3a. Khach cu dat lai nhung khong gui lai SDT: chi tao don cho
+    // khi tin dat hang ro rang kem xac nhan dia chi/so cu hoac tu
+    // "dat them/lay lai". Don tao ra van NEW trong (ten + SDT ho so
+    // neu co), khong tu dien san pham/dia chi va khong day DVVC.
+    // maybeCreateOrderFromPhone chan don mo va don da sinh tu cung
+    // luot dat, nen manual sync chay lap khong tao trung.
+    result.repeatCandidates = 0;
+    result.repeatCreated = 0;
+    const rowsByConversation = new Map<string, ReconcileRow[]>();
+    for (const row of rows) {
+      const list = rowsByConversation.get(row.conversationId) || [];
+      list.push(row);
+      rowsByConversation.set(row.conversationId, list);
+    }
+    for (const [conversationId, convRows] of rowsByConversation) {
+      if (conversationId.startsWith("fb_comment_")) continue;
+      const conv = convMap.get(conversationId);
+      if (!conv) continue;
+      const intent = detectRepeatOrderIntent(convRows);
+      if (!intent) continue;
+      const customer = custMap.get(conv.customerId);
+      const chan = chanMap.get(conv.channelId);
+      const isZalo = chan?.type === "ZALO_PERSONAL";
+      result.repeatCandidates++;
+      result.candidates++;
+      const autoRes = await maybeCreateOrderFromPhone({
+        customerId: conv.customerId,
+        customerName: customer?.name || "",
+        phoneRaw: customer?.phone || "",
+        allowMissingPhone: true,
+        conversationId,
+        channelId: conv.channelId,
+        pageId:
+          !isZalo && conv.channelId.startsWith("fb_")
+            ? conv.channelId.slice(3)
+            : undefined,
+        messageCreatedAt: intent.messageCreatedAt,
+        source: isZalo ? "zalo" : "facebook",
+        creationSource: "auto_repeat_order_chat",
+      });
+      if (autoRes.created && autoRes.orderCode) {
+        result.created++;
+        result.repeatCreated++;
+        result.createdOrders.push({ orderCode: autoRes.orderCode, customerId: conv.customerId });
+      } else {
+        result.skipped++;
+      }
+    }
 
     // 3. Duyet tin, moi khach chi thu 1 lan / luot quet.
     //    Binh luan: 1 hoi thoai dung chung khach la bai viet nen chong
@@ -436,7 +492,6 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
       const isComment = row.conversationId.startsWith("fb_comment_");
       const dedupKey = isComment ? `phone:${phone}` : `cust:${conv.customerId}`;
       if (handled.has(dedupKey)) continue;
-      handled.add(dedupKey);
 
       // Binh luan: khach rieng theo SDT (khong dung khach bai viet).
       let targetCustomerId = conv.customerId;
@@ -471,12 +526,16 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
         creationSource,
       });
       if (autoRes.created && autoRes.orderCode) {
+        handled.add(dedupKey);
         result.created++;
         result.createdOrders.push({ orderCode: autoRes.orderCode, customerId: targetCustomerId });
         console.log(
           `[auto-order] quet lai: da tao don ${autoRes.orderCode} cho khach ${conv.customerId} (tin gui luc ${row.createdAt.toISOString()})`
         );
       } else {
+        // Don mo chan moi tin sau; tin cu da xu ly thi van xet tin SDT
+        // moi hon trong cung cua so (khach cu gui lai sau don da dong).
+        if (autoRes.reason === "has-open-order") handled.add(dedupKey);
         result.skipped++;
       }
     }
@@ -512,5 +571,63 @@ export async function maybeReconcileMissingAutoOrders(): Promise<ReconcileResult
   } catch (err) {
     console.error("[auto-order] quet lai (poll) loi:", err);
     return null;
+  }
+}
+
+/** Webhook/manual conversation-level repeat-order check. */
+export async function maybeCreateRepeatOrderForConversation(
+  conversationId: string
+): Promise<AutoOrderResult> {
+  try {
+    const prisma = getPrisma();
+    const conv = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { id: true, customerId: true, channelId: true },
+    });
+    if (!conv || conversationId.startsWith("fb_comment_")) {
+      return { created: false, reason: "no-conversation" };
+    }
+    const since = new Date(Date.now() - AUTO_ORDER_RECENT_WINDOW_MS);
+    const [customer, channel, messages] = await Promise.all([
+      prisma.customer.findUnique({
+        where: { id: conv.customerId },
+        select: { name: true, phone: true },
+      }),
+      prisma.channel.findUnique({
+        where: { id: conv.channelId },
+        select: { type: true },
+      }),
+      prisma.message.findMany({
+        where: {
+          conversationId,
+          senderType: "CUSTOMER",
+          createdAt: { gte: since },
+        },
+        select: { id: true, content: true, createdAt: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        take: 200,
+      }),
+    ]);
+    const intent = detectRepeatOrderIntent(messages);
+    if (!intent) return { created: false, reason: "no-repeat-intent" };
+    const isZalo = channel?.type === "ZALO_PERSONAL";
+    return maybeCreateOrderFromPhone({
+      customerId: conv.customerId,
+      customerName: customer?.name || "",
+      phoneRaw: customer?.phone || "",
+      allowMissingPhone: true,
+      conversationId,
+      channelId: conv.channelId,
+      pageId:
+        !isZalo && conv.channelId.startsWith("fb_")
+          ? conv.channelId.slice(3)
+          : undefined,
+      messageCreatedAt: intent.messageCreatedAt,
+      source: isZalo ? "zalo" : "facebook",
+      creationSource: "auto_repeat_order_chat",
+    });
+  } catch (err) {
+    console.error("[auto-order] repeat conversation loi:", err);
+    return { created: false, reason: "error" };
   }
 }
