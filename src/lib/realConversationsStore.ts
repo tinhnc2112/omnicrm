@@ -11,6 +11,11 @@ import { getFbWebhookConfig } from "./webhookConfig";
 import { getPrisma } from "./prisma";
 import { Prisma } from "@prisma/client";
 import { formatHHMM, formatLastMessageTime, toConversation, toCustomer, toMessage } from "./mappers";
+import {
+  attachmentPlaceholder,
+  graphAttachmentToMessageAttachment,
+  normalizeMessageAttachments,
+} from "./messageAttachments";
 
 export interface StoredFacebookData {
   conversations: Conversation[];
@@ -686,12 +691,11 @@ export async function handleIncomingWebhookMessage(event: {
   }
 
   // 2. Tao tin nhan moi (dedupe theo id = messageId)
+  const normalizedAttachments = normalizeMessageAttachments(event.attachments);
   const defaultText =
     event.text ||
-    (event.attachments && event.attachments.length > 0
-      ? event.attachments[0].type === "STICKER"
-        ? "[Nhãn dán]"
-        : "[Hình ảnh]"
+    (normalizedAttachments.length > 0
+      ? attachmentPlaceholder(normalizedAttachments[0])
       : "Tin nhắn Facebook");
   const msgTime = new Date(event.timestamp || Date.now());
   const seq = await nextSeq(prisma, conversationId);
@@ -703,7 +707,7 @@ export async function handleIncomingWebhookMessage(event: {
       senderType: "CUSTOMER",
       senderName: customer.name,
       content: defaultText,
-      attachments: event.attachments ? toJsonValue(event.attachments) : Prisma.DbNull,
+      attachments: normalizedAttachments.length > 0 ? toJsonValue(normalizedAttachments) : Prisma.DbNull,
       seq,
       isPhoneDetected: phones.length > 0,
       detectedPhones: phones,
@@ -845,6 +849,7 @@ export async function appendSentFacebookMessage(opts: {
   }
 
   const msgTime = new Date();
+  const normalizedAttachments = normalizeMessageAttachments(opts.attachments);
   const seq = await nextSeq(prisma, conversationId);
   const [saved] = await Promise.all([
     prisma.message.upsert({
@@ -855,7 +860,7 @@ export async function appendSentFacebookMessage(opts: {
         senderType: "AGENT",
         senderName: opts.pageName || "Sale",
         content: opts.text,
-        attachments: opts.attachments ? toJsonValue(opts.attachments) : Prisma.DbNull,
+        attachments: normalizedAttachments.length > 0 ? toJsonValue(normalizedAttachments) : Prisma.DbNull,
         seq,
         isPhoneDetected: false,
         detectedPhones: [],
@@ -1113,30 +1118,9 @@ async function mergeRawConversation(
     }
     if (m.attachments?.data && Array.isArray(m.attachments.data)) {
       for (const att of m.attachments.data) {
-        if (att.image_data?.url || att.mime_type?.startsWith("image/")) {
-          attachments.push({
-            id: att.id || `att_${msgId}`,
-            type: att.image_data?.render_as_sticker ? "STICKER" : "IMAGE",
-            url: att.image_data?.url || att.file_url || "",
-            previewUrl: att.image_data?.preview_url,
-            name: att.name,
-            size: att.size,
-          });
-        } else if (att.video_data?.url || att.mime_type?.startsWith("video/")) {
-          attachments.push({
-            id: att.id || `att_${msgId}`,
-            type: "VIDEO",
-            url: att.video_data?.url || att.file_url || "",
-            name: att.name,
-          });
-        } else if (att.file_url) {
-          attachments.push({
-            id: att.id || `att_${msgId}`,
-            type: "FILE",
-            url: att.file_url,
-            name: att.name || "Tệp đính kèm",
-            size: att.size,
-          });
+        const normalized = graphAttachmentToMessageAttachment(att, msgId);
+        if (normalized) {
+          attachments.push(normalized);
         } else if (att.type === "template" || att.payload) {
           // Tin template (vd thong bao SPX dang button template): Graph tra
           // message rong, text that nam trong payload.text.
@@ -1152,11 +1136,7 @@ async function mergeRawConversation(
     // (vd "Da giao thanh cong (SPXVN...)").
     if (!msgText && templateText) msgText = shortenShippingStatus(templateText);
     if (!msgText && attachments.length > 0) {
-      const firstType = attachments[0].type;
-      if (firstType === "STICKER") msgText = "[Nhãn dán]";
-      else if (firstType === "IMAGE") msgText = "[Hình ảnh]";
-      else if (firstType === "VIDEO") msgText = "[Video]";
-      else msgText = "[Tệp đính kèm]";
+      msgText = attachmentPlaceholder(attachments[0]);
     } else if (!msgText) {
       msgText = "Tin nhắn Facebook";
     }
@@ -1181,12 +1161,15 @@ async function mergeRawConversation(
         let fetchedTemplate = "";
         if (Array.isArray(full?.attachments?.data)) {
           for (const att of full.attachments.data) {
+            const normalized = graphAttachmentToMessageAttachment(att, msgId);
+            if (normalized) attachments.push(normalized);
             const t = extractTemplateText(att);
             if (t) fetchedTemplate = fetchedTemplate ? `${fetchedTemplate}\n${t}` : t;
           }
         }
         const realText = fetchedText || fetchedTemplate;
         if (realText) msgText = shortenShippingStatus(realText);
+        else if (attachments.length > 0) msgText = attachmentPlaceholder(attachments[0]);
       } catch {
         // Doc lai tin theo ID that bai thi giu placeholder cu.
       }
@@ -1195,14 +1178,24 @@ async function mergeRawConversation(
     const createdAt = m.created_time ? new Date(m.created_time) : new Date();
     const exists = existingMessageById.get(msgId);
     if (exists) {
-      if (attachments.length > 0 && (!exists.attachments || (exists.attachments as any[]).length === 0)) {
+      const existingAttachments = normalizeMessageAttachments(exists.attachments);
+      const attachmentsChanged =
+        attachments.length > 0 &&
+        JSON.stringify(existingAttachments) !== JSON.stringify(attachments);
+      const placeholderContent = [
+        "(Tệp hoặc hình ảnh đính kèm)",
+        "Tin nhắn Facebook",
+        "[Tệp đính kèm]",
+        "[File âm thanh]",
+      ].includes(exists.content);
+      if (attachmentsChanged || placeholderContent) {
         await prisma.message.update({
           where: { id: msgId },
-          data: { attachments: attachments as any },
+          data: {
+            ...(attachmentsChanged ? { attachments: attachments as any } : {}),
+            ...(placeholderContent ? { content: msgText } : {}),
+          },
         });
-      }
-      if (exists.content === "(Tệp hoặc hình ảnh đính kèm)" || exists.content === "Tin nhắn Facebook") {
-        await prisma.message.update({ where: { id: msgId }, data: { content: msgText } });
       }
       continue;
     }

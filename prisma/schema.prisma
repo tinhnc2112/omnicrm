@@ -580,6 +580,64 @@ model PostState {
 //     DB chỉ giữ SHA-256 của token, không giữ token trần. Meta
 //     fetch URL này khi gửi đính kèm; hết hạn thì link chết.
 // -------------------------------------------------------------
+// -------------------------------------------------------------
+// 14. Chiến dịch chăm sóc khách đã nhận báo giá nhưng chưa mua.
+// Chỉ gửi tin thường trong cửa sổ 24 giờ; mỗi người nhận có log riêng,
+// trạng thái UNKNOWN không tự retry vì Meta có thể đã nhận tin.
+// -------------------------------------------------------------
+model MessageCampaign {
+  id                 String                     @id @default(uuid())
+  type               String                     @default("QUOTE_FOLLOW_UP")
+  message            String                     @db.Text
+  status             String                     @default("QUEUED") // QUEUED | RUNNING | STOPPED | COMPLETED | FAILED
+  filters            Json?
+  cooldownOverride   Boolean                    @default(false)
+  totalRecipients    Int                        @default(0)
+  sentCount          Int                        @default(0)
+  failedCount        Int                        @default(0)
+  skippedCount       Int                        @default(0)
+  unknownCount       Int                        @default(0)
+  createdBy          String?
+  stopRequestedAt    DateTime?
+  startedAt          DateTime?
+  finishedAt         DateTime?
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+  recipients         MessageCampaignRecipient[]
+
+  @@index([type, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+  @@map("message_campaigns")
+}
+
+model MessageCampaignRecipient {
+  id              String          @id @default(uuid())
+  campaignId      String
+  campaign        MessageCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  conversationId  String
+  customerId      String
+  customerName    String
+  pageId          String
+  pageName        String
+  recipientPsid   String
+  status          String          @default("QUEUED") // QUEUED | SENDING | SENT | FAILED | SKIPPED | UNKNOWN | STOPPED
+  quoteAt         DateTime
+  lastCustomerAt  DateTime?
+  attempts        Int             @default(0)
+  metaMessageId   String?
+  errorCode       String?
+  errorMessage    String?         @db.Text
+  sentAt          DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@unique([campaignId, conversationId])
+  @@index([campaignId, status, createdAt])
+  @@index([customerId, status, sentAt])
+  @@index([conversationId, status, sentAt])
+  @@map("message_campaign_recipients")
+}
+
 model UploadedFile {
   id              String    @id @default(uuid())
   originalName    String

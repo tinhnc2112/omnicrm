@@ -14,6 +14,10 @@ import {
 } from "@/types";
 import { baseProductName } from "./utils";
 import { sanitizeInternalNote } from "./orderPayment";
+import {
+  attachmentPlaceholder,
+  normalizeMessageAttachments,
+} from "./messageAttachments";
 
 function num(v: any): number {
   if (v === null || v === undefined) return 0;
@@ -163,19 +167,26 @@ export function toMessage(row: any): Message {
       detectedAddress = undefined;
     }
   }
+  const attachments = normalizeMessageAttachments(row.attachments);
+  const rawContent = row.content || "";
+  const content =
+    attachments.length > 0 &&
+    ["[Tệp đính kèm]", "[File âm thanh]", "(Tệp hoặc hình ảnh đính kèm)"].includes(rawContent)
+      ? attachmentPlaceholder(attachments[0])
+      : rawContent;
   return {
     id: row.id,
     conversationId: row.conversationId,
     senderType: row.senderType || "CUSTOMER",
     senderName: row.senderName || "",
-    content: row.content || "",
+    content,
     timestamp: formatHHMM(row.createdAt),
     // createdAt that (ISO) cho tooltip ngay gio o ChatMiddleColumn
     // (messageTime.resolveMessageDate uu tien createdAt truoc khi ghep
     // gio timestamp voi ngay hoi thoai). Tin cu chi co HH:MM thi van
     // tra "" — helper tu roi ve cach tong hop.
     createdAt: iso(row.createdAt) || "",
-    attachments: Array.isArray(row.attachments) ? row.attachments : undefined,
+    attachments: attachments.length > 0 ? attachments : undefined,
     reactions: Array.isArray(row.reactions) ? row.reactions : undefined,
     detectedPhones:
       Array.isArray(row.detectedPhones) && row.detectedPhones.length > 0

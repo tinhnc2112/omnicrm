@@ -7,6 +7,10 @@ import {
   handleIncomingWebhookMessage,
   markConversationRead,
 } from "@/lib/realConversationsStore";
+import {
+  attachmentPlaceholder,
+  webhookAttachmentToMessageAttachment,
+} from "@/lib/messageAttachments";
 
 /**
  * 1. GET: Xác thực Webhook với Meta for Developers
@@ -139,15 +143,11 @@ export async function POST(req: NextRequest) {
                   templateText = templateText ? `${templateText}\n${a.payload.text.trim()}` : a.payload.text.trim();
                   continue;
                 }
-                const payloadUrl = a.payload?.url;
-                if (payloadUrl) {
-                  const isImg = a.type === "image" || a.type === "sticker";
-                  webhookAttachments.push({
-                    id: a.payload?.sticker_id || `att_${Date.now()}`,
-                    type: isImg ? (a.payload?.sticker_id ? "STICKER" : "IMAGE") : (a.type?.toUpperCase() || "FILE"),
-                    url: payloadUrl,
-                  });
-                }
+                const normalized = webhookAttachmentToMessageAttachment(
+                  a,
+                  `att_${messageId || Date.now()}_${webhookAttachments.length}`
+                );
+                if (normalized) webhookAttachments.push(normalized);
               }
             }
 
@@ -163,7 +163,11 @@ export async function POST(req: NextRequest) {
                   pageName: page?.pageName || config.pageName || "Fanpage Facebook",
                   recipientPsid,
                   messageId,
-                  text: effectiveText || "[Tệp đính kèm]",
+                  text:
+                    effectiveText ||
+                    (webhookAttachments.length > 0
+                      ? attachmentPlaceholder(webhookAttachments[0])
+                      : "[Tệp đính kèm]"),
                   attachments:
                     webhookAttachments.length > 0 ? webhookAttachments : undefined,
                   timestamp,

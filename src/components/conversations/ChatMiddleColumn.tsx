@@ -44,6 +44,7 @@ import { formatMessageTooltip, resolveMessageDate } from "@/lib/messageTime";
 import { MessageAttachment, QuickReply, Order } from "@/types";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
 import { QuickReplySlashMenu } from "./QuickReplySlashMenu";
+import { isAllowedFacebookCdnUrl, isAudioAttachment } from "@/lib/messageAttachments";
 
 function getSafeAttachmentUrl(url?: string): string {
   if (!url) return "#";
@@ -57,6 +58,87 @@ function getSafeAttachmentUrl(url?: string): string {
     return trimmed;
   }
   return "#";
+}
+
+function formatAudioDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  const total = Math.round(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function AudioAttachmentPlayer({
+  messageId,
+  attachment,
+  attachmentIndex,
+  isAgent,
+}: {
+  messageId: string;
+  attachment: MessageAttachment;
+  attachmentIndex: number;
+  isAgent: boolean;
+}) {
+  const [duration, setDuration] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const directUrl = getSafeAttachmentUrl(attachment.url);
+  const useProxy = isAllowedFacebookCdnUrl(attachment.url);
+  const baseSrc = useProxy
+    ? `/api/facebook/messages/${encodeURIComponent(messageId)}/attachments/${attachmentIndex}`
+    : directUrl;
+  const src = baseSrc !== "#" && retry > 0 ? `${baseSrc}${baseSrc.includes("?") ? "&" : "?"}retry=${retry}` : baseSrc;
+
+  return (
+    <div
+      className={`w-[280px] max-w-[calc(100vw-96px)] rounded-[18px] border p-2.5 shadow-none ${
+        isAgent
+          ? "bg-[#0071E3]/80 border-[#0071E3]/40 text-white"
+          : "bg-white border-[#D2D2D7] text-[#1D1D1F]"
+      }`}
+    >
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+        <span className="font-medium">Tin nhắn thoại</span>
+        <span className="tabular-nums opacity-75">{duration || "Đang tải…"}</span>
+      </div>
+      {src !== "#" && !failed ? (
+        <audio
+          key={retry}
+          src={src}
+          controls
+          preload="metadata"
+          className="h-9 w-full"
+          onLoadedMetadata={(event) => {
+            setDuration(formatAudioDuration(event.currentTarget.duration));
+            setFailed(false);
+          }}
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <div className="flex items-center justify-between gap-2 text-xs" role="alert">
+          <span>Không tải được tin thoại.</span>
+          <button
+            type="button"
+            className="shrink-0 rounded-full border border-current px-2.5 py-1 font-medium cursor-pointer"
+            onClick={() => {
+              setFailed(false);
+              setDuration("");
+              setRetry((value) => value + 1);
+            }}
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
+      {src !== "#" && (
+        <a
+          href={src}
+          download={attachment.name || "tin-nhan-thoai.ogg"}
+          className="mt-1.5 inline-block text-[11px] underline underline-offset-2 opacity-80 hover:opacity-100"
+        >
+          Tải file thoại
+        </a>
+      )}
+    </div>
+  );
 }
 
 // Tin he thong Meta gui khi Trang tra loi binh luan tren bai viet:
@@ -1081,6 +1163,18 @@ export function ChatMiddleColumn({
                         const safeUrl = getSafeAttachmentUrl(att.url);
                         const isSafe = safeUrl !== "#";
 
+                        if (isAudioAttachment(att)) {
+                          return (
+                            <AudioAttachmentPlayer
+                              key={attIdx}
+                              messageId={msg.id}
+                              attachment={att}
+                              attachmentIndex={attIdx}
+                              isAgent={isAgent}
+                            />
+                          );
+                        }
+
                         if (att.type === "IMAGE") {
                           return (
                             <a
@@ -1143,6 +1237,9 @@ export function ChatMiddleColumn({
                     msg.attachments.length === 0 ||
                     (msg.content !== "[Hình ảnh]" &&
                       msg.content !== "[Nhãn dán]" &&
+                      msg.content !== "[Video]" &&
+                      msg.content !== "[Tin nhắn thoại]" &&
+                      msg.content !== "[File âm thanh]" &&
                       msg.content !== "[Tệp đính kèm]" &&
                       msg.content !== "(Tệp hoặc hình ảnh đính kèm)" &&
                       msg.content !== "Tin nhắn Facebook")) &&

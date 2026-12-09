@@ -1494,7 +1494,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     let snippetText = content.trim();
     if (!snippetText && attachments && attachments.length > 0) {
       const firstType = attachments[0].type;
-      snippetText = firstType === "STICKER" ? "[Nhãn dán]" : (firstType === "IMAGE" ? "[Hình ảnh]" : "[Tệp đính kèm]");
+      snippetText = firstType === "STICKER" ? "[Nhãn dán]" : firstType === "IMAGE" ? "[Hình ảnh]" : firstType === "VIDEO" ? "[Video]" : firstType === "AUDIO" ? "[Tin nhắn thoại]" : "[Tệp đính kèm]";
     }
 
     const now = new Date();

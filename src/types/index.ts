@@ -53,11 +53,12 @@ export interface Tag {
 
 export interface MessageAttachment {
   id?: string;
-  type: "IMAGE" | "FILE" | "STICKER" | "VIDEO" | "image" | "file";
+  type: "IMAGE" | "FILE" | "STICKER" | "VIDEO" | "AUDIO" | "image" | "file" | "audio";
   url: string;
   previewUrl?: string;
   name?: string;
   size?: number;
+  mimeType?: string;
 }
 
 export interface Message {

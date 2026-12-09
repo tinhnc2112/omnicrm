@@ -144,7 +144,7 @@ export async function POST(req: NextRequest) {
         if (attRes?.message_id) {
           await persistSent(
             attRes.message_id,
-            attType === "image" ? "[Hình ảnh]" : attType === "video" ? "[Video]" : attType === "audio" ? "[File âm thanh]" : "[Tệp đính kèm]"
+            attType === "image" ? "[Hình ảnh]" : attType === "video" ? "[Video]" : attType === "audio" ? "[Tin nhắn thoại]" : "[Tệp đính kèm]"
           );
         }
       } catch (e) {

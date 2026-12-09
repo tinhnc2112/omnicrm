@@ -5,6 +5,11 @@ import {
   markConversationRead,
 } from "./realConversationsStore";
 import { getPrisma } from "./prisma";
+import {
+  attachmentPlaceholder,
+  webhookAttachmentToMessageAttachment,
+} from "./messageAttachments";
+import type { MessageAttachment } from "@/types";
 
 const WORKER_URL_DEFAULT = "https://giavikinhmon-fb-webhook.tinhnc1.workers.dev";
 const PULL_MIN_INTERVAL_MS = 2000;
@@ -147,10 +152,28 @@ async function mergeWorkerRow(
   const pageId = row.page_id || "";
   let senderId = row.sender_id || "";
   let recipientId = "";
+  const attachments: MessageAttachment[] = [];
   try {
     const raw = row.raw ? JSON.parse(row.raw) : null;
     if (raw?.sender?.id) senderId = raw.sender.id;
     if (raw?.recipient?.id) recipientId = raw.recipient.id;
+    const rawAttachments = raw?.message?.attachments;
+    if (Array.isArray(rawAttachments)) {
+      rawAttachments.forEach((att: any, index: number) => {
+        const normalized = webhookAttachmentToMessageAttachment(
+          att,
+          `att_${row.id}_${index}`
+        );
+        if (normalized) attachments.push(normalized);
+      });
+    }
+    if (raw?.message?.sticker_id && attachments.length === 0) {
+      attachments.push({
+        id: `sticker_${raw.message.sticker_id}`,
+        type: "STICKER",
+        url: `https://graph.facebook.com/${raw.message.sticker_id}/picture`,
+      });
+    }
   } catch {
     // raw khong phai JSON hop le thi dung sender_id/page_id da co
   }
@@ -167,7 +190,10 @@ async function mergeWorkerRow(
       pageName,
       recipientPsid: recipientId,
       messageId: row.id,
-      text: row.body || "[Tep dinh kem]",
+      text:
+        row.body ||
+        (attachments.length > 0 ? attachmentPlaceholder(attachments[0]) : "[Tệp đính kèm]"),
+      attachments: attachments.length > 0 ? attachments : undefined,
       timestamp: row.created_at,
     });
     return Boolean(r?.messageId);
@@ -179,6 +205,7 @@ async function mergeWorkerRow(
     recipientId: pageId,
     messageId: row.id,
     text: row.body,
+    attachments: attachments.length > 0 ? attachments : undefined,
     timestamp: row.created_at,
   });
   return Boolean(r?.messageId);

@@ -14,6 +14,7 @@ import {
   Newspaper,
   Scale,
   LogOut,
+  Megaphone,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
@@ -62,6 +63,7 @@ export function AppNavbar() {
     { href: "/orders", label: "Đơn hàng", icon: ShoppingBag },
     { href: "/products", label: "Kho & Hàng", icon: Boxes },
     { href: "/customers", label: "Khách hàng", icon: Users },
+    { href: "/quote-follow-up", label: "Báo giá", icon: Megaphone },
     { href: "/posts", label: "Bài viết", icon: Newspaper },
     { href: "/reports", label: "Đối soát", icon: Scale },
     { href: "/pages", label: "Gộp trang", icon: Layers },
@@ -130,7 +132,7 @@ export function AppNavbar() {
                 }`}
               >
                 <Icon className={`w-4 h-4 ${isActive ? "text-[#1D1D1F]" : "text-[#6E6E73]"}`} />
-                <span className="hidden md:inline">{item.label}</span>
+                <span className="hidden 2xl:inline">{item.label}</span>
               </Link>
             );
           })}

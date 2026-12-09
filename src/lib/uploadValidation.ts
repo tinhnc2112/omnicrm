@@ -1,7 +1,7 @@
 // Pure upload validation: extension whitelist + magic bytes + canonical
 // MIME type. No imports, so unit tests can load it directly.
 
-export type UploadKind = "IMAGE" | "VIDEO" | "FILE";
+export type UploadKind = "IMAGE" | "VIDEO" | "AUDIO" | "FILE";
 
 export interface UploadValidation {
   ok: boolean;
@@ -20,10 +20,10 @@ const EXT_INFO: Record<string, { contentType: string; kind: UploadKind }> = {
   ".mp4": { contentType: "video/mp4", kind: "VIDEO" },
   ".mov": { contentType: "video/quicktime", kind: "VIDEO" },
   ".webm": { contentType: "video/webm", kind: "VIDEO" },
-  ".mp3": { contentType: "audio/mpeg", kind: "FILE" },
-  ".wav": { contentType: "audio/wav", kind: "FILE" },
-  ".m4a": { contentType: "audio/mp4", kind: "FILE" },
-  ".ogg": { contentType: "audio/ogg", kind: "FILE" },
+  ".mp3": { contentType: "audio/mpeg", kind: "AUDIO" },
+  ".wav": { contentType: "audio/wav", kind: "AUDIO" },
+  ".m4a": { contentType: "audio/mp4", kind: "AUDIO" },
+  ".ogg": { contentType: "audio/ogg", kind: "AUDIO" },
   ".pdf": { contentType: "application/pdf", kind: "FILE" },
   ".docx": {
     contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

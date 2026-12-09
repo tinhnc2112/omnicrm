@@ -25,6 +25,7 @@ import {
   Eye,
   EyeOff,
   MessageSquareText,
+  Megaphone,
   Edit,
   Search,
   Zap,
@@ -564,6 +565,22 @@ export default function SettingsPage() {
             <span className="block text-[15px] font-semibold text-[#1D1D1F]">Khách hàng</span>
             <span className="block text-[13px] text-[#515154] mt-0.5">
               Xem và quản lý danh sách khách hàng, SĐT và lịch sử mua hàng
+            </span>
+          </span>
+          <ChevronRight className="w-5 h-5 text-[#0071E3] shrink-0" />
+        </Link>
+
+        <Link
+          href="/quote-follow-up"
+          className="flex items-center gap-3 p-4 rounded-[18px] border border-[#D2D2D7] bg-[#F5F5F7] hover:bg-[#E8E8ED] active:scale-[0.99] transition-colors cursor-pointer"
+        >
+          <span className="w-11 h-11 shrink-0 rounded-full bg-[#0071E3] text-white flex items-center justify-center">
+            <Megaphone className="w-5 h-5" />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-[15px] font-semibold text-[#1D1D1F]">Chăm sóc khách đã nhận báo giá</span>
+            <span className="block text-[13px] text-[#515154] mt-0.5">
+              Xem danh sách chưa mua, chọn khách còn trong 24 giờ và xác nhận trước khi gửi
             </span>
           </span>
           <ChevronRight className="w-5 h-5 text-[#0071E3] shrink-0" />
