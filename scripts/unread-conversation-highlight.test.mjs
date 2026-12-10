@@ -29,5 +29,6 @@ test("unread name, snippet, time and count are strongly emphasized", () => {
   assert.match(src, /font-bold text-\[#0057B8\]/);
   assert.match(src, /bg-\[#0057B8\] text-white text-xs font-bold/);
   assert.match(src, /bg-\[#D70015\] text-white text-xs font-bold/);
-  assert.match(src, /w-3\.5 h-3\.5 bg-\[#FF3B30\]/);
+  assert.doesNotMatch(src, /bg-\[#FF3B30\]/);
+  assert.doesNotMatch(src, /title="Tin nhắn mới chưa đọc"/);
 });
