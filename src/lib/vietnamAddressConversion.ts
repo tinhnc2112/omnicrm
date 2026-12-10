@@ -1,0 +1,156 @@
+// Chuyen dia chi cu (tinh/huyen/xa truoc 01/07/2025) sang dia chi moi
+// 2 cap (tinh/xa) truoc khi gui SPX. SPX fuzzy_search khong giu ngu canh
+// huyen/tinh cu: "Xa Long Thanh, Huyen Phung Hiep, Hau Giang" bi no chon
+// thanh "Xa Long Thanh, An Giang" (xa trung ten con ton tai), trong khi
+// dia chi moi dung la "Xa Thanh Hoa, Thanh pho Can Tho".
+//
+// Du lieu: vietnamAddressLegacyMap.json rut gon tu bang doi chieu xa cu ->
+// xa moi cua Dorabot (dorabot.io/dia-chi/sap-nhap), chep tu nghi quyet
+// UBTVQH, giay phep CC BY 4.0, phien ban 2026-11-08. Chi giu cac xa cu
+// chuyen tron sang mot xa moi (unique); xa cu bi chia cho nhieu xa moi
+// nam trong split va bi chan thay vi doan.
+import legacyMap from "./vietnamAddressLegacyMap.json";
+import { normalizeVietnamese } from "./vietnamAddressGazetteer";
+import {
+  findNewWard,
+  newProvinceCodeFromDisplay,
+} from "./vietnamAddressGazetteerNew";
+
+type LegacyRow = [string, string, string, string, string];
+type SplitRow = [string, string, string];
+
+const UNIQUE = (legacyMap as unknown as { unique: LegacyRow[] }).unique;
+const SPLIT = (legacyMap as unknown as { split: SplitRow[] }).split;
+
+const TYPE_WORDS = [
+  "thanh pho",
+  "tinh",
+  "quan",
+  "huyen",
+  "thi xa",
+  "thi tran",
+  "phuong",
+  "xa",
+];
+
+export function bareAddressName(name: string): string {
+  let n = normalizeVietnamese(name || "").trim().replace(/\s+/g, " ");
+  n = n.replace(/^tp\.?\s+/, "");
+  for (const t of TYPE_WORDS) {
+    if (n.startsWith(t + " ")) {
+      n = n.slice(t.length + 1);
+      break;
+    }
+  }
+  return n.trim();
+}
+
+export interface ConvertedAddress {
+  province: string;
+  ward: string;
+  converted: boolean;
+}
+
+export class AmbiguousLegacyAddressError extends Error {
+  code = "AMBIGUOUS_LEGACY_ADDRESS";
+  constructor(message: string) {
+    super(message);
+    this.name = "AmbiguousLegacyAddressError";
+  }
+}
+
+function ambiguous(province: string, district: string, ward: string): never {
+  throw new AmbiguousLegacyAddressError(
+    `Địa chỉ cũ "${[ward, district, province].filter(Boolean).join(", ")}" thuộc xã/phường cũ bị chia cho nhiều xã/phường mới nên app không tự đoán tuyến SPX. Hãy sửa đơn sang địa chỉ mới 2 cấp rồi đẩy lại.`
+  );
+}
+
+/**
+ * Chuyen dia chi cu sang moi, giu nguyen ngu canh tinh + huyen + xa.
+ * - Co huyen: tra dung khoa tinh cu + huyen cu + xa cu.
+ * - Chi co xa + tinh cu: chi nhan khi moi xa trung ten trong tinh cu
+ *   deu chuyen ve cung mot xa moi.
+ * - Da la dia chi moi (xa ton tai trong tinh moi): giu nguyen.
+ * - Xa cu bi chia: throw AmbiguousLegacyAddressError (chan day don).
+ * Tra null khi khong nhan ra dia chi trong bang doi chieu.
+ */
+export function convertLegacyAddress(input: {
+  province: string;
+  district?: string;
+  ward: string;
+}): ConvertedAddress | null {
+  const province = (input.province || "").trim();
+  const district = (input.district || "").trim();
+  const ward = (input.ward || "").trim();
+  if (!province || !ward) return null;
+
+  const p = bareAddressName(province);
+  const d = bareAddressName(district);
+  const w = bareAddressName(ward);
+
+  if (d) {
+    const exact = UNIQUE.filter((r) => r[0] === p && r[1] === d && r[2] === w);
+    const targets = new Set(exact.map((r) => `${r[3]}|${r[4]}`));
+    if (targets.size === 1) {
+      return { province: exact[0][3], ward: exact[0][4], converted: true };
+    }
+    if (targets.size > 1 || SPLIT.some((r) => r[0] === p && r[1] === d && r[2] === w)) {
+      ambiguous(province, district, ward);
+    }
+  }
+
+  // Dia chi da theo dia gioi moi: xa ton tai dung trong tinh moi.
+  const newProvinceCode = newProvinceCodeFromDisplay(province);
+  if (newProvinceCode && findNewWard(newProvinceCode, ward)) {
+    return { province, ward, converted: false };
+  }
+
+  // Chi co xa + tinh cu (khong huyen): gom moi ung vien trong tinh cu.
+  const byOldProvince = UNIQUE.filter((r) => r[0] === p && r[2] === w);
+  const oldTargets = new Set(byOldProvince.map((r) => `${r[3]}|${r[4]}`));
+  if (oldTargets.size === 1 && !SPLIT.some((r) => r[0] === p && r[2] === w)) {
+    return {
+      province: byOldProvince[0][3],
+      ward: byOldProvince[0][4],
+      converted: true,
+    };
+  }
+  if (oldTargets.size > 1 || SPLIT.some((r) => r[0] === p && r[2] === w)) {
+    ambiguous(province, district, ward);
+  }
+
+  // Tinh da ghi theo ten moi nhung xa van ten cu (vd Can Tho + Long Thanh):
+  // chi nhan khi trong tinh moi chi co mot xa cu trung ten chuyen ve.
+  const byNewProvince = UNIQUE.filter(
+    (r) => bareAddressName(r[3]) === p && r[2] === w
+  );
+  const newTargets = new Set(byNewProvince.map((r) => `${r[3]}|${r[4]}`));
+  if (newTargets.size === 1) {
+    return {
+      province: byNewProvince[0][3],
+      ward: byNewProvince[0][4],
+      converted: true,
+    };
+  }
+  if (newTargets.size > 1) ambiguous(province, district, ward);
+
+  return null;
+}
+
+/**
+ * Kiem tra dia chi SPX phan giai co khop dia chi mong doi khong.
+ * Lech tinh hoac xa thi throw de chan tao van don sai tuyen.
+ */
+export function assertSpxResolvedAddressMatches(
+  expected: { province: string; ward: string },
+  resolved: { state: string; city: string }
+): void {
+  const provinceOk =
+    bareAddressName(expected.province) === bareAddressName(resolved.state);
+  const wardOk = bareAddressName(expected.ward) === bareAddressName(resolved.city);
+  if (!provinceOk || !wardOk) {
+    throw new Error(
+      `SPX phân giải địa chỉ lệch tuyến: địa chỉ đúng là "${expected.ward}, ${expected.province}" nhưng SPX trả "${resolved.city}, ${resolved.state}". App đã chặn đẩy đơn để tránh sai tuyến; hãy kiểm tra lại địa chỉ rồi thử lại.`
+    );
+  }
+}

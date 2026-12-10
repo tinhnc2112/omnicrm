@@ -100,6 +100,11 @@
 import { SPX_ORDER_STATUS_TEXT } from "./spxClient";
 import type { SpxCreateInput } from "./spxClient";
 import type { SpxSenderInfo } from "./spxConfig";
+import {
+  assertSpxResolvedAddressMatches,
+  bareAddressName,
+  convertLegacyAddress,
+} from "./vietnamAddressConversion";
 
 export class SpxCookieSessionExpiredError extends Error {
   code = "SPX_COOKIE_EXPIRED";
@@ -363,7 +368,8 @@ async function spxWebFindAddressId(
   cookie: string,
   type: 1 | 2,
   phone9: string,
-  detailAddress: string
+  detailAddress: string,
+  expected?: { state: string; city: string }
 ): Promise<{ addressId: string; addressPkId?: number } | null> {
   const data = await spxWebFetch(getSpxWebEndpoint("addressSearch"), {
     method: "POST",
@@ -375,6 +381,20 @@ async function spxWebFindAddressId(
   for (const it of list) {
     const itPhone = last9Digits(String(it?.contact_phone || ""));
     if (phone9 && itPhone && itPhone !== phone9) continue;
+    // Khong tai dung address_id chi vi trung SDT + chi tiet: dia chi cu
+    // trung ten xa o tinh khac co the da luu sai tuyen trong so SPX.
+    if (expected) {
+      const itState = String(it?.province || it?.state || "");
+      const itCity = String(it?.district || it?.city || "");
+      if (
+        !itState ||
+        !itCity ||
+        bareAddressName(itState) !== bareAddressName(expected.state) ||
+        bareAddressName(itCity) !== bareAddressName(expected.city)
+      ) {
+        continue;
+      }
+    }
     const itDetail = String(it?.detail || "").toLowerCase().replace(/[^a-z0-9à-ỹđ ]/gi, " ").replace(/\s+/g, " ").trim();
     // Khớp khi chi tiết trùng hẳn, hoặc một bên chứa bên còn lại.
     const match = itDetail && normDetail && (itDetail === normDetail || itDetail.includes(normDetail) || normDetail.includes(itDetail));
@@ -427,7 +447,7 @@ async function spxWebSaveAddress(
     const msg = String(e?.message || "");
     if (!/30010|already exists/i.test(msg)) throw e;
   }
-  return spxWebFindAddressId(cookie, type, phone9, resolved.detailAddress);
+  return spxWebFindAddressId(cookie, type, phone9, resolved.detailAddress, resolved);
 }
 
 // Phân giải 1 địa chỉ text thô thành địa chỉ SPX đầy đủ (có address_id +
@@ -438,7 +458,8 @@ export async function spxWebResolveAddress(
   rawText: string,
   type: 1 | 2,
   contactName: string,
-  isDefault: boolean
+  isDefault: boolean,
+  expected?: { province: string; ward: string }
 ): Promise<SpxResolvedAddress> {
   const q = new URLSearchParams({
     input: rawText,
@@ -455,6 +476,9 @@ export async function spxWebResolveAddress(
   if (!state || !city || !detailAddress) {
     throw new Error(`Portal SPX không phân giải được địa chỉ: "${rawText}". Kiểm tra lại địa chỉ.`);
   }
+  // Fuzzy SPX co the chon xa trung ten o tinh khac va bo qua ngu canh
+  // huyen/tinh cu. Lech tinh/xa thi chan truoc khi luu so dia chi/tao don.
+  if (expected) assertSpxResolvedAddressMatches(expected, { state, city });
   const { stateLocationId, cityLocationId } = await spxWebGetLocationIds(cookie, state, city);
   const saved = await spxWebSaveAddress(
     cookie,
@@ -896,15 +920,50 @@ async function resolveAndBuildPayload(
   sender: SpxSenderInfo,
   pickupTime?: number
 ): Promise<any> {
-  const senderRaw = [sender.name, sender.phone, sender.detailAddress, sender.district, sender.city, sender.state]
-    .filter(Boolean)
-    .join(", ");
-  const deliverRaw = [input.customerName, input.customerPhone, input.deliverDetail, input.deliverDistrict, input.deliverCity, input.deliverState]
+  // Chuyen dia chi cu sang 2 cap TRUOC khi hoi fuzzy SPX, giu ngu canh
+  // tinh + huyen + xa cu. Neu gui thang dia chi cu, fuzzy co the chon xa
+  // trung ten o tinh khac (Long Thanh/Phung Hiep/Hau Giang -> An Giang).
+  const senderConverted = convertLegacyAddress({
+    province: sender.state,
+    district: sender.city,
+    ward: sender.district,
+  });
+  const deliverConverted = convertLegacyAddress({
+    province: input.deliverState,
+    district: input.deliverCity,
+    ward: input.deliverDistrict,
+  });
+  if (!deliverConverted) {
+    throw new Error(
+      `Không chuyển được địa chỉ nhận "${[input.deliverDistrict, input.deliverCity, input.deliverState].filter(Boolean).join(", ")}" sang địa giới mới để đối chiếu SPX. App đã chặn đẩy đơn để tránh sai tuyến; hãy kiểm tra lại xã/huyện/tỉnh.`
+    );
+  }
+  const senderRaw = senderConverted
+    ? [sender.name, sender.phone, sender.detailAddress, senderConverted.ward, senderConverted.province]
+        .filter(Boolean)
+        .join(", ")
+    : [sender.name, sender.phone, sender.detailAddress, sender.district, sender.city, sender.state]
+        .filter(Boolean)
+        .join(", ");
+  const deliverRaw = [
+    input.customerName,
+    input.customerPhone,
+    input.deliverDetail,
+    deliverConverted.ward,
+    deliverConverted.province,
+  ]
     .filter(Boolean)
     .join(", ");
   const [senderResolved, deliverResolved] = await Promise.all([
-    spxWebResolveAddress(cookie, senderRaw, 1, sender.name, true),
-    spxWebResolveAddress(cookie, deliverRaw, 2, input.customerName, false),
+    spxWebResolveAddress(
+      cookie,
+      senderRaw,
+      1,
+      sender.name,
+      true,
+      senderConverted || undefined
+    ),
+    spxWebResolveAddress(cookie, deliverRaw, 2, input.customerName, false, deliverConverted),
   ]);
   return buildWebCreatePayload(input, sender, pickupTime, {
     sender: senderResolved,
