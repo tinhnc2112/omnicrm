@@ -65,14 +65,16 @@ const ConversationRow = React.memo(function ConversationRow({
           onSelect(conv.id);
         }
       }}
-      className={`group relative transition-colors cursor-pointer border-l-4 max-md:border-l-transparent ${
+      className={`group relative transition-colors cursor-pointer border-l-4 ${
         density === "compact" ? "max-md:py-1.5 max-md:px-3 md:p-3" : "p-3"
       } ${
-        isSelected
-          ? "bg-[#F5F5F7] border-l-slate-300"
+        isSelected && isUnread
+          ? "bg-[#D6EBFF] border-l-[#0071E3] shadow-[inset_0_0_0_1px_#A9D3F7]"
+          : isSelected
+          ? "bg-[#ECECF0] border-l-[#86868B] shadow-[inset_0_0_0_1px_#D2D2D7]"
           : isUnread
-          ? "max-md:bg-[#E8F4FD] md:bg-[#F5F5F7]/25 md:hover:bg-[#F5F5F7]/60 border-l-slate-300"
-          : "bg-white md:hover:bg-[#F5F5F7] border-l-transparent"
+          ? "bg-[#E8F4FD] hover:bg-[#DCEFFF] border-l-[#0071E3]"
+          : "bg-white hover:bg-[#F5F5F7] border-l-transparent"
       }`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -105,8 +107,10 @@ const ConversationRow = React.memo(function ConversationRow({
 
           <div className="min-w-0 leading-tight">
             <h4
-              className={`text-sm max-md:text-base truncate flex items-center gap-1.5 font-medium max-md:font-bold ${
-                isUnread ? "text-[#1D1D1F]" : "text-[#515154]"
+              className={`text-sm max-md:text-base truncate flex items-center gap-1.5 ${
+                isUnread
+                  ? "font-semibold max-md:font-bold text-[#1D1D1F]"
+                  : "font-medium max-md:font-bold text-[#515154]"
               }`}
             >
               {conv.kind === "comment" && (
@@ -119,7 +123,7 @@ const ConversationRow = React.memo(function ConversationRow({
             </h4>
             <p
               className={`text-xs truncate mt-0.5 max-md:flex max-md:items-center max-md:gap-1.5 max-md:text-[13px] ${
-                isUnread ? "font-normal text-[#515154]" : "text-[#6E6E73] font-normal"
+                isUnread ? "font-medium text-[#1D1D1F]" : "text-[#6E6E73] font-normal"
               }`}
             >
               <Reply className="w-3.5 h-3.5 shrink-0 text-[#86868B] md:hidden" />
@@ -131,7 +135,9 @@ const ConversationRow = React.memo(function ConversationRow({
         {/* Right column: Time, Unread pill badge, & Hover Action */}
         <div className="flex flex-col items-end shrink-0 pt-0.5 space-y-1">
           <span
-            className="text-xs tabular-nums text-[#86868B] font-normal"
+            className={`text-xs tabular-nums ${
+              isUnread ? "font-semibold text-[#0071E3]" : "font-normal text-[#86868B]"
+            }`}
             title={formatMessageTooltip(conv.lastMessageAt || conv.updatedAt) || undefined}
           >
             {formatListTime(conv.lastMessageAt || conv.updatedAt || conv.lastMessageTime)}
@@ -170,7 +176,12 @@ const ConversationRow = React.memo(function ConversationRow({
 
           <div className="flex items-center space-x-1 min-h-[20px] max-md:hidden">
             {isUnread && (
-              <span className="w-2 h-2 rounded-full bg-[#0071E3] shrink-0" title="Chưa đọc" />
+              <span
+                className="min-w-5 h-5 px-1 rounded-full bg-[#0071E3] text-white text-[11px] font-semibold tabular-nums flex items-center justify-center shrink-0"
+                title={`${conv.unreadCount} tin chưa đọc`}
+              >
+                {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
+              </span>
             )}
 
             <button
