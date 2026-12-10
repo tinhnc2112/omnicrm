@@ -2008,6 +2008,281 @@ export async function syncConversationsFromMeta(
   return manualFlight.begin(promise);
 }
 
+
+// ---------------------------------------------------------------------------
+// DONG BO TAY CHIA LO TIEP NOI DUOC (10/12 toi)
+// ---------------------------------------------------------------------------
+// Van de: 1 request Dong bo chay ca 100 hoi thoai + binh luan + SPX,
+// Vercel cat o 300 giay thi mat toan bo tien trinh, bam lai lai lam tu
+// dau va lai bi cat dung cho do. Nay moi request chi lam 1 lo ngan
+// (ngan sach 40 giay, 1 trang Graph 25 hoi thoai), tien trinh (Trang
+// dang quet, cursor Graph, so da quet/cap nhat/bo qua/loi) luu ben
+// vung trong AppConfig sau TUNG hoi thoai merge xong. Giao dien tu
+// goi lo tiep theo trong cung 1 lan bam Dong bo; neu request chet
+// giua chung thi lan bam sau tiep tuc dung trang Graph chua xong,
+// hoi thoai da merge duoc bo qua nhanh (getAlreadyMergedRawConversations)
+// thay vi lam lai tu dau.
+export interface ManualSyncChunkResult {
+  done: boolean;
+  busy?: boolean;
+  scanned: number;
+  merged: number;
+  skippedUnchanged: number;
+  failed: number;
+  remainingInPage: number;
+  incomplete: boolean;
+  errors: string[];
+  startedAt: string;
+  finishedAt: string;
+}
+
+interface ManualSyncProgress {
+  runId: string;
+  startedAt: string;
+  updatedAt: string;
+  pageIdx: number;
+  after: string | null;
+  scannedThisPage: number;
+  pageScannedCounted: boolean;
+  pageSkippedCounted: boolean;
+  scanned: number;
+  merged: number;
+  skippedUnchanged: number;
+  failed: number;
+  failedIds: string[];
+  errors: string[];
+  done: boolean;
+}
+
+const MANUAL_SYNC_PROGRESS_KEY = "fb_manual_sync_progress";
+const MANUAL_SYNC_CHUNK_BUDGET_MS = 40 * 1000;
+const MANUAL_SYNC_MAX_PER_PAGE = 100;
+
+async function loadManualSyncProgress(prisma: any): Promise<ManualSyncProgress | null> {
+  try {
+    const row = await prisma.appConfig.findUnique({ where: { key: MANUAL_SYNC_PROGRESS_KEY } });
+    if (!row?.value) return null;
+    const parsed = JSON.parse(row.value);
+    if (!parsed || typeof parsed !== "object" || !parsed.runId) return null;
+    return parsed as ManualSyncProgress;
+  } catch {
+    return null;
+  }
+}
+
+async function saveManualSyncProgress(prisma: any, progress: ManualSyncProgress): Promise<void> {
+  progress.updatedAt = new Date().toISOString();
+  await setSyncState(prisma, MANUAL_SYNC_PROGRESS_KEY, JSON.stringify(progress)).catch(() => {});
+}
+
+function newManualSyncProgress(): ManualSyncProgress {
+  const now = new Date().toISOString();
+  return {
+    runId: `manual-${Date.now()}`,
+    startedAt: now,
+    updatedAt: now,
+    pageIdx: 0,
+    after: null,
+    scannedThisPage: 0,
+    pageScannedCounted: false,
+    pageSkippedCounted: false,
+    scanned: 0,
+    merged: 0,
+    skippedUnchanged: 0,
+    failed: 0,
+    failedIds: [],
+    errors: [],
+    done: false,
+  };
+}
+
+export async function syncManualConversationsChunk(
+  reset = false
+): Promise<ManualSyncChunkResult> {
+  const chunkStartedAt = Date.now();
+  const prisma = getPrisma();
+  let progress = reset ? null : await loadManualSyncProgress(prisma);
+  // Tien trinh cu da xong hoac qua cu (>30 phut, coi nhu bo) thi bat
+  // dau luot moi; tien trinh dang do thi TIEP TUC, khong lam lai.
+  if (
+    !progress ||
+    progress.done ||
+    Date.now() - new Date(progress.updatedAt).getTime() > 30 * 60 * 1000
+  ) {
+    progress = newManualSyncProgress();
+  }
+  const toResult = (done: boolean, remainingInPage: number, busy = false): ManualSyncChunkResult => ({
+    done,
+    busy,
+    scanned: progress!.scanned,
+    merged: progress!.merged,
+    skippedUnchanged: progress!.skippedUnchanged,
+    failed: progress!.failed,
+    remainingInPage,
+    incomplete: !done || progress!.failed > 0,
+    errors: progress!.errors.slice(-5),
+    startedAt: progress!.startedAt,
+    finishedAt: new Date().toISOString(),
+  });
+
+  // Lease DB: chi 1 lo chay tai 1 thoi diem tren moi instance. Lo
+  // khac dang chay thi bao busy de giao dien cho roi goi tiep, khong
+  // chay chong len nhau (pool Neon chi 5 ket noi).
+  const leaseHeld = await claimSyncLease(prisma);
+  if (!leaseHeld) return toResult(false, -1, true);
+  try {
+    const config = await getFbWebhookConfig();
+    const allPages = (config.connectedPages || []).filter(
+      (p) => p.isActive && p.pageAccessToken && p.pageId
+    );
+    const pagesToSync =
+      allPages.length > 0
+        ? allPages
+        : config.pageAccessToken && config.pageId
+          ? [
+              {
+                pageId: config.pageId,
+                pageName: config.pageName || "Fanpage Facebook",
+                pageAccessToken: config.pageAccessToken,
+                pageAvatar: config.pageAvatar || "",
+                isActive: true,
+              },
+            ]
+          : [];
+    if (pagesToSync.length === 0) {
+      progress.done = true;
+      progress.failed++;
+      progress.errors.push("no-connected-page");
+      await saveManualSyncProgress(prisma, progress);
+      return toResult(true, 0);
+    }
+
+    while (progress.pageIdx < pagesToSync.length) {
+      const page = pagesToSync[progress.pageIdx];
+      if (progress.scannedThisPage >= MANUAL_SYNC_MAX_PER_PAGE) {
+        progress.pageIdx++;
+        progress.after = null;
+        progress.scannedThisPage = 0;
+        progress.pageScannedCounted = false;
+        progress.pageSkippedCounted = false;
+        await saveManualSyncProgress(prisma, progress);
+        continue;
+      }
+      let pageRes: { conversations: any[]; nextAfter: string | null };
+      try {
+        pageRes = await metaClient.getConversationsPage(
+          page.pageId,
+          page.pageAccessToken,
+          Math.min(25, MANUAL_SYNC_MAX_PER_PAGE - progress.scannedThisPage),
+          progress.after
+        );
+      } catch (e: any) {
+        // Loi lay trang Graph: giu nguyen cursor de lan sau thu lai
+        // dung trang nay, bao chua xong thay vi bo qua Trang.
+        progress.failed++;
+        progress.errors.push(String(e?.message || e || "graph-error").slice(0, 200));
+        await saveManualSyncProgress(prisma, progress);
+        return toResult(false, -1);
+      }
+      const { conversations, nextAfter } = pageRes;
+      if (!progress.pageScannedCounted) {
+        progress.scanned += conversations.length;
+        progress.pageScannedCounted = true;
+      }
+      if (conversations.length === 0) {
+        progress.pageIdx++;
+        progress.after = null;
+        progress.scannedThisPage = 0;
+        progress.pageScannedCounted = false;
+        progress.pageSkippedCounted = false;
+        await saveManualSyncProgress(prisma, progress);
+        continue;
+      }
+      const alreadyMerged = await getAlreadyMergedRawConversations(prisma, page, conversations);
+      const changed = conversations.filter((raw) => {
+        if (alreadyMerged.has(raw)) return false;
+        const participants = raw.participants?.data || [];
+        const customerPart = participants.find((p: any) => p.id !== page.pageId) || participants[0];
+        const psid = customerPart ? customerPart.id : raw.id;
+        // Hoi thoai da loi trong luot nay khong thu lai vo han; lan
+        // bam Dong bo sau (luot moi) se thu lai.
+        return !progress!.failedIds.includes(`${page.pageId}:${psid}`);
+      });
+      if (!progress.pageSkippedCounted) {
+        progress.skippedUnchanged += conversations.length - changed.length;
+        progress.pageSkippedCounted = true;
+      }
+      // Merge TUAN TU tung hoi thoai: song song 4 luong tung lam
+      // pool Neon can ket noi va ca 20 hoi thoai cung loi ngay truy
+      // van dau tien (10/12 20:51). Tuan tu + ngan sach lo 40 giay
+      // thi moi lo van tien duoc it nhat vai hoi thoai.
+      let remaining = changed.length;
+      for (const raw of changed) {
+        if (Date.now() - chunkStartedAt > MANUAL_SYNC_CHUNK_BUDGET_MS) {
+          await saveManualSyncProgress(prisma, progress);
+          return toResult(false, remaining);
+        }
+        const participants = raw.participants?.data || [];
+        const customerPart = participants.find((p: any) => p.id !== page.pageId) || participants[0];
+        const psid = customerPart ? customerPart.id : raw.id;
+        try {
+          await mergeRawConversation(prisma, page, raw);
+          progress.merged++;
+        } catch (e: any) {
+          progress.failed++;
+          progress.failedIds.push(`${page.pageId}:${psid}`);
+          progress.errors.push(String(e?.message || e || "merge-error").slice(0, 200));
+          console.error("[manual-sync-chunk] merge hoi thoai loi:", e);
+        }
+        remaining--;
+        // Luu tien trinh sau TUNG hoi thoai: request chet giua chung
+        // cung khong mat so lieu, lan sau tiep tuc dung trang nay.
+        await saveManualSyncProgress(prisma, progress);
+      }
+      // Trang Graph nay xong: tien cursor.
+      progress.scannedThisPage += conversations.length;
+      progress.after = nextAfter;
+      progress.pageScannedCounted = false;
+      progress.pageSkippedCounted = false;
+      if (!nextAfter || progress.scannedThisPage >= MANUAL_SYNC_MAX_PER_PAGE) {
+        progress.pageIdx++;
+        progress.after = null;
+        progress.scannedThisPage = 0;
+      }
+      await saveManualSyncProgress(prisma, progress);
+      // Het ngan sach lo sau 1 trang Graph: tra ve de giao dien goi
+      // lo tiep theo bang request moi, khong keo dai request nay.
+      if (Date.now() - chunkStartedAt > MANUAL_SYNC_CHUNK_BUDGET_MS / 2) {
+        const done = progress.pageIdx >= pagesToSync.length;
+        if (done) progress.done = true;
+        await saveManualSyncProgress(prisma, progress);
+        return toResult(done, 0);
+      }
+    }
+
+    progress.done = true;
+    await saveManualSyncProgress(prisma, progress);
+    const result = toResult(true, 0);
+    await prisma.appConfig.upsert({
+      where: { key: "fb_last_synced_at" },
+      create: { key: "fb_last_synced_at", value: result.finishedAt },
+      update: { value: result.finishedAt },
+    }).catch(() => {});
+    await setSyncState(prisma, "fb_manual_sync_last_report", JSON.stringify(result)).catch(() => {});
+    await setSyncState(
+      prisma,
+      "fb_sync_last_error",
+      result.incomplete ? result.errors.join(",").slice(0, 300) || "incomplete" : ""
+    ).catch(() => {});
+    if (!result.incomplete) {
+      await setSyncState(prisma, "fb_sync_last_success_at", result.finishedAt).catch(() => {});
+    }
+    return result;
+  } finally {
+    await releaseSyncLease(prisma).catch(() => {});
+  }
+}
+
 // ---------------------------------------------------------------------------
 // BACKFILL HOI THOAI 5 NGAY (05/12, theo yeu cau cua anh)
 // ---------------------------------------------------------------------------
