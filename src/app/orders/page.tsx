@@ -927,14 +927,14 @@ export default function OrdersPage() {
       byId.set(o.id, o);
     }
     return pushed
-      .map((p) => {
+      .map((p): Order | null => {
         const base = byId.get(p.orderId);
         if (!base) return null;
         return {
           ...base,
           status: "WAITING_SHIPPER" as Order["status"],
           carrierProvider: "SPX" as Order["carrierProvider"],
-          carrierTrackingCode: p.trackingCode || base.carrierTrackingCode,
+          carrierTrackingCode: p.trackingCode || base.carrierTrackingCode || "",
         };
       })
       .filter(
