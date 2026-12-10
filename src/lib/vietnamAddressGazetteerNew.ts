@@ -84,6 +84,15 @@ export function newProvinceDisplayFromCode(code: number): string | null {
   return hit ? displayProvince(hit.name) : null;
 }
 
+// Ten tinh moi day du theo bang dia gioi (vd "Thanh pho Ho Chi Minh").
+// Picker hien thi dang rut gon "TP. Ho Chi Minh", nhung SPX batch_check
+// tu choi dang viet tat nay ("location not found"); payload SPX phai dung
+// ten day du.
+export function newProvinceFullNameFromCode(code: number): string | null {
+  const hit = provinces.find((p) => p.code === code);
+  return hit ? hit.name : null;
+}
+
 // Tim phuong/xa trong tinh moi theo ten hien thi (khong dau cung khop).
 // Chi nhan khi cac ket qua trung ten tran deu co cung ten hien thi.
 export function findNewWard(provinceCode: number, wardDisplay: string): GazUnit | null {

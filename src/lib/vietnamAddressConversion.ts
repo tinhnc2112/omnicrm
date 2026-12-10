@@ -14,6 +14,7 @@ import { normalizeVietnamese } from "./vietnamAddressGazetteer";
 import {
   findNewWard,
   newProvinceCodeFromDisplay,
+  newProvinceFullNameFromCode,
 } from "./vietnamAddressGazetteerNew";
 
 type LegacyRow = [string, string, string, string, string];
@@ -100,9 +101,16 @@ export function convertLegacyAddress(input: {
   }
 
   // Dia chi da theo dia gioi moi: xa ton tai dung trong tinh moi.
+  // Chuan hoa ten tinh/xa theo bang dia gioi: picker luu "TP. Ho Chi
+  // Minh" nhung SPX chi nhan "Thanh pho Ho Chi Minh" o batch_check.
   const newProvinceCode = newProvinceCodeFromDisplay(province);
-  if (newProvinceCode && findNewWard(newProvinceCode, ward)) {
-    return { province, ward, converted: false };
+  const newWard = newProvinceCode ? findNewWard(newProvinceCode, ward) : null;
+  if (newProvinceCode && newWard) {
+    return {
+      province: newProvinceFullNameFromCode(newProvinceCode) || province,
+      ward: newWard.name,
+      converted: false,
+    };
   }
 
   // Chi co xa + tinh cu (khong huyen): gom moi ung vien trong tinh cu.

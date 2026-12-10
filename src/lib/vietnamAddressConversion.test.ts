@@ -103,6 +103,19 @@ describe("convertLegacyAddress", () => {
         converted: false,
       }
     );
+    // Picker luu tinh dang rut gon "TP. Ho Chi Minh"; SPX batch_check
+    // tu choi dang viet tat nay nen phai chuan hoa thanh ten day du.
+    assert.deepEqual(
+      convertLegacyAddress({
+        province: "TP. Hồ Chí Minh",
+        ward: "Phường Bình Cơ",
+      }),
+      {
+        province: "Thành phố Hồ Chí Minh",
+        ward: "Phường Bình Cơ",
+        converted: false,
+      }
+    );
   });
 
   it("dia chi moi dung thi giu nguyen", () => {

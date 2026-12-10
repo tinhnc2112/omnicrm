@@ -78,6 +78,27 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
   const text = order.customerAddress || order.fullAddress || "";
   const parsed = text ? parseVietnameseAddress(text) : null;
   if (!parsed) return null;
+  // Dia chi tho theo dia gioi moi 2 cap (tinh + phuong/xa, khong huyen):
+  // parser nhan duoc phuong/xa moi nhung khong co huyen de suy nguoc.
+  // Day la dia chi hop le cho SPX, khong chan vi thieu cap huyen da bo.
+  const parsedNewProvinceCode = parsed.province
+    ? newProvinceCodeFromDisplay(parsed.province)
+    : null;
+  if (
+    parsedNewProvinceCode &&
+    parsed.ward &&
+    !parsed.district &&
+    findNewWard(parsedNewProvinceCode, parsed.ward)
+  ) {
+    return {
+      state: parsed.province,
+      city: "",
+      district: parsed.ward,
+      detail: [parsed.hamlet, (parsed.detail || "").trim()]
+        .filter(Boolean)
+        .join(", "),
+    };
+  }
   const district =
     parsed.district || (parsed.ward ? districtOfWard(parsed.province, parsed.ward) : null);
   const detail = (parsed.detail || "").trim();
@@ -124,6 +145,19 @@ const ADDRESS_PROVINCE = /(tỉnh|tinh|thành phố|thanh pho|tp\.)(?![\p{L}\p{N
 
 export function hasPlausibleAddress(order: any): boolean {
   if (order.province && order.district && (order.detailAddress || "").trim()) return true;
+  // Dia chi moi 2 cap co cau truc: tinh + phuong/xa + chi tiet, khong
+  // co huyen. Khong phu thuoc chuoi fullAddress co the con cu/trong.
+  const newProvinceCode = order.province
+    ? newProvinceCodeFromDisplay(order.province)
+    : null;
+  if (
+    newProvinceCode &&
+    order.ward &&
+    (order.detailAddress || "").trim() &&
+    findNewWard(newProvinceCode, order.ward)
+  ) {
+    return true;
+  }
   const text = (order.customerAddress || order.fullAddress || "").trim();
   if (!text) return false;
   let adminLevels = 0;
