@@ -73,7 +73,8 @@ test("comment/unsupported/Zalo-file sends are not fake-sent", () => {
 });
 
 test("attachment partial success is surfaced; retry sends only failed files", () => {
-  assert.match(store, /attachmentResultCount < sentAttachments\.length/);
+  assert.match(store, /resolvePartialSend\(/);
+  assert.match(read("src/lib/messageSendPartialLogic.ts"), /attachmentResultCount < sentAttachments\.length/);
   assert.match(store, /sendStatus: "partial" as const/);
   assert.match(store, /sendFailedAttachments: partialAttachments/);
   assert.match(store, /text: retryAttachmentsOnly \? "" : msg\.content/);
