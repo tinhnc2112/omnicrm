@@ -18,6 +18,25 @@ describe("convertLegacyAddress", () => {
     );
   });
 
+  it("Trung Hung / Yen My / Hung Yen khong nham Trung Hung / Co Do / Can Tho", () => {
+    assert.deepEqual(
+      convertLegacyAddress({
+        province: "Hưng Yên",
+        district: "Huyện Yên Mỹ",
+        ward: "Xã Trung Hưng",
+      }),
+      { province: "Tỉnh Hưng Yên", ward: "Xã Yên Mỹ", converted: true }
+    );
+    assert.deepEqual(
+      convertLegacyAddress({
+        province: "Cần Thơ",
+        district: "Huyện Cờ Đỏ",
+        ward: "Xã Trung Hưng",
+      }),
+      { province: "Thành phố Cần Thơ", ward: "Xã Trung Hưng", converted: true }
+    );
+  });
+
   it("xa Long Thanh trung ten o tinh khac giu dung ngu canh huyen/tinh", () => {
     assert.deepEqual(
       convertLegacyAddress({
@@ -103,6 +122,14 @@ describe("assertSpxResolvedAddressMatches", () => {
         assertSpxResolvedAddressMatches(
           { province: "Thành phố Cần Thơ", ward: "Xã Thạnh Hòa" },
           { state: "Tỉnh Long An", city: "Xã Long Thạnh" }
+        ),
+      /lệch tuyến/
+    );
+    assert.throws(
+      () =>
+        assertSpxResolvedAddressMatches(
+          { province: "Tỉnh Hưng Yên", ward: "Xã Yên Mỹ" },
+          { state: "Thành phố Cần Thơ", city: "Xã Trung Hưng" }
         ),
       /lệch tuyến/
     );

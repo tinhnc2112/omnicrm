@@ -320,18 +320,28 @@ export function normalizePortalPhone(phone: string): string {
 // Cả batch_check_order và batch_create_order đều BẮT BUỘC có address_id +
 // location_id — thiếu thì trả 2002 "parse param failed" (xác minh
 // 03/12/2026: chỉ location_id không đủ; chỉ item_id cũng không đủ).
-// Ngoài ra tên phường/xã PHẢI KHỚP với address_id: gửi phường "Xã Nam
-// Chính" với address_id của "Xã Trần Phú" thì check trả 120018
-// "NotSupportPickupAddressErrorCode" — nên app phải dùng đúng địa chỉ
-// mà fuzzy_search trả về (kể cả khi nó đoán khác địa chỉ cũ trong app).
+// Địa chỉ anh điền theo địa giới cũ phải giữ nguyên ở các trường hiển thị
+// state/city/district/detail_address (address_version=0). Địa giới mới chỉ
+// dùng nội bộ để lấy location_id/address_id đúng tuyến và đối chiếu fuzzy;
+// không ghi đè địa chỉ cũ thành tỉnh/xã mới trong payload tạo đơn.
+export interface SpxDisplayAddress {
+  state: string; // tỉnh/thành đúng như anh điền
+  city: string; // quận/huyện cũ, hoặc phường/xã nếu địa chỉ mới 2 cấp
+  district?: string; // phường/xã cũ; trống với địa chỉ mới 2 cấp
+  detailAddress: string; // toàn bộ địa chỉ gốc, giữ nguyên địa giới cũ
+  addressVersion: 0 | 2;
+}
+
 export interface SpxResolvedAddress {
   addressId: string;
   addressPkId?: number;
-  state: string; // tỉnh/thành, vd "Tỉnh Gia Lai" / "Thành phố Hải Phòng"
+  // Địa giới mới tương đương, chỉ để định tuyến/đối chiếu nội bộ.
+  state: string;
   stateLocationId: number;
-  city: string; // phường/xã, vd "Phường Hội Phú" / "Xã Trần Phú"
+  city: string;
   cityLocationId: number;
   detailAddress: string;
+  displayAddress?: SpxDisplayAddress;
   phone: string; // dạng 84 + 9 số
   addressUncertainTag: number;
 }
@@ -459,7 +469,8 @@ export async function spxWebResolveAddress(
   type: 1 | 2,
   contactName: string,
   isDefault: boolean,
-  expected?: { province: string; ward: string }
+  expected?: { province: string; ward: string },
+  displayAddress?: SpxDisplayAddress
 ): Promise<SpxResolvedAddress> {
   const q = new URLSearchParams({
     input: rawText,
@@ -471,9 +482,12 @@ export async function spxWebResolveAddress(
   const d = data || {};
   const state = String(d.province || "").trim();
   const city = String(d.city || "").trim();
-  const detailAddress = String(d.detailed_address || "").trim();
+  const fuzzyDetailAddress = String(d.detailed_address || "").trim();
+  // Sổ địa chỉ SPX bắt buộc province/district theo địa giới mới để định
+  // tuyến, nhưng detail phải giữ toàn bộ địa chỉ gốc anh đã điền.
+  const detailAddress = displayAddress?.detailAddress || fuzzyDetailAddress;
   const phone = normalizePortalPhone(String(d.phone || ""));
-  if (!state || !city || !detailAddress) {
+  if (!state || !city || !fuzzyDetailAddress || !detailAddress) {
     throw new Error(`Portal SPX không phân giải được địa chỉ: "${rawText}". Kiểm tra lại địa chỉ.`);
   }
   // Fuzzy SPX co the chon xa trung ten o tinh khac va bo qua ngu canh
@@ -498,6 +512,7 @@ export async function spxWebResolveAddress(
     city,
     cityLocationId,
     detailAddress,
+    displayAddress,
     phone,
     addressUncertainTag: Number(d.address_uncertain_tag || 0),
   };
@@ -595,15 +610,17 @@ export function buildVoucherOrderInfo(payload: any): any {
     pickup_info: {
       state: sender.sender_state || "",
       city: sender.sender_city || "",
+      ...(sender.sender_district ? { district: sender.sender_district } : {}),
       detail_address: sender.sender_detail_address || "",
-      address_version: 2,
+      address_version: sender.sender_address_version ?? 2,
     },
     pickup_postcode: "",
     deliver_info: {
       state: deliver.deliver_state || "",
       city: deliver.deliver_city || "",
+      ...(deliver.deliver_district ? { district: deliver.deliver_district } : {}),
       detail_address: deliver.deliver_detail_address || "",
-      address_version: 2,
+      address_version: deliver.deliver_address_version ?? 2,
     },
     deliver_phone: phone9(deliver.deliver_phone || ""),
     payment_role: 1,
@@ -724,9 +741,10 @@ export function feeHasVoucherDiscount(fee: any): boolean {
 //  5) COD: body test bắt được gửi cod_collection = 0, cod_amount = 0 vì
 //     đơn test đó tạo không kèm COD. Tài khoản shop HỖ TRỢ COD thật
 //     (13/20 đơn SPX gần nhất có cod_collection = 1). Xem SPX_COD_SUPPORTED.
-//  6) Địa chỉ dạng MỚI 2 cấp (address_version = 2): state = tỉnh/thành
-//     (có tiền tố "Tỉnh"/"Thành phố"), city = phường/xã, KHÔNG có
-//     district. Bản cũ gửi dạng cũ 3 cấp (address_version = 0).
+//  6) Portal mặc định địa chỉ mới 2 cấp (address_version = 2), nhưng yêu
+//     cầu của shop là giữ địa chỉ cũ: payload gửi state/city/district/
+//     detail_address theo địa giới cũ, address_version = 0; location_id/
+//     address_id tương đương địa giới mới chỉ để định tuyến.
 //  7) customer_tracking_no = "" (bản cũ gửi mã đơn "0001").
 //  8) item_weight là chuỗi SỐ NGUYÊN "100" (bản cũ "100.0").
 //  9) parcel_item_name = tên món ĐẦU TIÊN (bản cũ nối tên + số lượng).
@@ -736,9 +754,8 @@ export function feeHasVoucherDiscount(fee: any): boolean {
 // 11) Thêm: parcel_category = 0, vas_info = {}, pickup_time_range,
 //     rider_call_before_partial_delivery = 1, deliver_instruction = "",
 //     address_uncertain_tag = 0, deliver_unit_no/sender_unit_no = "".
-// 12) KHÔNG gửi location_id/address_id (portal có từ auto-fill, app
-//     không có — SPX tự phân giải từ tên tỉnh/phường + địa chỉ chi tiết;
-//     nếu SPX bắt buộc thì cần thêm bước tra địa chỉ trước khi tạo đơn).
+// 12) App gửi location_id/address_id đã phân giải đúng tuyến; các mã này
+//     không thay thế địa chỉ hiển thị gốc trong state/city/district/detail.
 // SĐT chuẩn hóa dạng 84 + 9 số (11 số) như portal lưu. Cân nặng parcel
 // tính bằng kg (số thập phân). item_list: item_weight/item_price là CHUỖI.
 
@@ -759,27 +776,6 @@ export function feeHasVoucherDiscount(fee: any): boolean {
 // (cod_collection = 1, cod_amount = tiền COD của đơn).
 const SPX_COD_SUPPORTED = true;
 
-// Tỉnh/thành phố trực thuộc TW (tiền tố "Thành phố"), còn lại là "Tỉnh".
-const SPX_CENTRAL_CITIES = ["Hà Nội", "Hải Phòng", "Đà Nẵng", "Hồ Chí Minh", "Cần Thơ"];
-// Địa giới cũ đã sáp nhập 07/2025 → tên mới (portal dùng tên mới).
-const SPX_PROVINCE_RENAME: Record<string, string> = {
-  "Hải Dương": "Hải Phòng",
-};
-
-// Tỉnh/thành dạng portal: tên mới + tiền tố "Tỉnh"/"Thành phố".
-// VD: "Hải Dương" -> "Thành phố Hải Phòng"; "Gia Lai" -> "Tỉnh Gia Lai".
-function toPortalProvince(name: string): string {
-  const raw = (name || "").trim().replace(/^(Tỉnh|Thành phố|TP\.?)\s+/i, "");
-  const renamed = SPX_PROVINCE_RENAME[raw] || raw;
-  if (!renamed) return "";
-  return SPX_CENTRAL_CITIES.includes(renamed) ? `Thành phố ${renamed}` : `Tỉnh ${renamed}`;
-}
-
-// Phường/xã dạng portal: giữ nguyên tên (đã có tiền tố "Phường"/"Xã").
-function toPortalWard(name: string): string {
-  return (name || "").trim();
-}
-
 // Nối địa chỉ chi tiết kiểu portal: [số nhà/đường, phường/xã, quận/huyện]
 // (portal đưa cả phần hành chính vào detail_address), tránh trùng lặp.
 function joinDetail(parts: string[]): string {
@@ -792,6 +788,35 @@ function joinDetail(parts: string[]): string {
     out.push(t);
   }
   return out.join(", ");
+}
+
+function originalDisplayAddress(input: {
+  state: string;
+  city: string;
+  district?: string;
+  detail: string;
+}): SpxDisplayAddress {
+  const state = (input.state || "").trim();
+  const city = (input.city || "").trim();
+  const district = (input.district || "").trim();
+  const detail = (input.detail || "").trim();
+  // Có đủ tỉnh + huyện + xã là địa chỉ cũ 3 cấp: giữ nguyên, không tự
+  // đổi sang địa giới mới. Chỉ khi không có huyện mới coi là địa chỉ mới.
+  if (state && city && district) {
+    return {
+      state,
+      city,
+      district,
+      detailAddress: joinDetail([detail, district, city, state]),
+      addressVersion: 0,
+    };
+  }
+  return {
+    state,
+    city: district || city,
+    detailAddress: joinDetail([detail, district || city, state]),
+    addressVersion: 2,
+  };
 }
 
 export function buildWebCreatePayload(
@@ -809,14 +834,25 @@ export function buildWebCreatePayload(
   );
   const parcelValue = insuredValue > 0 ? insuredValue : Math.round(input.codAmount || 0);
   const useCod = SPX_COD_SUPPORTED && input.isCod && Number(input.codAmount || 0) > 0;
-  // Địa chỉ: ƯU TIÊN dùng địa chỉ đã phân giải qua portal (có address_id
-  // + location_id, tên phường/xã khớp address_id). Chưa phân giải thì dùng
-  // cách map text cũ (chỉ để test/kiểm tra payload — KHÔNG đủ để tạo đơn
-  // thật vì thiếu address_id).
-  const senderState = resolved?.sender.state || toPortalProvince(sender.state);
-  const senderWard = resolved?.sender.city || toPortalWard(sender.district || sender.city);
-  const deliverState = resolved?.deliver.state || toPortalProvince(input.deliverState);
-  const deliverWard = resolved?.deliver.city || toPortalWard(input.deliverDistrict || input.deliverCity);
+  // Trường hiển thị giữ nguyên địa chỉ gốc anh điền. Địa giới mới tương
+  // đương chỉ nằm ở location_id/address_id để SPX định tuyến đúng; không
+  // ghi đè state/city/district/detail_address thành tỉnh/xã mới.
+  const senderDisplay =
+    resolved?.sender.displayAddress ||
+    originalDisplayAddress({
+      state: sender.state,
+      city: sender.city,
+      district: sender.district,
+      detail: sender.detailAddress,
+    });
+  const deliverDisplay =
+    resolved?.deliver.displayAddress ||
+    originalDisplayAddress({
+      state: input.deliverState,
+      city: input.deliverCity,
+      district: input.deliverDistrict,
+      detail: input.deliverDetail,
+    });
   return {
     base_info: {
       order_type: 1,
@@ -829,15 +865,16 @@ export function buildWebCreatePayload(
       sender_name: sender.name,
       sender_phone: resolved?.sender.phone || normalizePortalPhone(sender.phone),
       sender_country: "VN",
-      sender_state: senderState,
+      sender_state: senderDisplay.state,
       ...(resolved?.sender.stateLocationId ? { sender_state_location_id: resolved.sender.stateLocationId } : {}),
-      sender_city: senderWard,
+      sender_city: senderDisplay.city,
       ...(resolved?.sender.cityLocationId ? { sender_city_location_id: resolved.sender.cityLocationId } : {}),
+      ...(senderDisplay.district ? { sender_district: senderDisplay.district } : {}),
       ...(resolved?.sender.addressId ? { sender_address_id: resolved.sender.addressId } : {}),
       sender_post_code: "",
-      sender_detail_address: resolved?.sender.detailAddress || joinDetail([sender.detailAddress, sender.district, sender.city]),
+      sender_detail_address: senderDisplay.detailAddress,
       sender_unit_no: "",
-      sender_address_version: 2,
+      sender_address_version: senderDisplay.addressVersion,
     },
     fulfillment_info: {
       cod_collection: useCod ? 1 : 0,
@@ -860,15 +897,16 @@ export function buildWebCreatePayload(
       deliver_name: input.customerName,
       deliver_phone: resolved?.deliver.phone || normalizePortalPhone(input.customerPhone),
       deliver_country: "VN",
-      deliver_state: deliverState,
+      deliver_state: deliverDisplay.state,
       ...(resolved?.deliver.stateLocationId ? { deliver_state_location_id: resolved.deliver.stateLocationId } : {}),
-      deliver_city: deliverWard,
+      deliver_city: deliverDisplay.city,
       ...(resolved?.deliver.cityLocationId ? { deliver_city_location_id: resolved.deliver.cityLocationId } : {}),
+      ...(deliverDisplay.district ? { deliver_district: deliverDisplay.district } : {}),
       ...(resolved?.deliver.addressId ? { deliver_address_id: resolved.deliver.addressId } : {}),
       deliver_post_code: "",
-      deliver_detail_address: resolved?.deliver.detailAddress || joinDetail([input.deliverDetail, input.deliverCity]),
+      deliver_detail_address: deliverDisplay.detailAddress,
       deliver_unit_no: "",
-      deliver_address_version: 2,
+      deliver_address_version: deliverDisplay.addressVersion,
       deliver_instruction: input.deliverInstruction ? input.deliverInstruction.slice(0, 256) : "",
       address_uncertain_tag: resolved?.deliver.addressUncertainTag ?? 0,
     },
@@ -920,9 +958,10 @@ async function resolveAndBuildPayload(
   sender: SpxSenderInfo,
   pickupTime?: number
 ): Promise<any> {
-  // Chuyen dia chi cu sang 2 cap TRUOC khi hoi fuzzy SPX, giu ngu canh
-  // tinh + huyen + xa cu. Neu gui thang dia chi cu, fuzzy co the chon xa
-  // trung ten o tinh khac (Long Thanh/Phung Hiep/Hau Giang -> An Giang).
+  // Địa giới mới tương đương chỉ dùng nội bộ để hỏi fuzzy/lấy mã định
+  // tuyến đúng ngữ cảnh tỉnh + huyện + xã cũ. Payload hiển thị vẫn giữ
+  // nguyên địa chỉ cũ; fuzzy gửi thẳng địa chỉ cũ có thể chọn xã trùng tên
+  // ở tỉnh khác (Long Thanh/Phung Hiep/Hau Giang -> An Giang).
   const senderConverted = convertLegacyAddress({
     province: sender.state,
     district: sender.city,
@@ -935,7 +974,7 @@ async function resolveAndBuildPayload(
   });
   if (!deliverConverted) {
     throw new Error(
-      `Không chuyển được địa chỉ nhận "${[input.deliverDistrict, input.deliverCity, input.deliverState].filter(Boolean).join(", ")}" sang địa giới mới để đối chiếu SPX. App đã chặn đẩy đơn để tránh sai tuyến; hãy kiểm tra lại xã/huyện/tỉnh.`
+      `Không xác định được tuyến SPX tương đương cho địa chỉ nhận "${[input.deliverDistrict, input.deliverCity, input.deliverState].filter(Boolean).join(", ")}". App đã chặn đẩy đơn để tránh sai tuyến; hãy kiểm tra lại xã/huyện/tỉnh.`
     );
   }
   const senderRaw = senderConverted
@@ -954,6 +993,18 @@ async function resolveAndBuildPayload(
   ]
     .filter(Boolean)
     .join(", ");
+  const senderDisplay = originalDisplayAddress({
+    state: sender.state,
+    city: sender.city,
+    district: sender.district,
+    detail: sender.detailAddress,
+  });
+  const deliverDisplay = originalDisplayAddress({
+    state: input.deliverState,
+    city: input.deliverCity,
+    district: input.deliverDistrict,
+    detail: input.deliverDetail,
+  });
   const [senderResolved, deliverResolved] = await Promise.all([
     spxWebResolveAddress(
       cookie,
@@ -961,9 +1012,18 @@ async function resolveAndBuildPayload(
       1,
       sender.name,
       true,
-      senderConverted || undefined
+      senderConverted || undefined,
+      senderDisplay
     ),
-    spxWebResolveAddress(cookie, deliverRaw, 2, input.customerName, false, deliverConverted),
+    spxWebResolveAddress(
+      cookie,
+      deliverRaw,
+      2,
+      input.customerName,
+      false,
+      deliverConverted,
+      deliverDisplay
+    ),
   ]);
   return buildWebCreatePayload(input, sender, pickupTime, {
     sender: senderResolved,

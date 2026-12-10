@@ -86,8 +86,14 @@ test("official and cookie payloads keep SPX pickup sender config", () => {
   assert.doesNotMatch(JSON.stringify(official), /Thất Hùng|Đức Minh/);
 
   const cookie = buildWebCreatePayload(input, spxPickupSender);
-  assert.match(cookie.sender_info.sender_detail_address, /An Thượng/);
-  assert.match(cookie.sender_info.sender_city, /Nam Chính/);
+  assert.equal(cookie.sender_info.sender_state, "Hải Dương");
+  assert.equal(cookie.sender_info.sender_city, "Huyện Nam Sách");
+  assert.equal(cookie.sender_info.sender_district, "Xã Nam Chính");
+  assert.equal(
+    cookie.sender_info.sender_detail_address,
+    "An Thượng, Xã Nam Chính, Huyện Nam Sách, Hải Dương"
+  );
+  assert.equal(cookie.sender_info.sender_address_version, 0);
   assert.doesNotMatch(JSON.stringify(cookie), /Thất Hùng|Đức Minh/);
 });
 
@@ -100,4 +106,108 @@ test("active paths keep label and pickup addresses separate", () => {
   assert.match(read("src/lib/spxLabelStorage.ts"), /spx_label_sender_address/);
   assert.match(read("src/app/settings/page.tsx"), /Địa chỉ in trên nhãn/);
   assert.match(read("src/components/modals/CarrierConfigModal.tsx"), /Địa chỉ kho\/lấy hàng SPX/);
+});
+
+
+test("cookie payload keeps legacy recipient address and uses new ids only for routing", () => {
+  const cases = [
+    {
+      input: {
+        ...input,
+        deliverState: "Hưng Yên",
+        deliverCity: "Huyện Yên Mỹ",
+        deliverDistrict: "Xã Trung Hưng",
+        deliverDetail: "Thôn Đạo Khê",
+      },
+      resolvedDeliver: {
+        addressId: "route-hung-yen",
+        state: "Tỉnh Hưng Yên",
+        stateLocationId: 6100016,
+        city: "Xã Yên Mỹ",
+        cityLocationId: 6101111,
+        detailAddress: "Thôn Đạo Khê, Xã Trung Hưng, Huyện Yên Mỹ, Hưng Yên",
+        displayAddress: {
+          state: "Hưng Yên",
+          city: "Huyện Yên Mỹ",
+          district: "Xã Trung Hưng",
+          detailAddress: "Thôn Đạo Khê, Xã Trung Hưng, Huyện Yên Mỹ, Hưng Yên",
+          addressVersion: 0,
+        },
+        phone: "84900000001",
+        addressUncertainTag: 0,
+      },
+      expected: {
+        state: "Hưng Yên",
+        city: "Huyện Yên Mỹ",
+        district: "Xã Trung Hưng",
+        detail: "Thôn Đạo Khê, Xã Trung Hưng, Huyện Yên Mỹ, Hưng Yên",
+      },
+      forbidden: /Cần Thơ|Cờ Đỏ|Xã Yên Mỹ/,
+    },
+    {
+      input: {
+        ...input,
+        deliverState: "Hậu Giang",
+        deliverCity: "Huyện Phụng Hiệp",
+        deliverDistrict: "Xã Long Thạnh",
+        deliverDetail: "Ấp Long Hòa A1",
+      },
+      resolvedDeliver: {
+        addressId: "route-can-tho",
+        state: "Thành phố Cần Thơ",
+        stateLocationId: 6100017,
+        city: "Xã Thạnh Hòa",
+        cityLocationId: 6100439,
+        detailAddress: "Ấp Long Hòa A1, Xã Long Thạnh, Huyện Phụng Hiệp, Hậu Giang",
+        displayAddress: {
+          state: "Hậu Giang",
+          city: "Huyện Phụng Hiệp",
+          district: "Xã Long Thạnh",
+          detailAddress: "Ấp Long Hòa A1, Xã Long Thạnh, Huyện Phụng Hiệp, Hậu Giang",
+          addressVersion: 0,
+        },
+        phone: "84900000001",
+        addressUncertainTag: 0,
+      },
+      expected: {
+        state: "Hậu Giang",
+        city: "Huyện Phụng Hiệp",
+        district: "Xã Long Thạnh",
+        detail: "Ấp Long Hòa A1, Xã Long Thạnh, Huyện Phụng Hiệp, Hậu Giang",
+      },
+      forbidden: /Cần Thơ|Thạnh Hòa|An Giang/,
+    },
+  ];
+  const resolvedSender = {
+    addressId: "route-sender",
+    state: "Thành phố Hải Phòng",
+    stateLocationId: 6100028,
+    city: "Xã Trần Phú",
+    cityLocationId: 6100445,
+    detailAddress: "An Thượng, Xã Nam Chính, Huyện Nam Sách, Hải Dương",
+    displayAddress: {
+      state: "Hải Dương",
+      city: "Huyện Nam Sách",
+      district: "Xã Nam Chính",
+      detailAddress: "An Thượng, Xã Nam Chính, Huyện Nam Sách, Hải Dương",
+      addressVersion: 0,
+    },
+    phone: "84900000002",
+    addressUncertainTag: 0,
+  };
+  for (const c of cases) {
+    const payload = buildWebCreatePayload(c.input, spxPickupSender, undefined, {
+      sender: resolvedSender,
+      deliver: c.resolvedDeliver,
+    });
+    assert.equal(payload.deliver_info.deliver_state, c.expected.state);
+    assert.equal(payload.deliver_info.deliver_city, c.expected.city);
+    assert.equal(payload.deliver_info.deliver_district, c.expected.district);
+    assert.equal(payload.deliver_info.deliver_detail_address, c.expected.detail);
+    assert.equal(payload.deliver_info.deliver_address_version, 0);
+    assert.equal(payload.deliver_info.deliver_state_location_id, c.resolvedDeliver.stateLocationId);
+    assert.equal(payload.deliver_info.deliver_city_location_id, c.resolvedDeliver.cityLocationId);
+    assert.equal(payload.deliver_info.deliver_address_id, c.resolvedDeliver.addressId);
+    assert.doesNotMatch(JSON.stringify(payload.deliver_info), c.forbidden);
+  }
 });

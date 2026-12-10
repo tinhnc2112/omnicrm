@@ -4,6 +4,10 @@
 // phai dung chung mot cach tach dia chi de khong lech nhau.
 import { parseVietnameseAddress } from "./vietnameseAddressParser";
 import { districtOfWard } from "./vietnamAddressGazetteer";
+import {
+  findNewWard,
+  newProvinceCodeFromDisplay,
+} from "./vietnamAddressGazetteerNew";
 
 export type CarrierMissingField = "phone" | "address" | "products";
 
@@ -42,6 +46,25 @@ export interface CarrierAddress {
 //   detail co the rong (deliverRaw bo qua phan rong).
 export function resolveCarrierAddress(order: any): CarrierAddress | null {
   const detailStructured = (order.detailAddress || "").trim();
+  // Địa chỉ mới 2 cấp có cấu trúc: tỉnh + xã/phường, không huyện. Giữ
+  // nguyên dạng này, không suy ngược thành huyện/xã cũ bằng parser cũ.
+  const newProvinceCode = order.province
+    ? newProvinceCodeFromDisplay(order.province)
+    : null;
+  if (
+    newProvinceCode &&
+    !order.district &&
+    order.ward &&
+    detailStructured &&
+    findNewWard(newProvinceCode, order.ward)
+  ) {
+    return {
+      state: order.province,
+      city: "",
+      district: order.ward,
+      detail: detailStructured,
+    };
+  }
   if (order.province && order.district && (detailStructured || order.ward)) {
     return {
       state: order.province,
