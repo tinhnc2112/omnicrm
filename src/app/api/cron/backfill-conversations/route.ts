@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
   try {
     const cursor = req.nextUrl.searchParams.get("cursor");
     const result = await backfillConversationsPage(cursor || null);
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json({ ok: !result.error, ...result });
   } catch (err) {
     console.error("[cron backfill-conversations] loi:", err);
     return NextResponse.json({ ok: false, error: "internal" }, { status: 500 });

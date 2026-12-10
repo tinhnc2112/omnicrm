@@ -483,6 +483,7 @@ async function resolveAvatarsForFreshConversations(
 // 0 = chua co moc (lan dau) -> server tra initial load 60 hoi thoai.
 // Chi tang sau moi poll thanh cong; poll loi thi giu moc cu de lan sau lay bu.
 let lastPollAtMs = 0;
+let lastPollId = "";
 
 
 // ---------- Helper dung chung (frontend) ----------
@@ -1183,7 +1184,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       // Lan dau (chua co moc) hoac sau Dong bo (forceFull) -> lay initial load.
       const useDelta = !options?.forceFull && lastPollAtMs > 0;
       const url = useDelta
-        ? `/api/facebook/conversations?poll=true&since=${lastPollAtMs}&limit=50`
+        ? `/api/facebook/conversations?poll=true&since=${lastPollAtMs}&sinceId=${encodeURIComponent(lastPollId)}&limit=50`
         : `/api/facebook/conversations?poll=true`;
       const res = await fetch(url);
       const result = await res.json();
@@ -1361,6 +1362,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         // initial rong giu moc cu de lan sau lay bu (lay lai full).
         if (!emptyInitial) {
           lastPollAtMs = serverTime;
+          lastPollId = typeof result.nextSinceId === "string" ? result.nextSinceId : "";
         }
       }
     } catch (e) {
@@ -1386,7 +1388,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         const r = await fetch(`/api/facebook/conversations?phase=${phase}${extra}`, { method: "POST" });
         return r.json();
       };
-      await postPhase("worker").catch(() => null);
+      const workerData = await postPhase("worker").catch(() => null);
       let convData: any = null;
       for (let chunk = 0; chunk < 60; chunk++) {
         convData = await postPhase("conversations", chunk === 0 ? "&reset=1" : "");
@@ -1400,12 +1402,26 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       const commentData = await postPhase("comments").catch(() => null);
       const reconcileData = await postPhase("reconcile").catch(() => null);
       const spxData = await postPhase("spx").catch(() => null);
+      const phaseWarnings = [
+        ...(Array.isArray(workerData?.syncWarnings) ? workerData.syncWarnings : []),
+        ...(Array.isArray(convData?.syncWarnings) ? convData.syncWarnings : []),
+        ...(Array.isArray(commentData?.syncWarnings) ? commentData.syncWarnings : []),
+        ...(Array.isArray(reconcileData?.syncWarnings) ? reconcileData.syncWarnings : []),
+        ...(Array.isArray(spxData?.syncWarnings) ? spxData.syncWarnings : []),
+      ];
       const data: any = {
         success: Boolean(convData?.success),
         error: convData?.error,
         count: convData?.conversationSync?.scanned,
-        syncComplete: convData?.syncComplete,
-        syncWarnings: convData?.syncWarnings,
+        // Chi bao du khi MOI phase du; phase loi/bi bo qua/chua du
+        // khong duoc nuot thanh thanh cong.
+        syncComplete:
+          convData?.syncComplete === true &&
+          workerData?.syncComplete === true &&
+          commentData?.syncComplete === true &&
+          reconcileData?.syncComplete === true &&
+          spxData?.syncComplete === true,
+        syncWarnings: phaseWarnings,
         spxTracking: spxData?.spxTracking,
         commentCount: commentData?.commentCount,
         newAdComments: commentData?.newAdComments,

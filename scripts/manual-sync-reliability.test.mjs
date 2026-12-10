@@ -15,7 +15,7 @@ test("manual sync skips unchanged conversations instead of merging all 60 sequen
 test("manual sync has a time budget and reports incomplete instead of silent success", () => {
   assert.match(store, /MANUAL_SYNC_TIME_BUDGET_MS/);
   assert.match(store, /fb_manual_sync_last_report/);
-  assert.match(route, /syncComplete: !conversationSync\.incomplete/);
+  assert.match(route, /const syncComplete = conversationSync\.done && !conversationSync\.incomplete/);
   assert.match(route, /Hội thoại chưa đồng bộ đủ/);
 });
 
@@ -27,7 +27,7 @@ test("manual sync is chunked, resumable and persists progress", () => {
   assert.match(store, /MANUAL_SYNC_CHUNK_BUDGET_MS = 40 \* 1000/);
   assert.match(store, /fb_manual_sync_progress/);
   assert.match(store, /syncManualConversationsChunk/);
-  assert.match(store, /saveManualSyncProgress\(prisma, progress\)/);
+  assert.match(store, /saveManualSyncProgress\(prisma, progress, lease\)/);
   assert.match(route, /phase === "conversations"/);
   assert.match(route, /phase === "comments"/);
   assert.match(route, /phase === "spx"/);

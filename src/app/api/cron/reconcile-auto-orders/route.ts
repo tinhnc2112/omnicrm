@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
   try {
     const workerPull = await pullWorkerMessages().catch((err) => {
       console.warn("[cron reconcile-auto-orders] keo D1 loi:", err);
-      return { pulled: 0, added: 0, skipped: true };
+      return { pulled: 0, added: 0, skipped: true, ok: false, incomplete: true, failed: 1, error: "worker_pull_failed" };
     });
 
     const conversationRounds = [];
@@ -64,7 +64,8 @@ export async function GET(req: NextRequest) {
       lastConversationSync.pages.every((page) => page.reachedWatermark && !page.error);
 
     const comments = await syncCommentsFromMeta(true);
-    const commentsCaughtUp = !comments.error && comments.pages.every((page) => !page.error);
+    const commentsCaughtUp =
+      !comments.error && !comments.incomplete && comments.pages.every((page) => !page.error);
     const reconcile = await reconcileMissingAutoOrders();
     const spxTracking = await refreshSpxTrackingIfDue().catch((err) => {
       console.warn("[cron reconcile-auto-orders] lam moi SPX loi:", err);
@@ -78,7 +79,12 @@ export async function GET(req: NextRequest) {
         lastError: String(err?.message || err),
       };
     });
-    const caughtUp = conversationsCaughtUp && commentsCaughtUp && !reconcile.scannedTruncated;
+    const caughtUp =
+      workerPull.ok &&
+      conversationsCaughtUp &&
+      commentsCaughtUp &&
+      !reconcile.scannedTruncated &&
+      !(reconcile as any).error;
 
     // Tom tat don hom nay theo gio Viet Nam (chi ma/gio/trang thai/nguon,
     // khong ten/SDT) de doi chieu nhanh va phat hien lech so don.

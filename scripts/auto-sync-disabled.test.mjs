@@ -20,12 +20,12 @@ test("poll route gates background sync but manual sync stays complete", () => {
   assert.match(route, /if \(AUTO_SYNC_ENABLED\) \{\s*after\(\(\) => pullWorkerMessages/);
   assert.match(route, /AUTO_SYNC_ENABLED && commentsStale/);
   assert.match(route, /AUTO_SYNC_ENABLED && reconcileStale/);
-  assert.match(route, /async function runManualSync/);
-  assert.match(route, /pullWorkerMessages\(\)/);
-  assert.match(route, /syncConversationsFromMetaDetailed\(limit\)/);
+  assert.doesNotMatch(route, /runManualSync/);
+  assert.match(route, /pullWorkerMessages\(\{ force: true \}\)/);
+  assert.match(route, /syncManualConversationsChunk/);
   assert.match(route, /syncCommentsFromMeta\(true\)/);
   assert.match(route, /reconcileMissingAutoOrders\(\)/);
-  assert.match(route, /runManualSync\(limit\)/);
+  assert.match(route, /Thiếu phase/);
   assert.match(route, /refreshSpxTrackingManual\(\)/);
   assert.match(route, /spxTracking,/);
 });

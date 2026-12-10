@@ -30,6 +30,17 @@ import {
 import { publicAdsStatus } from "./facebookAdsLogic.js";
 import { nextUnreadCount } from "./conversationUnreadLogic.js";
 import {
+  clampLimit,
+  deltaCursorDecision,
+  encodeLeaseValue,
+  isRawConversationMerged,
+  leaseIsHeld,
+  pageConversationIdentity,
+  parseLeaseValue,
+  pickPageConversation,
+  resolveProgressPage,
+} from "./syncReliabilityLogic.js";
+import {
   attachmentPlaceholder,
   graphAttachmentToMessageAttachment,
   normalizeMessageAttachments,
@@ -205,6 +216,8 @@ async function upsertConversationRow(prisma: any, conv: Conversation): Promise<v
 // ---------------------------------------------------------------------------
 export interface ConversationsDelta {
   serverTime: number;
+  hasMore?: boolean;
+  nextSinceId?: string;
   conversations: Conversation[];
   messages: Record<string, Message[]>;
   customers: Record<string, Customer>;
@@ -213,6 +226,8 @@ export interface ConversationsDelta {
 
 /** Initial load: 100 hoi thoai moi nhat + tin cua hoi thoai moi nhat. */
 export async function getInitialConversations(limit = 100): Promise<ConversationsDelta> {
+  const queryStartedAt = Date.now();
+  limit = clampLimit(limit, 100, 100);
   const prisma = getPrisma();
   // Chay song song 2 truy van hoi thoai (truoc day chay noi tiep, moi truy
   // van phai doi 1 ket noi trong pool Neon chi co 5 ket noi — luc pool
@@ -288,7 +303,7 @@ export async function getInitialConversations(limit = 100): Promise<Conversation
     messages[topId] = mergedRows.map((m: any) => toMessage(m));
   }
   return {
-    serverTime: Date.now(),
+    serverTime: queryStartedAt,
     conversations: convs.map((c: any) => toConversation(c)),
     messages,
     customers,
@@ -306,6 +321,7 @@ export async function getOlderConversations(
   limit = 60,
   beforeId = ""
 ): Promise<ConversationsDelta> {
+  limit = clampLimit(limit, 60, 100);
   const prisma = getPrisma();
   const before = new Date(beforeMs);
   const convs = await prisma.conversation.findMany({
@@ -337,76 +353,86 @@ export async function getOlderConversations(
   };
 }
 
-/** Delta poll: chi hoi thoai/tin doi sau moc `since` (ms epoch). */
+/** Delta poll: chi hoi thoai/tin doi sau moc `since` (ms epoch).
+ * Cursor kep (updatedAt, id): lo bi cat o `limit` thi serverTime dung
+ * o hoi thoai cuoi da tra + nextSinceId, khong nhay qua phan chua tra
+ * (ke ca nhieu hoi thoai trung updatedAt den mili-giay). */
 export async function getConversationsDelta(
   sinceMs: number,
-  limit = 50
+  limit = 50,
+  sinceId = ""
 ): Promise<ConversationsDelta> {
+  const queryStartedAt = Date.now();
+  limit = clampLimit(limit, 50, 50);
   const prisma = getPrisma();
   const since = new Date(sinceMs);
-  // Tin moi chi ve kho SAU khi poll truoc tra du lieu (pull Worker chay
-  // nen, khong doi): createdAt cua tin la GIO META GUI (event time), con
-  // moc `since` la gio server luc poll truoc. Tin gui luc T, gop vao kho
-  // luc M (M > T), poll truoc tra ve luc S (T < S < M) thi tin BI LOAI
-  // khoi delta mai mai (createdAt T < since S) du hoi thoai van hien
-  // (updatedAt M > S) — khung chat khong thay tin moi cho toi khi bam mo
-  // hoi thoai hoac Dong bo. Lay lui 15 phut de bat tin gop tre; frontend
-  // dedupe theo id nen tin cu tra lai khong hien trung.
+  // Tin moi chi ve kho SAU khi poll truoc tra du lieu: createdAt cua tin
+  // la GIO META GUI, moc `since` la gio server. Lay lui 15 phut de bat
+  // tin gop tre; frontend dedupe theo id.
   const DELTA_MSG_LOOKBACK_MS = 15 * 60 * 1000;
   const msgSince = new Date(sinceMs - DELTA_MSG_LOOKBACK_MS);
-  const convs = await prisma.conversation.findMany({
-    where: { updatedAt: { gt: since } },
+  const rows = await prisma.conversation.findMany({
+    where: sinceId
+      ? {
+          OR: [
+            { updatedAt: { gt: since } },
+            { updatedAt: since, id: { gt: sinceId } },
+          ],
+        }
+      : { updatedAt: { gt: since } },
     include: CONV_INCLUDE,
-    orderBy: { updatedAt: "asc" },
-    take: limit,
+    orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+    take: limit + 1,
   });
+  const decision = deltaCursorDecision(rows, limit, queryStartedAt);
+  const convs = decision.page;
   const customers: Record<string, Customer> = {};
   const messages: Record<string, Message[]> = {};
   for (const c of convs) {
     if (c.customer) customers[c.customer.id] = toCustomer(c.customer);
   }
-  // 1 truy van tin cho tat ca hoi thoai doi (truoc day 1 truy van cho MOI
-  // hoi thoai, chay noi tiep — toi da 50 lan doi ket noi pool moi lan
-  // poll 5s; pool Neon chi co 5 ket noi nen poll nao cung cham).
-  // Giu dung gioi han 100 tin/hoi thoai nhu cu (cat trong bo nho).
-  if (convs.length > 0) {
-    const rows = await prisma.message.findMany({
-      where: {
-        conversationId: { in: convs.map((c: any) => c.id) },
-        createdAt: { gt: msgSince },
-      },
-      orderBy: MSG_ORDER,
-      take: 500,
-    });
-    for (const m of rows as any[]) {
-      const list = messages[m.conversationId] || (messages[m.conversationId] = []);
-      if (list.length < 100) list.push(toMessage(m));
-    }
-    // Su kien van chuyen SPX co createdAt la moc SPX that, co the nam
-    // xa truoc cua so delta (backfill don da giao) nen truy van theo
-    // createdAt o tren se bo sot vinh vien. Lay rieng su kien he thong
-    // cua cac hoi thoai vua doi; client dedupe theo id xac dinh.
-    const systemRows = await prisma.message.findMany({
-      where: {
-        conversationId: { in: convs.map((c: any) => c.id) },
-        senderType: "SYSTEM",
-        id: { startsWith: "spx_event_" },
-      },
-      orderBy: MSG_ORDER,
-      take: 200,
-    });
-    for (const m of systemRows as any[]) {
-      const list = messages[m.conversationId] || (messages[m.conversationId] = []);
-      if (!list.some((x) => x.id === m.id)) list.push(toMessage(m));
-      list.sort(
-        (a, b) =>
-          new Date(a.createdAt || 0).getTime() -
-          new Date(b.createdAt || 0).getTime()
-      );
-    }
+  // Tin theo TUNG hoi thoai (100 tin moi nhat/hoi thoai): truy van
+  // chung take 500 se cat mat tin cua hoi thoai o cuoi lo ma cursor
+  // van tien qua. Chay theo cum 2 hoi thoai (4 truy van song song,
+  // pool Neon 5 ket noi). The SPX lay rieng nhu cu.
+  for (let i = 0; i < convs.length; i += 2) {
+    const batch = convs.slice(i, i + 2);
+    await Promise.all(
+      batch.map(async (c: any) => {
+        const [msgRows, systemRows] = await Promise.all([
+          prisma.message.findMany({
+            where: { conversationId: c.id, createdAt: { gt: msgSince } },
+            orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
+            take: 100,
+          }),
+          prisma.message.findMany({
+            where: {
+              conversationId: c.id,
+              senderType: "SYSTEM",
+              id: { startsWith: "spx_event_" },
+            },
+            orderBy: MSG_ORDER,
+            take: 200,
+          }),
+        ]);
+        const merged = [...msgRows.reverse()];
+        const seen = new Set(merged.map((m: any) => m.id));
+        for (const m of systemRows as any[]) {
+          if (!seen.has(m.id)) merged.push(m);
+        }
+        merged.sort(
+          (a: any, b: any) =>
+            new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+            Number(a.seq || 0) - Number(b.seq || 0)
+        );
+        if (merged.length) messages[c.id] = merged.map((m: any) => toMessage(m));
+      })
+    );
   }
   return {
-    serverTime: Date.now(),
+    serverTime: decision.serverTime,
+    hasMore: decision.hasMore,
+    nextSinceId: decision.nextSinceId,
     conversations: convs.map((c: any) => toConversation(c)),
     messages,
     customers,
@@ -419,6 +445,7 @@ export async function getConversationMessages(
   conversationId: string,
   limit = 100
 ): Promise<Message[]> {
+  limit = clampLimit(limit, 100, 100);
   const prisma = getPrisma();
   // Lay 100 tin MOI NHAT (lay desc roi dao lai asc de hien thi): lay asc
   // + take se tra 100 tin CU NHAT, hoi thoai dai (>100 tin) se thieu tin
@@ -507,7 +534,7 @@ export async function searchConversations(
     where: { OR: or },
     include: CONV_INCLUDE,
     orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
-    take: Math.min(100, Math.max(1, limit)),
+    take: clampLimit(limit, 50, 100),
   });
   const customers: Record<string, Customer> = {};
   for (const c of convs) {
@@ -536,14 +563,21 @@ async function findExistingConversation(
   prisma: any,
   pageConvId: string,
   legacyConvId: string,
-  customerId: string
+  customerId: string,
+  pageId = ""
 ): Promise<any | null> {
-  return prisma.conversation.findFirst({
-    where: {
-      OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }],
-    },
+  // Chi tim theo id hoi thoai cua dung Trang (+ legacy). KHONG tim
+  // theo customerId don le: cung khach co the noi chuyen voi nhieu
+  // Trang / co hoi thoai binh luan, chon bua 1 dong se gan tin vao
+  // sai Trang/channel.
+  const rows = await prisma.conversation.findMany({
+    where: { id: { in: [pageConvId, legacyConvId] } },
     include: CONV_INCLUDE,
   });
+  const identity = pageId
+    ? pageConversationIdentity(pageId, customerId.replace(/^fb_cust_/, ""))
+    : { pageConvId, legacyConvId, customerId, channelId: "" };
+  return pickPageConversation(rows, identity);
 }
 
 /**
@@ -631,6 +665,112 @@ async function applyPendingReadWatermark(
 }
 
 /**
+ * Dam bao Channel + Conversation ton tai TRUOC khi chen Message
+ * (khoa ngoai messages_conversationId_fkey), gan dung Trang/channel/
+ * customer cua su kien. Tra ve true neu hoi thoai moi duoc tao o day.
+ */
+async function ensureConversationRow(
+  prisma: any,
+  opts: {
+    conversationId: string;
+    channelId: string;
+    pageId: string;
+    pageName: string;
+    pageAvatar?: string;
+    pageAccessToken?: string;
+    customerId: string;
+    snippet?: string;
+    lastMessageAt?: Date;
+  }
+): Promise<boolean> {
+  await prisma.channel.upsert({
+    where: { id: opts.channelId },
+    create: {
+      id: opts.channelId,
+      type: "FACEBOOK_PAGE",
+      name: opts.pageName || "Fanpage Facebook",
+      externalId: opts.pageId,
+      avatar: opts.pageAvatar || "",
+      accessToken: opts.pageAccessToken || "",
+      isConnected: true,
+      isCombined: true,
+    },
+    update: {},
+  });
+  const existing = await prisma.conversation.findUnique({
+    where: { id: opts.conversationId },
+    select: { id: true, channelId: true, customerId: true },
+  });
+  if (existing) {
+    if (existing.channelId !== opts.channelId || existing.customerId !== opts.customerId) {
+      await prisma.conversation.update({
+        where: { id: opts.conversationId },
+        data: { channelId: opts.channelId, customerId: opts.customerId },
+      });
+    }
+    return false;
+  }
+  await prisma.conversation.upsert({
+    where: { id: opts.conversationId },
+    create: {
+      id: opts.conversationId,
+      channelId: opts.channelId,
+      customerId: opts.customerId,
+      assignedToName: "Sale Trực Tuyến",
+      status: "OPEN",
+      snippet: opts.snippet || "Hội thoại Facebook",
+      lastMessageAt: opts.lastMessageAt || new Date(),
+      unreadCount: 0,
+      hasPhone: false,
+      hasOrder: false,
+      isAiAgentActive: false,
+    },
+    update: {},
+  });
+  return true;
+}
+
+async function attachDefaultTags(prisma: any, conversationId: string, tagIds: string[]) {
+  const valid = await prisma.tag.findMany({
+    where: { id: { in: tagIds } },
+    select: { id: true },
+  }).catch(() => []);
+  for (const t of valid) {
+    await prisma.conversationTag.upsert({
+      where: { conversationId_tagId: { conversationId, tagId: t.id } },
+      create: { conversationId, tagId: t.id },
+      update: {},
+    });
+  }
+}
+
+/**
+ * Ghi nhan loi webhook ben vung (AppConfig) de doi chieu/retry thay vi
+ * chi log roi tra EVENT_RECEIVED gia. Khong chua noi dung tin/secret.
+ */
+export async function recordWebhookIngestError(detail: {
+  pageId?: string;
+  kind: string;
+  messageId?: string;
+  error: string;
+}): Promise<void> {
+  const prisma = getPrisma();
+  const key = "fb_webhook_last_error";
+  const value = JSON.stringify({
+    at: new Date().toISOString(),
+    pageId: detail.pageId || "",
+    kind: detail.kind,
+    messageId: detail.messageId || "",
+    error: String(detail.error || "").slice(0, 300),
+  });
+  await prisma.appConfig.upsert({
+    where: { key },
+    create: { key, value },
+    update: { value },
+  });
+}
+
+/**
  * Xu ly khi co tin nhan Webhook gui den tu Facebook
  */
 export async function handleIncomingWebhookMessage(event: {
@@ -645,15 +785,20 @@ export async function handleIncomingWebhookMessage(event: {
   const prisma = getPrisma();
   const config = await getFbWebhookConfig();
 
-  const pageConvId = `fb_conv_${event.pageId}_${event.senderPsid}`;
-  const legacyConvId = `fb_conv_${event.senderPsid}`;
-  const customerId = `fb_cust_${event.senderPsid}`;
+  const identity = pageConversationIdentity(event.pageId, event.senderPsid);
+  const { pageConvId, legacyConvId, customerId } = identity;
+  const pageCfg = (config.connectedPages || []).find((p) => p.pageId === event.pageId);
+  const pageAccessToken = pageCfg?.pageAccessToken || (config.pageId === event.pageId ? config.pageAccessToken : undefined);
+  const pageName = pageCfg?.pageName || (config.pageId === event.pageId ? config.pageName : undefined) || "Fanpage Facebook";
+  const pageAvatar = pageCfg?.pageAvatar || (config.pageId === event.pageId ? config.pageAvatar : undefined);
 
-  // Lightweight lookup: only the fields used below, no joins.
-  let existingConv = await prisma.conversation.findFirst({
-    where: { OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }] },
-    select: { id: true, unreadCount: true, staffReadAt: true, lastMessageAt: true },
+  // Chi tim hoi thoai cua dung Trang nay (id page/legacy), khong tim
+  // theo customerId don le (mo ho giua cac Trang/binh luan).
+  const convRows = await prisma.conversation.findMany({
+    where: { id: { in: [pageConvId, legacyConvId] } },
+    select: { id: true, channelId: true, customerId: true, unreadCount: true, staffReadAt: true, lastMessageAt: true },
   });
+  let existingConv = pickPageConversation(convRows, identity);
   let conversationId = existingConv ? existingConv.id : pageConvId;
   if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
     conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
@@ -681,9 +826,9 @@ export async function handleIncomingWebhookMessage(event: {
   if (!customer) {
     let customerName = `Khách Facebook (${event.senderPsid.slice(-4)})`;
     let customerAvatar = uiAvatar(customerName);
-    if (config.pageAccessToken) {
+    if (pageAccessToken) {
       try {
-        const profile = await metaClient.getUserProfile(event.senderPsid, config.pageAccessToken);
+        const profile = await metaClient.getUserProfile(event.senderPsid, pageAccessToken);
         if (profile?.name) {
           customerName = profile.name;
           customerAvatar = profile.profile_pic || uiAvatar(customerName);
@@ -742,6 +887,18 @@ export async function handleIncomingWebhookMessage(event: {
       ? attachmentPlaceholder(normalizedAttachments[0])
       : "Tin nhắn Facebook");
   const msgTime = new Date(event.timestamp || Date.now());
+  // Conversation (dung Page/channel/customer) phai ton tai TRUOC tin.
+  const createdConvHere = await ensureConversationRow(prisma, {
+    conversationId,
+    channelId: identity.channelId,
+    pageId: event.pageId,
+    pageName,
+    pageAvatar,
+    pageAccessToken,
+    customerId,
+    snippet: defaultText,
+    lastMessageAt: msgTime,
+  });
   const seq = await nextSeq(prisma, conversationId);
   const newMessage = await prisma.message.upsert({
     where: { id: event.messageId || `msg_${Date.now()}` },
@@ -763,14 +920,13 @@ export async function handleIncomingWebhookMessage(event: {
     update: {},
   });
 
-  // 3. Cap nhat hoac tao moi Hoi thoai (giu tag/assignedTo/hasOrder/lastReadAt cu).
+  // 3. Cap nhat Hoi thoai (da dam bao ton tai o tren; giu
+  // tag/assignedTo/hasOrder/lastReadAt cu).
   const tagIds = ["tag-1"];
   if (phones.length > 0) tagIds.push("tag-2");
   const isLatestMessage =
     !existingConv?.lastMessageAt || msgTime.getTime() >= existingConv.lastMessageAt.getTime();
   const convData: any = {
-    // Tin den muon (timestamp cu hon tin cuoi da biet) khong keo
-    // snippet/gio danh sach lui lai.
     ...(isLatestMessage
       ? {
           snippet: defaultText,
@@ -778,54 +934,19 @@ export async function handleIncomingWebhookMessage(event: {
           lastMessageSenderType: "CUSTOMER",
         }
       : {}),
-    unreadCount: nextUnreadCount({
-      existingUnreadCount: existingConv?.unreadCount || 0,
-      staffReadAt: existingConv?.staffReadAt,
-      previousLastMessageAt: existingConv?.lastMessageAt,
-      insertedCustomerMessageTimes: [msgTime],
-    }),
+    unreadCount: createdConvHere && !existingConv
+      ? 1
+      : nextUnreadCount({
+          existingUnreadCount: existingConv?.unreadCount || 0,
+          staffReadAt: existingConv?.staffReadAt,
+          previousLastMessageAt: existingConv?.lastMessageAt,
+          insertedCustomerMessageTimes: [msgTime],
+        }),
     hasPhone: Boolean(customer.phone),
   };
-  if (existingConv) {
-    await prisma.conversation.update({ where: { id: conversationId }, data: convData });
-  } else {
-    // Dam bao Channel ton tai (trang la co the chua co trong DB).
-    await prisma.channel.upsert({
-      where: { id: `fb_${event.pageId}` },
-      create: {
-        id: `fb_${event.pageId}`,
-        type: "FACEBOOK_PAGE",
-        name: config.pageName || "Fanpage Facebook",
-        externalId: event.pageId,
-        avatar: config.pageAvatar || "",
-        accessToken: config.pageAccessToken || "",
-        isConnected: true,
-        isCombined: true,
-      },
-      update: {},
-    });
-    await prisma.conversation.upsert({
-      where: { id: conversationId },
-      create: {
-        id: conversationId,
-        channelId: `fb_${event.pageId}`,
-        customerId,
-        assignedToName: "Sale Trực Tuyến",
-        status: "OPEN",
-        ...convData,
-        unreadCount: 1,
-        hasOrder: false,
-        isAiAgentActive: false,
-      },
-      update: {},
-    });
-    for (const tid of tagIds) {
-      await prisma.conversationTag.upsert({
-        where: { conversationId_tagId: { conversationId, tagId: tid } },
-        create: { conversationId, tagId: tid },
-        update: {},
-      });
-    }
+  await prisma.conversation.update({ where: { id: conversationId }, data: convData });
+  if (createdConvHere && !existingConv) {
+    await attachDefaultTags(prisma, conversationId, tagIds);
   }
 
   await applyPendingReadWatermark(
@@ -893,20 +1014,18 @@ export async function appendSentFacebookMessage(opts: {
   timestamp?: number;
 }) {
   const prisma = getPrisma();
-  const customerId = `fb_cust_${opts.recipientPsid}`;
-  const pageConvId = `fb_conv_${opts.pageId}_${opts.recipientPsid}`;
-  const legacyConvId = `fb_conv_${opts.recipientPsid}`;
+  const identity = pageConversationIdentity(opts.pageId, opts.recipientPsid);
+  const { customerId, pageConvId, legacyConvId } = identity;
 
-  // Lightweight lookup (id only): the send path does not need the
-  // customer/channel/tags join on every message.
-  let existingConv = await prisma.conversation.findFirst({
-    where: { OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }] },
-    select: { id: true },
+  const convRows = await prisma.conversation.findMany({
+    where: { id: { in: [pageConvId, legacyConvId] } },
+    select: { id: true, channelId: true, customerId: true },
   });
+  let existingConv = pickPageConversation(convRows, identity);
   let conversationId = existingConv ? existingConv.id : pageConvId;
   if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
     conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
-    existingConv = { id: conversationId };
+    existingConv = { ...existingConv, id: conversationId };
   }
 
   // Echo gui lai (webhook + Worker + dong bo Graph) khong duoc day
@@ -920,6 +1039,39 @@ export async function appendSentFacebookMessage(opts: {
   }
   const msgTime = new Date(opts.timestamp || Date.now());
   const normalizedAttachments = normalizeMessageAttachments(opts.attachments);
+  // Customer + Channel + Conversation (dung Trang) truoc Message:
+  // echo cua hoi thoai chua tung co trong kho truoc day chen tin vao
+  // conversationId khong ton tai (loi khoa ngoai / tin mo coi).
+  await prisma.customer.upsert({
+    where: { id: customerId },
+    create: {
+      id: customerId,
+      name: `Khách Facebook (${opts.recipientPsid.slice(-4)})`,
+      phone: null,
+      carrier: "Khác",
+      avatar: uiAvatar(`Khách Facebook (${opts.recipientPsid.slice(-4)})`),
+      fbUserPsid: opts.recipientPsid,
+      province: "",
+      district: "",
+      ward: "",
+      detailAddress: "",
+      fullAddress: null,
+      totalOrders: 0,
+      totalSpent: 0,
+      returnRate: 0,
+      isBlacklisted: false,
+    },
+    update: {},
+  });
+  await ensureConversationRow(prisma, {
+    conversationId,
+    channelId: identity.channelId,
+    pageId: opts.pageId,
+    pageName: opts.pageName,
+    customerId,
+    snippet: opts.text,
+    lastMessageAt: msgTime,
+  });
   const seq = await nextSeq(prisma, conversationId);
   const [saved] = await Promise.all([
     prisma.message.upsert({
@@ -940,17 +1092,15 @@ export async function appendSentFacebookMessage(opts: {
       },
       update: {},
     }),
-    existingConv
-      ? prisma.conversation.update({
-          where: { id: conversationId },
-          data: {
-            snippet: opts.text,
-            lastMessageAt: msgTime,
-            lastAgentMessageAt: new Date(opts.timestamp || Date.now()),
-            lastMessageSenderType: "AGENT",
-          },
-        })
-      : Promise.resolve(null),
+    prisma.conversation.update({
+      where: { id: conversationId },
+      data: {
+        snippet: opts.text,
+        lastMessageAt: msgTime,
+        lastAgentMessageAt: new Date(opts.timestamp || Date.now()),
+        lastMessageSenderType: "AGENT",
+      },
+    }),
   ]);
 
   return { conversationId, messageId: saved.id };
@@ -970,7 +1120,7 @@ export async function markConversationRead(opts: {
   const customerId = `fb_cust_${opts.readerPsid}`;
   const pageConvId = `fb_conv_${opts.pageId}_${opts.readerPsid}`;
   const legacyConvId = `fb_conv_${opts.readerPsid}`;
-  const conv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId);
+  const conv = await findExistingConversation(prisma, pageConvId, legacyConvId, customerId, opts.pageId);
   if (!conv) {
     // Read event co the den truoc khi Graph dong bo tao hoi thoai. Luu
     // watermark cho thay vi bo mat; handleIncoming/merge Graph se ap lai.
@@ -1056,19 +1206,20 @@ async function mergeRawConversation(
   const customerPart = participants.find((p: any) => p.id !== page.pageId) || participants[0];
 
   const customerPsid = customerPart ? customerPart.id : raw.id;
-  const legacyConvId = `fb_conv_${customerPsid}`;
-  const pageConvId = `fb_conv_${page.pageId}_${customerPsid}`;
-  const customerId = `fb_cust_${customerPsid}`;
+  const identity = pageConversationIdentity(page.pageId, customerPsid);
+  const { legacyConvId, pageConvId, customerId } = identity;
 
   // Phai doc trang thai da doc/chua doc that cua hoi thoai. Truoc day chi
   // select id nen snippet/unreadCount/updatedAt deu undefined, phep so
   // "tin moi" luon dung va unread bi ghi de bang raw.unread_count cua
   // Facebook — doc trong OmniCRM khong danh dau da doc tren Facebook nen
   // dong bo lai la hoi thoai thanh chua doc.
-  let existingConv = await prisma.conversation.findFirst({
-    where: { OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }] },
+  const convRows = await prisma.conversation.findMany({
+    where: { id: { in: [pageConvId, legacyConvId] } },
     select: {
       id: true,
+      channelId: true,
+      customerId: true,
       snippet: true,
       unreadCount: true,
       staffReadAt: true,
@@ -1079,6 +1230,7 @@ async function mergeRawConversation(
       lastAgentMessageAt: true,
     },
   });
+  let existingConv = pickPageConversation(convRows, identity);
   let conversationId = existingConv ? existingConv.id : pageConvId;
   if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
     conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
@@ -1168,6 +1320,18 @@ async function mergeRawConversation(
       update: {},
     });
     createdConvHere = true;
+  } else if (
+    existingConv.channelId !== identity.channelId ||
+    existingConv.customerId !== customerId
+  ) {
+    await ensureConversationRow(prisma, {
+      conversationId,
+      channelId: identity.channelId,
+      pageId: page.pageId,
+      pageName: page.pageName,
+      pageAccessToken: page.pageAccessToken,
+      customerId,
+    });
   }
 
   // Xu ly cac tin nhan ben trong cuoc hoi thoai
@@ -1453,14 +1617,7 @@ async function mergeRawConversation(
   ).catch(() => {});
   // Tag chi gan khi tao moi (khong doi tag cua hoi thoai da co).
   if (!existingConv) {
-    const tagIds = hasPhone ? ["tag-1", "tag-2"] : ["tag-1"];
-    for (const tid of tagIds) {
-      await prisma.conversationTag.upsert({
-        where: { conversationId_tagId: { conversationId, tagId: tid } },
-        create: { conversationId, tagId: tid },
-        update: {},
-      });
-    }
+    await attachDefaultTags(prisma, conversationId, hasPhone ? ["tag-1", "tag-2"] : ["tag-1"]);
   }
 }
 
@@ -1551,40 +1708,68 @@ async function setPollWatermark(prisma: any, pageId: string, ms: number): Promis
 const SYNC_LEASE_KEY = "fb_sync_lease_until";
 const SYNC_LEASE_TTL_MS = 3 * 60 * 1000;
 
+export interface SyncLease {
+  owner: string;
+  fence: number;
+  value: string;
+}
+
 /**
- * Claim lease DB cho 1 luot fastSync (06/12 — vu inbox load cham):
- * frontend poll 5s/lan, moc fb_last_synced_at chi cap nhat KHI chay xong
- * nen trong ~40s chay, moi poll deu thay "cu" va dang ky them 1 fastSync;
- * guard pollFlight chi chan trong 1 instance Vercel, con cac instance
- * khac nhau cung chay song song, doi het 5 ket noi pool Neon + loi P2002
- * (2 luot cung upsert 1 khach/tin). Lease 3 phut: chi 1 luot chay tai 1
- * thoi diem tren toan bo instance; het han thi luot sau duoc chay lai.
- * Tra false neu lease dang co hieu luc (co luot khac dang chay).
+ * Claim lease DB co owner + fencing token: gia tri luu JSON
+ * {owner, until, fence}. Chiem lease bang CAS tren gia tri cu chinh
+ * xac (updateMany where value = old) nen 2 instance khong cung thang;
+ * fence tang moi lan doi chu de luot cu (het han bi chiem) khong ghi
+ * de tien trinh/watermark cua luot moi. Loi DB khi claim = fail
+ * closed (tra null), khong cho chay tiep nhu truoc. Giai phong chi
+ * xoa dung gia tri cua minh, khong xoa lease cua luot khac.
  */
-async function claimSyncLease(prisma: any): Promise<boolean> {
-  const untilIso = new Date(Date.now() + SYNC_LEASE_TTL_MS).toISOString();
+async function claimSyncLease(prisma: any): Promise<SyncLease | null> {
+  const owner = `sync-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const until = Date.now() + SYNC_LEASE_TTL_MS;
   try {
-    // Tao moi neu chua co dong (chi thang khi chua co — 2 luot cung tao
-    // thi 1 thang, 1 loi unique roi roi xuong buoc cap nhat co dieu kien).
-    await prisma.appConfig.create({ data: { key: SYNC_LEASE_KEY, value: untilIso } });
-    return true;
-  } catch {
-    // Da co dong: chi chiem khi lease cu da het han (so chuoi ISO cung
-    // dinh dang nen so sanh tu dien dung).
-    try {
-      const updated = await prisma.appConfig.updateMany({
-        where: { key: SYNC_LEASE_KEY, value: { lt: new Date().toISOString() } },
-        data: { value: untilIso },
-      });
-      return updated.count > 0;
-    } catch {
-      return true; // Loi DB khi claim: cho chay tiep de khong ket cung.
+    const row = await prisma.appConfig.findUnique({ where: { key: SYNC_LEASE_KEY } });
+    if (!row) {
+      const value = encodeLeaseValue({ owner, until, fence: 1 });
+      try {
+        await prisma.appConfig.create({ data: { key: SYNC_LEASE_KEY, value } });
+        return { owner, fence: 1, value };
+      } catch {
+        return null; // luot khac vua tao truoc
+      }
     }
+    const current = parseLeaseValue(row.value);
+    if (leaseIsHeld(current, Date.now())) return null;
+    const fence = (current?.fence || 0) + 1;
+    const value = encodeLeaseValue({ owner, until, fence });
+    const updated = await prisma.appConfig.updateMany({
+      where: { key: SYNC_LEASE_KEY, value: row.value },
+      data: { value },
+    });
+    return updated.count > 0 ? { owner, fence, value } : null;
+  } catch {
+    return null;
   }
 }
 
-async function releaseSyncLease(prisma: any): Promise<void> {
-  await prisma.appConfig.deleteMany({ where: { key: SYNC_LEASE_KEY } });
+async function leaseStillHeld(prisma: any, lease: SyncLease | null): Promise<boolean> {
+  if (!lease) return false;
+  try {
+    const row = await prisma.appConfig.findUnique({ where: { key: SYNC_LEASE_KEY } });
+    const current = parseLeaseValue(row?.value);
+    return Boolean(
+      current && current.owner === lease.owner && current.fence === lease.fence &&
+      leaseIsHeld(current, Date.now())
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function releaseSyncLease(prisma: any, lease: SyncLease | null): Promise<void> {
+  if (!lease) return;
+  await prisma.appConfig.deleteMany({
+    where: { key: SYNC_LEASE_KEY, value: lease.value },
+  });
 }
 
 export interface FastSyncPageResult {
@@ -1628,10 +1813,11 @@ async function setSyncState(prisma: any, key: string, value: string): Promise<vo
 export async function fastSyncLatestConversationsDetailed(
   maxPerPage = 200
 ): Promise<FastSyncResult> {
+  maxPerPage = clampLimit(maxPerPage, 200, 200);
   if (pollFlight.isInFlight()) return pollFlight.current()!;
   // Lease co duoc giu boi luot chay nay khong (de finally biet co can
   // giai phong khong). Khai o ngoai IIFE vi finally o ngoai can doc.
-  let leaseHeld = false;
+  let lease: SyncLease | null = null;
   const promise = (async (): Promise<FastSyncResult> => {
     const startedAt = Date.now();
     const prisma = getPrisma();
@@ -1644,9 +1830,9 @@ export async function fastSyncLatestConversationsDetailed(
     };
     // Claim lease (xem claimSyncLease): khong claim duoc thi co luot
     // khac dang chay — bo qua ngay, khong dang ky them viec.
-    leaseHeld = await claimSyncLease(prisma);
-    result.leaseHeld = leaseHeld;
-    if (!leaseHeld) {
+    lease = await claimSyncLease(prisma);
+    result.leaseHeld = Boolean(lease);
+    if (!lease) {
       result.finishedAt = new Date().toISOString();
       return result;
     }
@@ -1774,6 +1960,11 @@ export async function fastSyncLatestConversationsDetailed(
         // loi lay trang) thi GIU NGUYEN moc cu — lan sau quet lai tu
         // moc cu va se gap lai hoi thoai chua xu ly.
         if (reachedWatermark && newestSeen !== null) {
+          // Fencing: lease da bi luot khac chiem thi khong tien moc.
+          if (!(await leaseStillHeld(prisma, lease))) {
+            pageResult.error = "lease-lost";
+            continue;
+          }
           await setPollWatermark(prisma, page.pageId, newestSeen);
           pageResult.watermarkAfter = new Date(newestSeen).toISOString();
         } else if (!reachedWatermark) {
@@ -1815,13 +2006,13 @@ export async function fastSyncLatestConversationsDetailed(
     return result;
   })().finally(async () => {
     pollFlight.clear();
-    if (!leaseHeld) return;
+    if (!lease) return;
     const prisma = getPrisma();
     // Giai phong lease + cap nhat moc KE CA khi chay loi/do giua chung:
     // truoc day loi se bo qua cap nhat moc nen moi poll 5s sau lai dang
     // ky them 1 fastSync (stampede). Watermark rieng van giu moc cu khi
     // dung som nen khong sot tin (fix 06/12).
-    await releaseSyncLease(prisma).catch(() => {});
+    await releaseSyncLease(prisma, lease).catch(() => {});
     await prisma.appConfig
       .upsert({
         where: { key: "fb_last_synced_at" },
@@ -1877,6 +2068,7 @@ export async function syncConversationsFromMetaDetailed(
 async function syncConversationsFromMetaDetailedInner(
   maxConversationsPerSource = 100
 ): Promise<ManualConversationSyncResult> {
+  maxConversationsPerSource = clampLimit(maxConversationsPerSource, 100, 100);
   const startedAtMs = Date.now();
   const result: ManualConversationSyncResult = {
     scanned: 0,
@@ -2041,6 +2233,9 @@ interface ManualSyncProgress {
   startedAt: string;
   updatedAt: string;
   pageIdx: number;
+  // Cursor `after` chi co nghia voi dung Trang nay; danh sach Trang
+  // doi thu tu giua cac lo thi phai doi chieu pageId, khong dung index.
+  pageId?: string | null;
   after: string | null;
   scannedThisPage: number;
   pageScannedCounted: boolean;
@@ -2070,9 +2265,17 @@ async function loadManualSyncProgress(prisma: any): Promise<ManualSyncProgress |
   }
 }
 
-async function saveManualSyncProgress(prisma: any, progress: ManualSyncProgress): Promise<void> {
+async function saveManualSyncProgress(
+  prisma: any,
+  progress: ManualSyncProgress,
+  lease?: SyncLease | null
+): Promise<void> {
+  // Fencing: luot da mat lease khong duoc ghi de tien trinh cua luot moi.
+  if (lease && !(await leaseStillHeld(prisma, lease))) {
+    throw new Error("sync-lease-lost");
+  }
   progress.updatedAt = new Date().toISOString();
-  await setSyncState(prisma, MANUAL_SYNC_PROGRESS_KEY, JSON.stringify(progress)).catch(() => {});
+  await setSyncState(prisma, MANUAL_SYNC_PROGRESS_KEY, JSON.stringify(progress));
 }
 
 function newManualSyncProgress(): ManualSyncProgress {
@@ -2082,6 +2285,7 @@ function newManualSyncProgress(): ManualSyncProgress {
     startedAt: now,
     updatedAt: now,
     pageIdx: 0,
+    pageId: null,
     after: null,
     scannedThisPage: 0,
     pageScannedCounted: false,
@@ -2128,8 +2332,8 @@ export async function syncManualConversationsChunk(
   // Lease DB: chi 1 lo chay tai 1 thoi diem tren moi instance. Lo
   // khac dang chay thi bao busy de giao dien cho roi goi tiep, khong
   // chay chong len nhau (pool Neon chi 5 ket noi).
-  const leaseHeld = await claimSyncLease(prisma);
-  if (!leaseHeld) return toResult(false, -1, true);
+  const lease = await claimSyncLease(prisma);
+  if (!lease) return toResult(false, -1, true);
   try {
     const config = await getFbWebhookConfig();
     const allPages = (config.connectedPages || []).filter(
@@ -2149,11 +2353,20 @@ export async function syncManualConversationsChunk(
               },
             ]
           : [];
+    if (pagesToSync.length > 0) {
+      const resolved = resolveProgressPage(progress, pagesToSync.map((x) => x.pageId));
+      if (resolved.action === "reset") {
+        progress = newManualSyncProgress();
+      } else {
+        progress.pageIdx = resolved.pageIdx;
+      }
+      progress.pageId = pagesToSync[progress.pageIdx]?.pageId || null;
+    }
     if (pagesToSync.length === 0) {
       progress.done = true;
       progress.failed++;
       progress.errors.push("no-connected-page");
-      await saveManualSyncProgress(prisma, progress);
+      await saveManualSyncProgress(prisma, progress, lease);
       return toResult(true, 0);
     }
 
@@ -2161,11 +2374,12 @@ export async function syncManualConversationsChunk(
       const page = pagesToSync[progress.pageIdx];
       if (progress.scannedThisPage >= MANUAL_SYNC_MAX_PER_PAGE) {
         progress.pageIdx++;
+        progress.pageId = pagesToSync[progress.pageIdx]?.pageId || null;
         progress.after = null;
         progress.scannedThisPage = 0;
         progress.pageScannedCounted = false;
         progress.pageSkippedCounted = false;
-        await saveManualSyncProgress(prisma, progress);
+        await saveManualSyncProgress(prisma, progress, lease);
         continue;
       }
       let pageRes: { conversations: any[]; nextAfter: string | null };
@@ -2181,7 +2395,7 @@ export async function syncManualConversationsChunk(
         // dung trang nay, bao chua xong thay vi bo qua Trang.
         progress.failed++;
         progress.errors.push(String(e?.message || e || "graph-error").slice(0, 200));
-        await saveManualSyncProgress(prisma, progress);
+        await saveManualSyncProgress(prisma, progress, lease);
         return toResult(false, -1);
       }
       const { conversations, nextAfter } = pageRes;
@@ -2191,11 +2405,12 @@ export async function syncManualConversationsChunk(
       }
       if (conversations.length === 0) {
         progress.pageIdx++;
+        progress.pageId = pagesToSync[progress.pageIdx]?.pageId || null;
         progress.after = null;
         progress.scannedThisPage = 0;
         progress.pageScannedCounted = false;
         progress.pageSkippedCounted = false;
-        await saveManualSyncProgress(prisma, progress);
+        await saveManualSyncProgress(prisma, progress, lease);
         continue;
       }
       const alreadyMerged = await getAlreadyMergedRawConversations(prisma, page, conversations);
@@ -2219,7 +2434,7 @@ export async function syncManualConversationsChunk(
       let remaining = changed.length;
       for (const raw of changed) {
         if (Date.now() - chunkStartedAt > MANUAL_SYNC_CHUNK_BUDGET_MS) {
-          await saveManualSyncProgress(prisma, progress);
+          await saveManualSyncProgress(prisma, progress, lease);
           return toResult(false, remaining);
         }
         const participants = raw.participants?.data || [];
@@ -2237,7 +2452,7 @@ export async function syncManualConversationsChunk(
         remaining--;
         // Luu tien trinh sau TUNG hoi thoai: request chet giua chung
         // cung khong mat so lieu, lan sau tiep tuc dung trang nay.
-        await saveManualSyncProgress(prisma, progress);
+        await saveManualSyncProgress(prisma, progress, lease);
       }
       // Trang Graph nay xong: tien cursor.
       progress.scannedThisPage += conversations.length;
@@ -2246,22 +2461,23 @@ export async function syncManualConversationsChunk(
       progress.pageSkippedCounted = false;
       if (!nextAfter || progress.scannedThisPage >= MANUAL_SYNC_MAX_PER_PAGE) {
         progress.pageIdx++;
+        progress.pageId = pagesToSync[progress.pageIdx]?.pageId || null;
         progress.after = null;
         progress.scannedThisPage = 0;
       }
-      await saveManualSyncProgress(prisma, progress);
+      await saveManualSyncProgress(prisma, progress, lease);
       // Het ngan sach lo sau 1 trang Graph: tra ve de giao dien goi
       // lo tiep theo bang request moi, khong keo dai request nay.
       if (Date.now() - chunkStartedAt > MANUAL_SYNC_CHUNK_BUDGET_MS / 2) {
         const done = progress.pageIdx >= pagesToSync.length;
         if (done) progress.done = true;
-        await saveManualSyncProgress(prisma, progress);
+        await saveManualSyncProgress(prisma, progress, lease);
         return toResult(done, 0);
       }
     }
 
     progress.done = true;
-    await saveManualSyncProgress(prisma, progress);
+    await saveManualSyncProgress(prisma, progress, lease);
     const result = toResult(true, 0);
     await prisma.appConfig.upsert({
       where: { key: "fb_last_synced_at" },
@@ -2279,7 +2495,7 @@ export async function syncManualConversationsChunk(
     }
     return result;
   } finally {
-    await releaseSyncLease(prisma).catch(() => {});
+    await releaseSyncLease(prisma, lease).catch(() => {});
   }
 }
 
@@ -2301,6 +2517,8 @@ export async function syncManualConversationsChunk(
 
 export interface BackfillConversationsResult {
   done: boolean;
+  incomplete: boolean;
+  error?: string;
   nextCursor: string | null;
   processedConversations: number;
   skippedConversations: number;
@@ -2368,42 +2586,43 @@ async function getAlreadyMergedRawConversations(
       const participants = raw.participants?.data || [];
       const customerPart = participants.find((p: any) => p.id !== page.pageId) || participants[0];
       const customerPsid = customerPart ? customerPart.id : raw.id;
+      const identity = pageConversationIdentity(page.pageId, customerPsid);
       return {
         raw,
-        convIds: [
-          `fb_conv_${page.pageId}_${customerPsid}`,
-          `fb_conv_${customerPsid}`,
-        ],
+        identity,
+        convIds: [identity.pageConvId, identity.legacyConvId],
         rawTime: raw.updated_time ? new Date(raw.updated_time).getTime() : 0,
-        rawMsgCount: (raw.messages?.data || []).length,
+        rawMessageIds: (raw.messages?.data || []).map((m: any) => m.id).filter(Boolean),
       };
     });
     const convIds = [...new Set(candidates.flatMap((c) => c.convIds))];
+    const allRawIds = [...new Set(candidates.flatMap((c) => c.rawMessageIds))];
     if (convIds.length === 0) return merged;
-    const [convRows, countRows] = await Promise.all([
+    const [convRows, messageRows] = await Promise.all([
       prisma.conversation.findMany({
         where: { id: { in: convIds } },
-        select: { id: true, lastMessageAt: true },
+        select: { id: true, channelId: true, customerId: true, lastMessageAt: true },
       }),
-      prisma.message.groupBy({
-        by: ["conversationId"],
-        where: { conversationId: { in: convIds } },
-        _count: { id: true },
-      }),
+      // Kiem tra thieu theo tung message ID trong dung hoi thoai,
+      // khong dem tong so tin (tong bang nhau van co the thieu ID,
+      // vd tin he thong SPX lam phinh so dem).
+      allRawIds.length
+        ? prisma.message.findMany({
+            where: { id: { in: allRawIds } },
+            select: { id: true, conversationId: true },
+          })
+        : Promise.resolve([]),
     ]);
-    const convById = new Map<string, { id: string; lastMessageAt: Date | null }>(convRows.map((c: any) => [c.id, c]));
-    const countByConvId = new Map(
-      countRows.map((r: any) => [r.conversationId, r._count?.id || 0])
-    );
     for (const candidate of candidates) {
-      const done = candidate.convIds.some((convId) => {
-        const conv = convById.get(convId);
-        if (!conv || !candidate.rawTime) return false;
-        const dbTime = conv.lastMessageAt ? new Date(conv.lastMessageAt).getTime() : 0;
-        return (
-          dbTime === candidate.rawTime &&
-          (countByConvId.get(convId) || 0) >= candidate.rawMsgCount
-        );
+      const conv = pickPageConversation(convRows, candidate.identity);
+      if (!conv) continue;
+      const dbTime = conv.lastMessageAt ? new Date(conv.lastMessageAt).getTime() : 0;
+      const done = isRawConversationMerged({
+        rawTime: candidate.rawTime,
+        dbTime,
+        rawMessageIds: candidate.rawMessageIds,
+        existingRows: messageRows,
+        allowedConversationIds: candidate.convIds,
       });
       if (done) merged.add(candidate.raw);
     }
@@ -2412,45 +2631,6 @@ async function getAlreadyMergedRawConversations(
     return new Set();
   }
   return merged;
-}
-
-async function isConversationAlreadyMerged(
-  prisma: any,
-  page: { pageId: string },
-  raw: any
-): Promise<boolean> {
-  try {
-    const participants = raw.participants?.data || [];
-    const customerPart = participants.find((p: any) => p.id !== page.pageId) || participants[0];
-    const customerPsid = customerPart ? customerPart.id : raw.id;
-    const pageConvId = `fb_conv_${page.pageId}_${customerPsid}`;
-    const legacyConvId = `fb_conv_${customerPsid}`;
-    const rawTime = raw.updated_time ? new Date(raw.updated_time).getTime() : 0;
-    const rawMsgCount = (raw.messages?.data || []).length;
-    for (const convId of [pageConvId, legacyConvId]) {
-      const conv = await prisma.conversation.findUnique({
-        where: { id: convId },
-        select: { lastMessageAt: true },
-      });
-      if (!conv) continue;
-      const dbTime = conv.lastMessageAt ? new Date(conv.lastMessageAt).getTime() : 0;
-      if (rawTime && dbTime === rawTime) {
-        const dbMsgCount = await prisma.message.count({ where: { conversationId: convId } });
-        if (dbMsgCount >= rawMsgCount) {
-          // Placeholder template (vd SPX Meta khong tra noi dung) khong
-          // duoc chan skip: neu chan, hoi thoai do bi merge lai mai va
-          // watermark khong bao gio toi moc cu (07/12 dung o 06/12).
-          // Trang thai SPX da hien bang the he thong rieng trong timeline.
-          return true;
-        }
-      }
-      // Tim thay hoi thoai nhung chua cap nhat -> can merge day du.
-      return false;
-    }
-    return false;
-  } catch {
-    return false;
-  }
 }
 
 export async function backfillConversationsPage(
@@ -2480,6 +2660,7 @@ export async function backfillConversationsPage(
 
   const result: BackfillConversationsResult = {
     done: true,
+    incomplete: false,
     nextCursor: null,
     processedConversations: 0,
     skippedConversations: 0,
@@ -2488,7 +2669,9 @@ export async function backfillConversationsPage(
     debug: { cutoffISO: cutoff.toISOString(), pages: [] },
   };
 
-  if (pagesToSync.length === 0) return result;
+  if (pagesToSync.length === 0) {
+    return { ...result, done: false, incomplete: true, error: "no-connected-page" };
+  }
 
   const cursors = decodeBackfillCursor(cursor);
   // Chi giu Trang chua xong; Trang xong se khong co trong map nay.
@@ -2590,6 +2773,7 @@ export async function backfillConversationsPage(
 
   result.nextCursor = encodeBackfillCursor(remaining);
   result.done = result.nextCursor === null;
+  result.incomplete = !result.done;
   return result;
 }
 
@@ -2659,6 +2843,7 @@ export interface CommentsSyncResult {
   adPosts: number;
   ads: AdsSyncSummary;
   skippedCooldown?: boolean;
+  incomplete: boolean;
   pages: CommentsSyncPageResult[];
   error?: string;
   warnings: string[];
@@ -3207,6 +3392,7 @@ export async function syncCommentsFromMeta(
       errors: [],
     };
     const emptyResult = (error?: string): CommentsSyncResult => ({
+      incomplete: Boolean(error),
       threads: 0,
       comments: 0,
       newAdComments: 0,
@@ -3222,7 +3408,7 @@ export async function syncCommentsFromMeta(
       if (lastRow?.value) {
         const lastMs = new Date(lastRow.value).getTime();
         if (!Number.isNaN(lastMs) && Date.now() - lastMs < COMMENTS_SYNC_COOLDOWN_MS) {
-          return { ...emptyResult(), skippedCooldown: true };
+          return { ...emptyResult(), skippedCooldown: true, incomplete: true };
         }
       }
     }
@@ -3477,11 +3663,19 @@ export async function syncCommentsFromMeta(
         }
       }
 
-      await prisma.appConfig.upsert({
-        where: { key: "fb_comments_last_synced_at" },
-        create: { key: "fb_comments_last_synced_at", value: new Date().toISOString() },
-        update: { value: new Date().toISOString() },
-      });
+      // Moc fb_comments_last_synced_at chi tien khi luot nay that su
+      // du: loi/cat ngan/pending chua xong thi giu moc cu de luot sau
+      // thu lai, khong khoa cooldown 10 phut sau 1 luot loi.
+      const pageErrorsEarly = pageResults.flatMap((x) => x.errors);
+      const completeEarly =
+        pageErrorsEarly.length === 0 && warnings.length === 0 && adsSummary.errors.length === 0;
+      if (completeEarly) {
+        await prisma.appConfig.upsert({
+          where: { key: "fb_comments_last_synced_at" },
+          create: { key: "fb_comments_last_synced_at", value: new Date().toISOString() },
+          update: { value: new Date().toISOString() },
+        });
+      }
       // Feed markers are removed only for events actually ingested;
       // undiscovered/failed posts remain retryable on next manual sync.
       await saveAdsLastSyncStatus({
@@ -3494,11 +3688,12 @@ export async function syncCommentsFromMeta(
         errors: adsSummary.errors.slice(0, 20),
       });
       const pageErrors = pageResults.flatMap((x) => x.errors);
-      if (pageErrors.length === 0) {
+      const allErrors = [...pageErrors, ...warnings, ...adsSummary.errors];
+      if (allErrors.length === 0) {
         await setSyncState(prisma, "fb_comments_last_success_at", new Date().toISOString());
         await setSyncState(prisma, "fb_comments_last_error", "");
       } else {
-        syncError = pageErrors.slice(0, 10).join(" | ");
+        syncError = [...new Set(allErrors)].slice(0, 10).join(" | ");
         await setSyncState(prisma, "fb_comments_last_error", syncError);
       }
     } catch (err: any) {
@@ -3507,6 +3702,7 @@ export async function syncCommentsFromMeta(
       console.error("Lỗi syncCommentsFromMeta:", syncError);
     }
     return {
+      incomplete: Boolean(syncError) || warnings.length > 0 || adsSummary.errors.length > 0,
       threads,
       comments,
       newAdComments: adsSummary.newComments,

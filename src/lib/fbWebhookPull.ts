@@ -4,12 +4,14 @@ import {
   handleIncomingWebhookMessage,
   markConversationRead,
   ingestFeedCommentEvents,
+  recordWebhookIngestError,
 } from "./realConversationsStore";
 import { getPrisma } from "./prisma";
 import {
   attachmentPlaceholder,
   webhookAttachmentToMessageAttachment,
 } from "./messageAttachments";
+import { advanceContiguousWatermark } from "./syncReliabilityLogic.js";
 import type { MessageAttachment } from "@/types";
 
 const WORKER_URL_DEFAULT = "https://giavikinhmon-fb-webhook.tinhnc1.workers.dev";
@@ -30,6 +32,12 @@ export interface PullResult {
   pulled: number;
   added: number;
   skipped: boolean;
+  ok: boolean;
+  incomplete: boolean;
+  failed: number;
+  error?: string;
+  watermarkBefore?: number;
+  watermarkAfter?: number;
 }
 
 let inFlight: Promise<PullResult> | null = null;
@@ -40,20 +48,35 @@ export async function isWorkerPullConfigured(): Promise<boolean> {
   return Boolean((cfg.fbWorkerUrl || WORKER_URL_DEFAULT) && cfg.fbWorkerPullSecret);
 }
 
+function pullFailure(error: string, extra: Partial<PullResult> = {}): PullResult {
+  return {
+    pulled: 0,
+    added: 0,
+    skipped: true,
+    ok: false,
+    incomplete: true,
+    failed: 1,
+    error,
+    ...extra,
+  };
+}
+
 /**
  * Keo tin moi tu Worker webhook (Cloudflare) ve roi hop nhat vao Neon.
- * Worker luu san tin Meta day ve (D1) nen lan keo nay KHONG ton
- * quota Graph API — chay moi lan poll (5s) cung duoc, co chan 2s + gom
- * cum (single-flight) de khong goi chong cheo.
- * Goi ham nay kieu fire-and-forget tu route GET: tin moi se hien o lan
- * poll sau (<=5s). Loi keo khong bao gio lam hong hop thu.
- * Dedupe bang 1 query Prisma (id IN [...]), khong tai toan bo kho tin.
+ * Watermark fbWorkerLastPulledAt CHI tien qua cac dong hop nhat thanh
+ * cong lien tuc (cu nhat truoc): dong loi/merge khong duoc/binh luan
+ * loi thi dung tien moc tai do, ghi loi ben vung va bao incomplete de
+ * lan keo sau thu lai dung dong do — khong nhay qua nhu truoc.
+ * `force` (Dong bo tay) bo qua chan 2 giay nhung van single-flight.
  */
-export function pullWorkerMessages(): Promise<PullResult> {
+export function pullWorkerMessages(opts: { force?: boolean } = {}): Promise<PullResult> {
   if (inFlight) return inFlight;
   const now = Date.now();
-  if (now - lastPullStartedAt < PULL_MIN_INTERVAL_MS) {
-    return Promise.resolve({ pulled: 0, added: 0, skipped: true });
+  if (!opts.force && now - lastPullStartedAt < PULL_MIN_INTERVAL_MS) {
+    return Promise.resolve({
+      pulled: 0, added: 0, skipped: true, ok: false, incomplete: true,
+      failed: 0, error: "min-interval",
+    });
   }
   lastPullStartedAt = now;
 
@@ -61,9 +84,13 @@ export function pullWorkerMessages(): Promise<PullResult> {
     const cfg = await getFbWebhookConfig();
     const workerUrl = (cfg.fbWorkerUrl || WORKER_URL_DEFAULT).replace(/\/$/, "");
     const pullSecret = cfg.fbWorkerPullSecret || "";
-    if (!pullSecret) return { pulled: 0, added: 0, skipped: true };
-
     const since = cfg.fbWorkerLastPulledAt || 0;
+    if (!pullSecret) {
+      return pullFailure("worker-pull-not-configured", {
+        watermarkBefore: since, watermarkAfter: since,
+      });
+    }
+
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 10000);
     try {
@@ -73,12 +100,18 @@ export function pullWorkerMessages(): Promise<PullResult> {
       });
       if (!res.ok) {
         console.warn("[fbWorkerPull] Worker tra", res.status);
-        return { pulled: 0, added: 0, skipped: true };
+        await recordWebhookIngestError({
+          kind: "worker-pull", error: `worker-http-${res.status}`,
+        }).catch(() => {});
+        return pullFailure(`worker-http-${res.status}`, {
+          watermarkBefore: since, watermarkAfter: since,
+        });
       }
       const data = (await res.json()) as { messages?: WorkerRow[] };
-      const rows = Array.isArray(data.messages) ? data.messages : [];
+      const rows = (Array.isArray(data.messages) ? data.messages : [])
+        .slice()
+        .sort((a, b) => Number(a.created_at || 0) - Number(b.created_at || 0));
 
-      // Dedupe: 1 query lay id tin da co (khong tai toan bo kho).
       const prisma = getPrisma();
       const rowIds = rows.map((r) => r.id).filter(Boolean);
       const existingIds = new Set<string>();
@@ -91,65 +124,114 @@ export function pullWorkerMessages(): Promise<PullResult> {
       }
 
       let added = 0;
-      let maxTs = since;
+      const outcomes: Array<{ createdAt: number; ok: boolean }> = [];
+      const errors: string[] = [];
       for (const row of rows) {
-        if (row.created_at > maxTs) maxTs = row.created_at;
-        if (row.type === "read") {
-          // Event khach doc tin (messaging_reads): cap nhat moc lastReadAt
-          // cua hoi thoai, khong phai tin nhan nen khong dem vao "added" tin.
-          let watermark = 0;
-          let readerId = row.sender_id || "";
-          try {
-            const raw = row.raw ? JSON.parse(row.raw) : null;
-            if (raw?.read?.watermark) watermark = Number(raw.read.watermark) || 0;
-            if (raw?.sender?.id) readerId = raw.sender.id;
-          } catch {
-            // raw khong phai JSON hop le thi dung sender_id da co
-          }
-          if (readerId && watermark > 0) {
-            const r = await markConversationRead({
-              pageId: row.page_id,
-              readerPsid: readerId,
-              watermark,
-            });
-            if (r) added++;
-          }
-          continue;
-        }
-        if (row.type === "comment") {
-          // Feed comment stored by the Worker: ingest that exact event
-          // with the Page token (manual pull path; no global scan).
-          try {
-            const raw = row.raw ? JSON.parse(row.raw) : null;
-            if (raw) {
+        let ok = true;
+        try {
+          if (row.type === "read") {
+            let watermark = 0;
+            let readerId = row.sender_id || "";
+            try {
+              const raw = row.raw ? JSON.parse(row.raw) : null;
+              if (raw?.read?.watermark) watermark = Number(raw.read.watermark) || 0;
+              if (raw?.sender?.id) readerId = raw.sender.id;
+            } catch {
+              ok = false;
+              errors.push(`read:${row.id}:raw-khong-hop-le`);
+            }
+            if (ok) {
+              if (!readerId || !(watermark > 0) || !row.page_id) {
+                ok = false;
+                errors.push(`read:${row.id}:thieu-page-reader-watermark`);
+              } else {
+                const r = await markConversationRead({
+                  pageId: row.page_id,
+                  readerPsid: readerId,
+                  watermark,
+                });
+                if (r) added++;
+                else { ok = false; errors.push(`read:${row.id}:khong-ghi-duoc`); }
+              }
+            }
+          } else if (row.type === "comment") {
+            let raw: any = null;
+            try {
+              raw = row.raw ? JSON.parse(row.raw) : null;
+            } catch {
+              raw = null;
+            }
+            if (!raw || !row.page_id) {
+              ok = false;
+              errors.push(`comment:${row.id}:raw-khong-hop-le`);
+            } else {
               const result = await ingestFeedCommentEvents([
                 { id: row.page_id, changes: [raw] },
               ]);
               added += result.inserted;
+              if (result.errors.length > 0 || result.processedCommentIds.length === 0) {
+                ok = false;
+                errors.push(...(result.errors.length ? result.errors : [`comment:${row.id}:chua-xu-ly`]));
+              }
             }
-          } catch {
-            // Malformed raw: watermark still advances below.
+          } else if (row.type === "message") {
+            if (!row.id) {
+              ok = false;
+              errors.push("message:thieu-id");
+            } else if (existingIds.has(row.id)) {
+              ok = true; // da co trong kho: hop nhat xong tu truoc
+            } else {
+              const merged = await mergeWorkerRow(row, cfg);
+              if (merged) {
+                added++;
+                existingIds.add(row.id);
+              } else {
+                ok = false;
+                errors.push(`message:${row.id}:khong-hop-nhat-duoc`);
+              }
+            }
+          } else {
+            // Loai su kien la: khong am tham bo qua roi tien moc.
+            ok = false;
+            errors.push(`unknown-type:${row.type || "?"}:${row.id || "?"}`);
           }
-          continue;
+        } catch (e: any) {
+          ok = false;
+          errors.push(`${row.type || "?"}:${row.id || "?"}:${String(e?.message || e).slice(0, 160)}`);
         }
-        if (row.type !== "message") continue;
-        if (!row.id || existingIds.has(row.id)) continue;
-        const ok = await mergeWorkerRow(row, cfg);
-        if (ok) {
-          added++;
-          existingIds.add(row.id);
-        }
+        outcomes.push({ createdAt: Number(row.created_at || 0), ok });
       }
-      if (maxTs > since) {
-        await saveFbWebhookConfig({ fbWorkerLastPulledAt: maxTs });
+
+      const advance = advanceContiguousWatermark(since, outcomes);
+      if (advance.watermark > since) {
+        await saveFbWebhookConfig({ fbWorkerLastPulledAt: advance.watermark });
+      }
+      if (errors.length > 0) {
+        await recordWebhookIngestError({
+          kind: "worker-pull-merge",
+          error: errors.slice(0, 5).join(" | "),
+        }).catch(() => {});
+        console.warn("[fbWorkerPull] chua hop nhat du:", errors.slice(0, 5));
       }
       if (added > 0) {
         console.log(`[fbWorkerPull] da keo ${added} tin moi tu Worker`);
       }
-      return { pulled: rows.length, added, skipped: false };
-    } catch (e) {
-      console.warn("[fbWorkerPull] loi keo tin tu Worker:", (e as Error)?.message || e);
-      return { pulled: 0, added: 0, skipped: true };
+      return {
+        pulled: rows.length,
+        added,
+        skipped: false,
+        ok: advance.complete,
+        incomplete: !advance.complete,
+        failed: advance.failed,
+        error: errors.length ? errors.slice(0, 5).join(" | ") : undefined,
+        watermarkBefore: since,
+        watermarkAfter: advance.watermark,
+      };
+    } catch (e: any) {
+      const message = String(e?.message || e || "worker-pull-failed").slice(0, 200);
+      console.warn("[fbWorkerPull] loi keo tin tu Worker:", message);
+      await recordWebhookIngestError({ kind: "worker-pull", error: message }).catch(() => {});
+      return pullFailure(message, { watermarkBefore: since, watermarkAfter: since });
     } finally {
       clearTimeout(timer);
     }

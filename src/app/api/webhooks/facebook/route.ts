@@ -7,6 +7,7 @@ import {
   handleIncomingWebhookMessage,
   markConversationRead,
   ingestFeedCommentEvents,
+  recordWebhookIngestError,
 } from "@/lib/realConversationsStore";
 import {
   attachmentPlaceholder,
@@ -100,6 +101,7 @@ export async function POST(req: NextRequest) {
       if (!Array.isArray(body.entry) || body.entry.length > 100) {
         return new Response("Bad Request", { status: 400 });
       }
+      const failures: Array<{ pageId: string; kind: string; messageId?: string; error: string }> = [];
       for (const entry of body.entry) {
         const pageId = entry.id;
         // Bo qua su kien cua trang chua ket noi: tranh tin nhan gia mao
@@ -111,9 +113,14 @@ export async function POST(req: NextRequest) {
         // it is not a background/global sync. Failures keep a retry
         // marker for the owner's manual Đồng bộ.
         if (Array.isArray(entry.changes) && entry.changes.length > 0) {
-          await ingestFeedCommentEvents([entry]).catch((err) =>
-            console.error("Lỗi ingest bình luận feed:", err)
-          );
+          try {
+            const commentResult = await ingestFeedCommentEvents([entry]);
+            for (const err of commentResult.errors) {
+              failures.push({ pageId, kind: "feed-comment", error: err });
+            }
+          } catch (err: any) {
+            failures.push({ pageId, kind: "feed-comment", error: String(err?.message || err) });
+          }
         }
 
         if (entry.messaging && Array.isArray(entry.messaging)) {
@@ -124,11 +131,15 @@ export async function POST(req: NextRequest) {
             // khong co message.text, nen dau Da xem khong bao gio hien
             // khi Worker forward thang ve app.
             if (event.read?.watermark && senderPsid && senderPsid !== pageId) {
-              await markConversationRead({
-                pageId,
-                readerPsid: senderPsid,
-                watermark: Number(event.read.watermark) || 0,
-              }).catch((err) => console.error("Lỗi cập nhật đã xem:", err));
+              try {
+                await markConversationRead({
+                  pageId,
+                  readerPsid: senderPsid,
+                  watermark: Number(event.read.watermark) || 0,
+                });
+              } catch (err: any) {
+                failures.push({ pageId, kind: "read", error: String(err?.message || err) });
+              }
               continue;
             }
             const messageText = event.message?.text || "";
@@ -169,9 +180,10 @@ export async function POST(req: NextRequest) {
                 const page = (config.connectedPages || []).find(
                   (p: any) => p.pageId === pageId
                 );
-                await appendSentFacebookMessage({
+                try {
+                  await appendSentFacebookMessage({
                   pageId,
-                  pageName: page?.pageName || config.pageName || "Fanpage Facebook",
+                  pageName: page?.pageName || (config.pageId === pageId ? config.pageName : undefined) || "Fanpage Facebook",
                   recipientPsid,
                   messageId,
                   text:
@@ -181,12 +193,24 @@ export async function POST(req: NextRequest) {
                       : "[Tệp đính kèm]"),
                   attachments:
                     webhookAttachments.length > 0 ? webhookAttachments : undefined,
-                  timestamp,
-                }).catch((err) => console.error("Lỗi lưu tin echo:", err));
+                    timestamp,
+                  });
+                } catch (err: any) {
+                  failures.push({ pageId, kind: "echo", messageId, error: String(err?.message || err) });
+                }
+              } else if (event.message) {
+                failures.push({ pageId, kind: "echo", messageId, error: "echo thieu recipient/messageId" });
               }
               continue;
             }
-            if ((!effectiveText && webhookAttachments.length === 0) || senderPsid === pageId) continue;
+            if (senderPsid === pageId) continue;
+            if (!senderPsid || !messageId) {
+              if (event.message) {
+                failures.push({ pageId, kind: "message", messageId, error: "tin thieu sender/messageId" });
+              }
+              continue;
+            }
+            if (!effectiveText && webhookAttachments.length === 0) continue;
 
 
             // Lưu tin nhắn và khách hàng vào kho dữ liệu thật
@@ -200,13 +224,23 @@ export async function POST(req: NextRequest) {
                 attachments: webhookAttachments.length > 0 ? webhookAttachments : undefined,
                 timestamp,
               });
-            } catch (err) {
-              console.error("Lỗi lưu tin nhắn webhook:", err);
+            } catch (err: any) {
+              failures.push({ pageId, kind: "message", messageId, error: String(err?.message || err) });
             }
           }
         }
       }
 
+      if (failures.length > 0) {
+        // Khong fake EVENT_RECEIVED: ghi loi ben vung + tra 500 de
+        // Meta/Worker thu lai. Xu ly lai an toan nho dedupe theo
+        // message/comment id va marker binh luan pending.
+        for (const failure of failures.slice(0, 10)) {
+          console.error("Lỗi ingest webhook:", failure.kind, failure.error);
+          await recordWebhookIngestError(failure).catch(() => {});
+        }
+        return new Response("Webhook ingest incomplete", { status: 500 });
+      }
       return new Response("EVENT_RECEIVED", { status: 200 });
     }
 
