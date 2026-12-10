@@ -364,7 +364,7 @@ export class MetaFacebookClient {
     const fields =
       "id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload}";
     const url = `${this.baseUrl}/${this.apiVersion}/${encodeURIComponent(messageId)}?fields=${fields}&access_token=${pageAccessToken}`;
-    const res: Response = await fetch(url);
+    const res: Response = await fetch(url, { signal: AbortSignal.timeout(10000) });
     const data: any = await res.json();
     if (!res.ok) {
       throw new Error(data.error?.message || "Không đọc được tin nhắn");
