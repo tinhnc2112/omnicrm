@@ -389,9 +389,17 @@ export function OrderPancakeDetailModal({
   const [mobileAddressValue, setMobileAddressValue] =
     useState<AddressPickerValue>(EMPTY_ADDRESS);
 
-  // Sync state when order changes
+  // Chi nap lai form khi mo modal hoac doi sang don khac. Object don
+  // moi cung id (store cap nhat/poll) khong duoc xoa phan dang sua.
+  const syncedOrderKeyRef = useRef("");
   useEffect(() => {
+    if (!isOpen) {
+      syncedOrderKeyRef.current = "";
+      return;
+    }
     if (!order) return;
+    if (syncedOrderKeyRef.current === order.id) return;
+    syncedOrderKeyRef.current = order.id;
     setFormCode(order.code || order.orderCode || `#${order.id.slice(-4)}`);
     setAssignedSale(order.assignedSale || "Nguyễn");
     setPackingStaff(order.packingStaff || "");
@@ -469,7 +477,13 @@ export function OrderPancakeDetailModal({
     setSpxTimeline(null);
     setSpxMessage(null);
 
-    setItems(order.items && order.items.length > 0 ? [...order.items] : []);
+    // Sao chep sau tung mon: sua trong modal khong mutate object don
+    // trong store khi dong ma khong luu.
+    setItems(
+      order.items && order.items.length > 0
+        ? order.items.map((it) => ({ ...it }))
+        : []
+    );
     setIsFreeShipping(!!order.isFreeShipping);
     setDiscount(order.discount || 0);
     setShippingFee(order.shippingFee || 0);
@@ -482,7 +496,12 @@ export function OrderPancakeDetailModal({
     setPrintNote(order.printNote || "");
     setStatus(order.status || "NEW");
     setIsPrinted(!!order.isPrinted);
-  }, [order]);
+    setProductSearch("");
+    setChatNote("");
+    setCarrierDimensions({ length: 0, width: 0, height: 0 });
+    setOnlyChargeReturnFee(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, order?.id]);
 
   const orderConversation = useMemo(() => {
     if (!order?.customerId) return null;
@@ -758,10 +777,17 @@ export function OrderPancakeDetailModal({
       (it) => it.sku === targetSku && (it.productId === targetId || it.productId === prod.id)
     );
     if (existingIdx >= 0) {
-      const updated = [...items];
-      updated[existingIdx].quantity += 1;
-      updated[existingIdx].totalPrice = updated[existingIdx].quantity * updated[existingIdx].unitPrice;
-      setItems(updated);
+      setItems(
+        items.map((it, i) =>
+          i === existingIdx
+            ? {
+                ...it,
+                quantity: it.quantity + 1,
+                totalPrice: (it.quantity + 1) * it.unitPrice,
+              }
+            : it
+        )
+      );
     } else {
       setItems([
         ...items,
@@ -782,11 +808,14 @@ export function OrderPancakeDetailModal({
   };
 
   const handleUpdateItemPrice = (idx: number, newPrice: number) => {
-    const updated = [...items];
     const safePrice = Math.max(0, newPrice);
-    updated[idx].unitPrice = safePrice;
-    updated[idx].totalPrice = safePrice * updated[idx].quantity;
-    setItems(updated);
+    setItems(
+      items.map((it, i) =>
+        i === idx
+          ? { ...it, unitPrice: safePrice, totalPrice: safePrice * it.quantity }
+          : it
+      )
+    );
   };
 
   const handleUpdateItemQty = (idx: number, newQty: number) => {
@@ -794,10 +823,13 @@ export function OrderPancakeDetailModal({
       setItems(items.filter((_, i) => i !== idx));
       return;
     }
-    const updated = [...items];
-    updated[idx].quantity = newQty;
-    updated[idx].totalPrice = newQty * updated[idx].unitPrice;
-    setItems(updated);
+    setItems(
+      items.map((it, i) =>
+        i === idx
+          ? { ...it, quantity: newQty, totalPrice: newQty * it.unitPrice }
+          : it
+      )
+    );
   };
 
   const handleRemoveItem = (idx: number) => {
@@ -859,7 +891,8 @@ export function OrderPancakeDetailModal({
         expectedDeliveryDate,
       };
 
-      await updateOrderInfo(order.id, updates);
+      const saved = await updateOrderInfo(order.id, updates);
+      if (!saved) return;
 
       if (order.customerId) {
         // Địa chỉ là draft/snapshot của đơn, không ghi ngược hồ sơ khách.
@@ -2177,9 +2210,11 @@ export function OrderPancakeDetailModal({
                                       it.itemNote || ""
                                     );
                                     if (note !== null) {
-                                      const upd = [...items];
-                                      upd[idx].itemNote = note;
-                                      setItems(upd);
+                                      setItems(
+                                        items.map((item, i) =>
+                                          i === idx ? { ...item, itemNote: note } : item
+                                        )
+                                      );
                                     }
                                   }}
                                   className="flex items-center space-x-1 text-foreground hover:underline"

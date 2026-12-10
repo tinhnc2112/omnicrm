@@ -76,7 +76,10 @@ export interface Message {
   // Trang thai gui cua tin optimistic (chi tin Sale vua gui trong phien):
   // sending = dang gui, failed = gui loi (giu noi dung + nut thu lai),
   // sent/undefined = da co tren server.
-  sendStatus?: "sending" | "sent" | "failed";
+  sendStatus?: "sending" | "sent" | "failed" | "partial";
+  // Tep chua gui duoc trong lan gui thanh cong mot phan (partial):
+  // chi cac tep nay duoc gui lai khi bam Thu lai, khong gui lai noi dung.
+  sendFailedAttachments?: MessageAttachment[];
   sendError?: string;
   // Giu semantics Message Tag khi thu lai tin gui loi.
   sendAsOrderUpdate?: boolean;

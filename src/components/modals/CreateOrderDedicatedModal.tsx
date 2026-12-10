@@ -59,8 +59,8 @@ export function CreateOrderDedicatedModal({
   customer,
   conversationId,
 }: CreateOrderDedicatedModalProps) {
-  const { products, warehouses, channels, submitCreateOrder, draftOrder, setDraftField, addOrderItem, updateOrderItemQty, updateOrderItemPrice, removeOrderItem, customers, conversations, selectedConversationId, messages, ordersById, fetchConversationMessages, fetchOrdersPage, fetchProducts, fetchWarehouses } = useCrmStore(
-    useShallow((s) => ({ products: s.products, warehouses: s.warehouses, channels: s.channels, submitCreateOrder: s.submitCreateOrder, draftOrder: s.draftOrder, setDraftField: s.setDraftField, addOrderItem: s.addOrderItem, updateOrderItemQty: s.updateOrderItemQty, updateOrderItemPrice: s.updateOrderItemPrice, removeOrderItem: s.removeOrderItem, customers: s.customers, conversations: s.conversations, selectedConversationId: s.selectedConversationId, messages: s.messages, ordersById: s.ordersById, fetchConversationMessages: s.fetchConversationMessages, fetchOrdersPage: s.fetchOrdersPage, fetchProducts: s.fetchProducts, fetchWarehouses: s.fetchWarehouses }))
+  const { products, warehouses, channels, submitCreateOrder, draftOrder, setDraftField, addOrderItem, updateOrderItemQty, updateOrderItemPrice, removeOrderItem, customers, conversations, selectedConversationId, messages, ordersById, fetchConversationMessages, fetchOrdersPage, fetchProducts, fetchWarehouses, activateDraftOrderOwner } = useCrmStore(
+    useShallow((s) => ({ products: s.products, warehouses: s.warehouses, channels: s.channels, submitCreateOrder: s.submitCreateOrder, draftOrder: s.draftOrder, setDraftField: s.setDraftField, addOrderItem: s.addOrderItem, updateOrderItemQty: s.updateOrderItemQty, updateOrderItemPrice: s.updateOrderItemPrice, removeOrderItem: s.removeOrderItem, customers: s.customers, conversations: s.conversations, selectedConversationId: s.selectedConversationId, messages: s.messages, ordersById: s.ordersById, fetchConversationMessages: s.fetchConversationMessages, fetchOrdersPage: s.fetchOrdersPage, fetchProducts: s.fetchProducts, fetchWarehouses: s.fetchWarehouses, activateDraftOrderOwner: s.activateDraftOrderOwner }))
   );
 
   const orders = useMemo(() => Object.values(ordersById), [ordersById]);
@@ -106,14 +106,13 @@ export function CreateOrderDedicatedModal({
     [activeConversation?.id, messages]
   );
   const openNewOrder = useMemo(() => {
-    const phone = (customer?.phone || "").replace(/\D/g, "").slice(-9);
+    // Chi don NEW dung customerId: trung 9 so cuoi SDT nhung khac
+    // khach thi khong lay dia chi va khong ghi de don do.
     return (
       (orders || [])
-        .filter((o) => {
-          if (o.status !== "NEW") return false;
-          if (customer?.id && o.customerId === customer.id) return true;
-          return !!phone && (o.customerPhone || "").replace(/\D/g, "").slice(-9) === phone;
-        })
+        .filter(
+          (o) => o.status === "NEW" && !!customer?.id && o.customerId === customer.id
+        )
         .sort(
           (a, b) =>
             new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
@@ -154,6 +153,11 @@ export function CreateOrderDedicatedModal({
   // khach (customer.id) de khong ghi de phan nguoi dung dang sua.
   useEffect(() => {
     if (!isOpen) return;
+    // Draft POS khoa theo hoi thoai/khach cua modal, khong dung draft
+    // dang sua cho khach khac o cot POS.
+    activateDraftOrderOwner(activeConversation?.id || conversationId, customer?.id);
+    setSearchProduct("");
+    setCreatedOrder(null);
     setCustomerName(customer?.name || "");
     setCustomerPhone(customer?.phone || "");
     addrTouchedRef.current = false;
@@ -277,7 +281,10 @@ export function CreateOrderDedicatedModal({
     override.fullAddress = buildFullAddress(addr);
     setIsSubmitting(true);
     try {
-      const res = await submitCreateOrder(override);
+      const res = await submitCreateOrder(override, {
+        conversationId: activeConversation?.id || conversationId,
+        customerId: customer?.id,
+      });
       if (res) {
         setCreatedOrder(res);
         if (onOrderCreated) onOrderCreated(res);

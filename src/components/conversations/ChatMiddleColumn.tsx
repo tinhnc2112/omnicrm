@@ -189,11 +189,17 @@ export function ChatMiddleColumn({
     setSearchQuery,
     uiError,
     clearActionError,
+    conversationDraft,
+    setConversationDraft,
+    clearConversationDraft,
+    isQuickReplySlashEnabled,
   } = useCrmStore(
     useShallow((s) => {
-      const conv =
-        s.conversations.find((c) => c.id === s.selectedConversationId) ||
-        s.conversations[0];
+      // Khong fallback hoi thoai dau tien: selected khong con trong
+      // danh sach thi hien trang thai chua chon, tranh gui nham khach.
+      const conv = s.conversations.find(
+        (c) => c.id === s.selectedConversationId
+      );
       return {
         activeConv: conv,
         selectedConversationId: s.selectedConversationId,
@@ -217,20 +223,57 @@ export function ChatMiddleColumn({
         setSearchQuery: s.setSearchQuery,
         uiError: s.uiError,
         clearActionError: s.clearActionError,
+        conversationDraft: conv ? s.conversationDrafts[conv.id] : undefined,
+        setConversationDraft: s.setConversationDraft,
+        clearConversationDraft: s.clearConversationDraft,
+        isQuickReplySlashEnabled: s.isQuickReplySlashEnabled,
       };
     })
   );
   const orders = useMemo(() => Object.values(ordersById), [ordersById]);
 
-  const [inputContent, setInputContent] = useState("");
-  const [isEmojiOpen, setIsEmojiOpen] = useState(false);
-  const [pendingAttachments, setPendingAttachments] = useState<MessageAttachment[]>([]);
-  const [isUploading, setIsUploading] = useState(false);
+  // Draft tin/file/checkbox khoa theo hoi thoai trong store: doi khach
+  // khong mang theo draft cua khach truoc, quay lai van con draft cu.
+  const draftConversationId = activeConv?.id || "";
+  const inputContent = conversationDraft?.content || "";
+  const pendingAttachments = conversationDraft?.attachments || [];
   // Gui tin dang cap nhat don hang (Message Tag POST_PURCHASE_UPDATE):
   // Meta cho phep gui ca khi qua cua so 24h. Mac dinh TAT; chi bat khi
   // tin nay that su la bao trang thai don hang (khong dung cho quang
   // cao/chat thuong). Tu tat sau moi lan gui de tranh dung nham.
-  const [sendAsOrderUpdate, setSendAsOrderUpdate] = useState(false);
+  const sendAsOrderUpdate = conversationDraft?.sendAsOrderUpdate || false;
+  const setInputContent = (
+    value: string | ((prev: string) => string)
+  ) => {
+    if (!draftConversationId) return;
+    const prev =
+      useCrmStore.getState().conversationDrafts[draftConversationId]?.content || "";
+    setConversationDraft(draftConversationId, {
+      content: typeof value === "function" ? value(prev) : value,
+    });
+  };
+  const setPendingAttachments = (
+    value:
+      | MessageAttachment[]
+      | ((prev: MessageAttachment[]) => MessageAttachment[])
+  ) => {
+    if (!draftConversationId) return;
+    const prev =
+      useCrmStore.getState().conversationDrafts[draftConversationId]
+        ?.attachments || [];
+    setConversationDraft(draftConversationId, {
+      attachments: typeof value === "function" ? value(prev) : value,
+    });
+  };
+  const setSendAsOrderUpdate = (value: boolean) => {
+    if (!draftConversationId) return;
+    setConversationDraft(draftConversationId, { sendAsOrderUpdate: value });
+  };
+  const [isEmojiOpen, setIsEmojiOpen] = useState(false);
+  const [uploadingByConversation, setUploadingByConversation] = useState<
+    Record<string, number>
+  >({});
+  const isUploading = (uploadingByConversation[draftConversationId] || 0) > 0;
 
   // Trạng thái trả lời nhanh gõ / như Pancake
   const [slashQuery, setSlashQuery] = useState("");
@@ -272,6 +315,29 @@ export function ChatMiddleColumn({
   const [chatSearchIdx, setChatSearchIdx] = useState(0);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const ordersFetchedRef = useRef(false);
+
+  // Doi hoi thoai: dong menu/modal/tim kiem cua khach truoc (draft tin
+  // da khoa rieng trong store nen khong bi xoa o day).
+  const prevConversationIdRef = useRef<string>("");
+  useEffect(() => {
+    const id = activeConv?.id || "";
+    if (prevConversationIdRef.current && prevConversationIdRef.current !== id) {
+      setIsEmojiOpen(false);
+      setIsSlashMenuOpen(false);
+      setSlashQuery("");
+      setActiveReactionMsgId(null);
+      setActiveTooltipMsgId(null);
+      setIsCreateOrderOpen(false);
+      setIsActionDrawerOpen(false);
+      setMobileTagsOpen(false);
+      setViewingOrder(null);
+      setChatSearchOpen(false);
+      setChatSearchQuery("");
+    }
+    prevConversationIdRef.current = id;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeConv?.id]);
+
 
   useEffect(() => {
     const handleDocumentClick = (e: MouseEvent) => {
@@ -430,12 +496,10 @@ export function ChatMiddleColumn({
       { page: 1, pageSize: 50, q: activeCustomer?.phone || activeCustomer?.name },
       { mergeOnly: true }
     );
+    // Chi mo don NEW dung customerId de sua; don trung 9 so cuoi SDT
+    // nhung khac khach/ho so khong duoc mo ra ghi de.
     const freshCustomerOrders = Object.values(useCrmStore.getState().ordersById)
-      .filter((o) => {
-        if (activeCustomer?.id && o.customerId === activeCustomer.id) return true;
-        const phone = normPhone(activeCustomer?.phone);
-        return !!phone && normPhone(o.customerPhone) === phone;
-      })
+      .filter((o) => !!activeCustomer?.id && o.customerId === activeCustomer.id)
       .sort(
         (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
       );
@@ -512,26 +576,53 @@ export function ChatMiddleColumn({
   }
 
   const uploadFiles = async (files: FileList | File[]) => {
-    if (!files || files.length === 0) return;
-    setIsUploading(true);
+    if (!files || files.length === 0 || !activeConv) return;
+    // Khoa file vao hoi thoai luc chon file: tai xong du da doi khach
+    // thi file van vao draft cua hoi thoai nay, khong sang khach moi.
+    const uploadConversationId = activeConv.id;
+    const selectedCount = files.length;
+    setUploadingByConversation((prev) => ({
+      ...prev,
+      [uploadConversationId]: (prev[uploadConversationId] || 0) + 1,
+    }));
     try {
       const formData = new FormData();
       for (let i = 0; i < files.length; i++) {
         formData.append("files", files[i]);
       }
-
       const res = await fetch("/api/upload", {
         method: "POST",
         body: formData,
       });
-      const data = await res.json();
-      if (data.success && Array.isArray(data.files)) {
-        setPendingAttachments((prev) => [...prev, ...data.files]);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !Array.isArray(data.files)) {
+        showToast(data?.error || "Không tải được tệp lên, chưa đính kèm tệp nào.");
+        return;
+      }
+      if (data.files.length > 0) {
+        const prev =
+          useCrmStore.getState().conversationDrafts[uploadConversationId]
+            ?.attachments || [];
+        setConversationDraft(uploadConversationId, {
+          attachments: [...prev, ...data.files],
+        });
+      }
+      if (data.files.length < selectedCount) {
+        showToast(
+          `Chỉ tải lên được ${data.files.length}/${selectedCount} tệp, các tệp còn lại chưa đính kèm.`
+        );
       }
     } catch (err) {
       console.error("Lỗi tải tệp lên:", err);
+      showToast("Lỗi kết nối khi tải tệp lên, chưa đính kèm tệp nào.");
     } finally {
-      setIsUploading(false);
+      setUploadingByConversation((prev) => ({
+        ...prev,
+        [uploadConversationId]: Math.max(
+          0,
+          (prev[uploadConversationId] || 1) - 1
+        ),
+      }));
     }
   };
 
@@ -561,12 +652,13 @@ export function ChatMiddleColumn({
 
   const handleSend = () => {
     if (!inputContent.trim() && pendingAttachments.length === 0) return;
-    sendMessage(activeConv.id, inputContent, pendingAttachments, { asOrderUpdate: sendAsOrderUpdate });
-    setInputContent("");
-    setPendingAttachments([]);
+    const accepted = sendMessage(activeConv.id, inputContent, pendingAttachments, {
+      asOrderUpdate: sendAsOrderUpdate,
+    });
+    // Loai chua ho tro (binh luan/Zalo co file): giu nguyen draft.
+    if (!accepted) return;
+    clearConversationDraft(activeConv.id);
     setIsEmojiOpen(false);
-    // Tu tat nut cap nhat don hang sau moi lan gui (tranh dung nham cho tin sau).
-    if (sendAsOrderUpdate) setSendAsOrderUpdate(false);
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -575,7 +667,7 @@ export function ChatMiddleColumn({
 
     // Kích hoạt bảng gợi ý khi có ký tự '/' ở đầu hoặc sau dấu cách
     const slashMatch = val.match(/(?:^|\s)\/([a-zA-Z0-9_\u00C0-\u024F\u1EA0-\u1EF9]*)$/);
-    if (slashMatch) {
+    if (slashMatch && isQuickReplySlashEnabled) {
       setSlashQuery(slashMatch[1]);
       setIsSlashMenuOpen(true);
       setSlashSelectedIndex(0);
@@ -598,9 +690,14 @@ export function ChatMiddleColumn({
     setIsSlashMenuOpen(false);
 
     if (isQuickReplyAutoSend) {
-      sendMessage(activeConv.id, updated, pendingAttachments);
-      setInputContent("");
-      setPendingAttachments([]);
+      const accepted = sendMessage(activeConv.id, updated, pendingAttachments, {
+        asOrderUpdate: sendAsOrderUpdate,
+      });
+      if (accepted) {
+        clearConversationDraft(activeConv.id);
+      } else {
+        setInputContent(updated);
+      }
     } else {
       setInputContent(updated);
       setTimeout(() => {
@@ -1298,6 +1395,18 @@ export function ChatMiddleColumn({
                     <div className="flex items-center gap-1 mt-1 px-1 text-[11px] text-[#86868B]" role="status">
                       <Loader2 className="w-3 h-3 animate-spin" />
                       <span>Đang gửi…</span>
+                    </div>
+                  )}
+                  {msg.sendStatus === "partial" && (
+                    <div className="flex items-center gap-2 mt-1 px-1 text-[11px] text-amber-700" role="alert">
+                      <span>{msg.sendError || "Một số tệp chưa gửi được."}</span>
+                      <button
+                        type="button"
+                        onClick={() => retrySendMessage(activeConv.id, msg.id)}
+                        className="font-medium underline underline-offset-2 cursor-pointer hover:text-amber-800"
+                      >
+                        Gửi lại tệp chưa gửi
+                      </button>
                     </div>
                   )}
                   {msg.sendStatus === "failed" && (

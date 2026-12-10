@@ -42,6 +42,78 @@ export interface DraftOrderState {
   carrierProvider: CarrierProvider | "";
 }
 
+// Draft tin nhan khoa theo tung hoi thoai: doi khach khong mang theo
+// noi dung/file/checkbox cap nhat don cua khach truoc; quay lai hoi
+// thoai cu thi draft cua hoi thoai do van con.
+export interface ConversationDraft {
+  content: string;
+  attachments: MessageAttachment[];
+  sendAsOrderUpdate: boolean;
+}
+export const EMPTY_CONVERSATION_DRAFT: ConversationDraft = {
+  content: "",
+  attachments: [],
+  sendAsOrderUpdate: false,
+};
+
+export function emptyDraftOrder(warehouseId = ""): DraftOrderState {
+  return {
+    warehouseId,
+    items: [],
+    isFreeShipping: false,
+    isPaid: false,
+    paymentMethod: "COD",
+    shippingFee: 0,
+    discount: 0,
+    surcharge: 0,
+    transferAmount: 0,
+    assignedSale: "Sale Trực Tuyến",
+    internalNote: "",
+    printNote: "Cho khách kiểm hàng",
+    carrierProvider: "",
+  };
+}
+
+function cloneDraftOrder(d: DraftOrderState): DraftOrderState {
+  return { ...d, items: d.items.map((it) => ({ ...it })) };
+}
+
+// Khoa chu draft POS: hoi thoai + khach. Cung khach nhung hoi thoai
+// khac (vd binh luan vs Messenger) cung khong dung chung draft.
+export function draftOrderOwnerKey(
+  conversationId?: string | null,
+  customerId?: string | null
+): string {
+  if (!conversationId && !customerId) return "";
+  return `${conversationId || ""}|${customerId || ""}`;
+}
+
+// Chuyen draft POS sang chu moi: cat draft dang sua vao kho theo khoa
+// cu, nap draft cua chu moi (chua co thi draft trong, chi giu kho mac
+// dinh cua shop). Tra {} neu van cung chu.
+function switchDraftOrderOwner(
+  state: {
+    draftOrder: DraftOrderState;
+    draftOrderOwnerKey: string;
+    draftOrdersByOwner: Record<string, DraftOrderState>;
+  },
+  nextKey: string
+): Partial<CrmStore> {
+  if (state.draftOrderOwnerKey === nextKey) return {};
+  const byOwner = { ...state.draftOrdersByOwner };
+  if (state.draftOrderOwnerKey) {
+    byOwner[state.draftOrderOwnerKey] = cloneDraftOrder(state.draftOrder);
+  }
+  const next = nextKey ? byOwner[nextKey] : undefined;
+  return {
+    draftOrdersByOwner: byOwner,
+    draftOrderOwnerKey: nextKey,
+    draftOrder: next
+      ? cloneDraftOrder(next)
+      : emptyDraftOrder(state.draftOrder.warehouseId),
+  };
+}
+
 // Hoi thoai nguoi dung danh dau "chua doc" bang tay. Poll delta ep
 // unreadCount=0 cho hoi thoai dang mo (selectedConversationId) nen badge
 // vua danh dau se mat sau vai giay neu khong co tap nay. Tap giu y dinh
@@ -184,7 +256,12 @@ interface CrmStore {
   // Tai tin cua 1 hoi thoai khi bam mo (initial load chi co tin cua hoi
   // thoai moi nhat). Khong co ham nay, hoi thoai cu mo len se trong rong.
   fetchConversationMessages: (conversationId: string) => Promise<void>;
-  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asOrderUpdate?: boolean }) => void;
+  conversationDrafts: Record<string, ConversationDraft>;
+  setConversationDraft: (conversationId: string, patch: Partial<ConversationDraft>) => void;
+  clearConversationDraft: (conversationId: string) => void;
+  // Tra false khi khong nhan gui (binh luan/loai chua ho tro/file Zalo)
+  // de UI giu nguyen draft, khong xoa nhu da gui.
+  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asOrderUpdate?: boolean }) => boolean;
   retrySendMessage: (conversationId: string, messageId: string) => void;
   toggleMessageReaction: (conversationId: string, messageId: string, emoji: string) => void;
 
@@ -192,10 +269,12 @@ interface CrmStore {
   quickReplies: QuickReply[];
   isQuickReplyAutoSend: boolean;
   setIsQuickReplyAutoSend: (val: boolean) => void;
+  isQuickReplySlashEnabled: boolean;
+  setIsQuickReplySlashEnabled: (val: boolean) => void;
   fetchQuickReplies: () => Promise<void>;
-  addQuickReply: (reply: Omit<QuickReply, "id">) => Promise<void>;
-  updateQuickReply: (reply: QuickReply) => Promise<void>;
-  deleteQuickReply: (id: string) => Promise<void>;
+  addQuickReply: (reply: Omit<QuickReply, "id">) => Promise<{ ok: boolean; error?: string }>;
+  updateQuickReply: (reply: QuickReply) => Promise<{ ok: boolean; error?: string }>;
+  deleteQuickReply: (id: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Customers
   customers: Record<string, Customer>;
@@ -214,7 +293,7 @@ interface CrmStore {
   fetchTags: () => Promise<void>;
   addTag: (tag: { name: string; color: string }) => Promise<{ ok: boolean; error?: string }>;
   updateTag: (tag: { id: string; name: string; color: string }) => Promise<{ ok: boolean; error?: string }>;
-  deleteTag: (id: string) => Promise<void>;
+  deleteTag: (id: string) => Promise<{ ok: boolean; error?: string }>;
   warehouses: Warehouse[];
   products: Product[];
   fetchWarehouses: () => Promise<void>;
@@ -229,6 +308,9 @@ interface CrmStore {
   activeRightTab: "INFO" | "ORDER";
   setActiveRightTab: (tab: "INFO" | "ORDER") => void;
   draftOrder: DraftOrderState;
+  draftOrderOwnerKey: string;
+  draftOrdersByOwner: Record<string, DraftOrderState>;
+  activateDraftOrderOwner: (conversationId?: string | null, customerId?: string | null) => void;
   setDraftField: <K extends keyof DraftOrderState>(field: K, value: DraftOrderState[K]) => void;
   addOrderItem: (product: Product, quantity?: number, variant?: any) => void;
   updateOrderItemQty: (index: number, quantity: number) => void;
@@ -236,7 +318,10 @@ interface CrmStore {
   updateOrderItem: (index: number, updates: Partial<OrderItem>) => void;
   removeOrderItem: (index: number) => void;
   resetDraftOrder: () => void;
-  submitCreateOrder: (customerOverride?: Partial<Customer>) => Promise<Order | null>;
+  submitCreateOrder: (
+    customerOverride?: Partial<Customer>,
+    options?: { conversationId?: string; customerId?: string }
+  ) => Promise<Order | null>;
 
   // Orders Management
   orders: Order[];
@@ -456,7 +541,7 @@ function reconcileMessages(existing: Message[], incoming: Message[]): Message[] 
   const incomingIds = new Set(incoming.map((m) => m.id));
   const keptLocal = existing.filter((m) => {
     if (incomingIds.has(m.id)) return false;
-    if (m.sendStatus === "sending" || m.sendStatus === "failed") return true;
+    if (m.sendStatus === "sending" || m.sendStatus === "failed" || m.sendStatus === "partial") return true;
     if (!isTempMessage(m)) return true;
     const tempTime = m.createdAt ? new Date(m.createdAt).getTime() : 0;
     const hasServerCopy = incoming.some(
@@ -567,6 +652,7 @@ async function deliverMessage(
                     detectedAddress: m.detectedAddress,
                     sendStatus: "sent" as const,
                     sendError: undefined,
+                    sendFailedAttachments: undefined,
                   }
                 : m
             ),
@@ -575,7 +661,7 @@ async function deliverMessage(
       });
       return;
     }
-    patchMessage({ sendStatus: "sent", sendError: undefined });
+    patchMessage({ sendStatus: "sent", sendError: undefined, sendFailedAttachments: undefined });
   };
 
   try {
@@ -588,15 +674,21 @@ async function deliverMessage(
         markFailed("Không tìm thấy người nhận Facebook của hội thoại này");
         return;
       }
+      // Thu lai sau gui thanh cong mot phan: chi gui cac tep chua gui
+      // duoc, khong gui lai noi dung da den tay khach.
+      const retryAttachmentsOnly =
+        msg.sendFailedAttachments && msg.sendFailedAttachments.length > 0
+          ? msg.sendFailedAttachments
+          : null;
+      const sentAttachments = retryAttachmentsOnly || msg.attachments || [];
       const res = await fetch("/api/facebook/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           recipientPsid,
           channelId: currentConv?.channelId,
-          text: msg.content,
-          attachments:
-            msg.attachments && msg.attachments.length > 0 ? msg.attachments : undefined,
+          text: retryAttachmentsOnly ? "" : msg.content,
+          attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
           // Message Tag chi khi nguoi dung bat o hop thu; thu lai giu
           // nguyen lua chon cua tin goc.
           asOrderUpdate: msg.sendAsOrderUpdate === true ? true : undefined,
@@ -605,9 +697,18 @@ async function deliverMessage(
       const data = (await res.json().catch(() => null)) as
         | {
             success?: boolean;
+            // Contract thanh cong mot phan (nhom API): success=true nhung
+            // partial=true kem failedAttachments/failedAttachmentIndexes
+            // chi ro tep nao chua gui duoc. Chua co cac truong nay thi
+            // store suy ra tu attachmentResults ngan hon so tep da gui.
+            partial?: boolean;
             error?: string;
             message?: Message;
             data?: Message | { message?: Message };
+            textResult?: { message_id?: string } | null;
+            attachmentResults?: unknown[];
+            failedAttachments?: MessageAttachment[];
+            failedAttachmentIndexes?: number[];
           }
         | null;
       if (!res.ok || data?.success === false) {
@@ -617,6 +718,71 @@ async function deliverMessage(
         data?.message ||
         (data?.data && "message" in data.data ? data.data.message : undefined) ||
         (data?.data && "id" in data.data ? (data.data as Message) : undefined);
+      // Thanh cong mot phan: noi dung da gui nhung mot so tep chua gui
+      // duoc (server nuot loi tep khi text thanh cong). Khong danh dau
+      // sent sach; tach tep loi thanh tin partial rieng de thu lai chi
+      // gui tep do, khong gui lai noi dung.
+      const attachmentResultCount = Array.isArray(data?.attachmentResults)
+        ? data.attachmentResults.length
+        : null;
+      const failedAttachments: MessageAttachment[] = Array.isArray(data?.failedAttachments)
+        ? data.failedAttachments
+        : Array.isArray(data?.failedAttachmentIndexes)
+          ? data.failedAttachmentIndexes
+              .map((i) => sentAttachments[i])
+              .filter(Boolean)
+          : attachmentResultCount !== null && attachmentResultCount < sentAttachments.length
+            ? sentAttachments.slice(attachmentResultCount)
+            : [];
+      const textMissing =
+        !retryAttachmentsOnly &&
+        !!msg.content.trim() &&
+        data?.textResult !== undefined &&
+        !data.textResult?.message_id &&
+        !serverMessage;
+      if (data?.partial || failedAttachments.length > 0 || textMissing) {
+        if (textMissing && failedAttachments.length === 0) {
+          markFailed("Máy chủ chưa xác nhận đã gửi nội dung tin nhắn. Chưa đánh dấu đã gửi.");
+          return;
+        }
+        const knownFailed = failedAttachments.length > 0;
+        const partialAttachments = knownFailed ? failedAttachments : sentAttachments;
+        set((state) => {
+          const list = state.messages[conversationId] || [];
+          const next = list.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  sendStatus: "sent" as const,
+                  sendError: undefined,
+                  sendFailedAttachments: undefined,
+                  attachments: (m.attachments || []).filter(
+                        (a) =>
+                          !partialAttachments.some(
+                            (f) => f === a || (f.url && f.url === a.url)
+                          )
+                      ),
+                }
+              : m
+          );
+          if (partialAttachments.length > 0) {
+            next.push({
+              ...msg,
+              id: `msg-temp-${Date.now()}-${++tempMessageCounter}`,
+              content: "",
+              attachments: partialAttachments,
+              sendStatus: "partial" as const,
+              sendError: knownFailed
+                ? `Đã gửi nội dung nhưng ${partialAttachments.length}/${sentAttachments.length} tệp chưa gửi được.`
+                : "Đã gửi nội dung nhưng một số tệp chưa gửi được (máy chủ chưa cho biết tệp nào).",
+              sendFailedAttachments: partialAttachments,
+              createdAt: new Date().toISOString(),
+            });
+          }
+          return { messages: { ...state.messages, [conversationId]: next } };
+        });
+        return;
+      }
       markSent(serverMessage);
       return;
     }
@@ -627,6 +793,12 @@ async function deliverMessage(
     ) {
       const isGroup = conversationId.startsWith("zalo_group_");
       const threadId = conversationId.replace(/^zalo_(conv|group)_/, "");
+      if (msg.attachments && msg.attachments.length > 0) {
+        markFailed(
+          "Chưa hỗ trợ gửi tệp qua Zalo trong OmniCRM nên chưa gửi gì cả (kể cả nội dung). Bỏ tệp đính kèm rồi gửi lại, hoặc gửi tệp trực tiếp trên Zalo."
+        );
+        return;
+      }
       if (!threadId) {
         markFailed("Không tìm thấy hội thoại Zalo");
         return;
@@ -650,8 +822,18 @@ async function deliverMessage(
       return;
     }
 
-    // Hoi thoai khac (vd binh luan): giu hanh vi cu, chi hien local.
-    markSent();
+    // Hoi thoai binh luan/loai chua ho tro: bao loi ro, tuyet doi
+    // khong danh dau da gui khi chua gui gi ra ngoai.
+    const conv = get().conversations.find((c) => c.id === conversationId);
+    markFailed(
+      conv?.kind === "comment" ||
+        conv?.sourceKind === "comment" ||
+        conv?.sourceKind === "ad_comment" ||
+        conv?.sourceKind === "dark_post_comment" ||
+        conversationId.startsWith("fb_comment_")
+        ? "Trả lời bình luận chưa hỗ trợ trong Hộp thư — tin này chưa được gửi. Trả lời trực tiếp trên Facebook."
+        : "Loại hội thoại này chưa hỗ trợ gửi tin trong OmniCRM — tin này chưa được gửi."
+    );
   } catch (e) {
     markFailed(e instanceof Error ? e.message : "Lỗi kết nối khi gửi tin");
   }
@@ -686,12 +868,21 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       get().conversations.find((c) => c.id === id)
     );
     if (readThroughAt > 0) locallyReadThrough.set(id, readThroughAt);
-    set((state) => ({
-      selectedConversationId: id,
-      conversations: state.conversations.map((c) =>
-        c.id === id ? { ...c, unreadCount: 0 } : c
-      ),
-    }));
+    set((state) => {
+      const nextConv = state.conversations.find((c) => c.id === id);
+      return {
+        selectedConversationId: id,
+        conversations: state.conversations.map((c) =>
+          c.id === id ? { ...c, unreadCount: 0 } : c
+        ),
+        // Draft POS khoa theo hoi thoai/khach: doi khach khong mang
+        // theo mon/ghi chu/dia chi draft cua khach truoc.
+        ...switchDraftOrderOwner(
+          state,
+          draftOrderOwnerKey(id, nextConv?.customerId)
+        ),
+      };
+    });
 
     // Tai tin cua hoi thoai neu chua co (initial load chi co tin cua hoi
     // thoai moi nhat; cac hoi thoai khac mo len se trong rong neu khong
@@ -1090,13 +1281,22 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             deletedIds.length === 0 &&
             (!msgs || Object.keys(msgs).length === 0) &&
             (!custs || Object.keys(custs).length === 0);
-          if (!isEmptyDelta) set((state) => ({
-            conversations: mergedConversations,
-            selectedConversationId:
+          if (!isEmptyDelta) set((state) => {
+            const nextSelectedId =
               state.selectedConversationId &&
               mergedConversations.some((c: any) => c.id === state.selectedConversationId)
                 ? state.selectedConversationId
-                : mergedConversations[0]?.id || "",
+                : mergedConversations[0]?.id || "";
+            const nextSelectedConv = mergedConversations.find(
+              (c: any) => c.id === nextSelectedId
+            );
+            return {
+            conversations: mergedConversations,
+            selectedConversationId: nextSelectedId,
+            ...switchDraftOrderOwner(
+              state,
+              draftOrderOwnerKey(nextSelectedId, nextSelectedConv?.customerId)
+            ),
             customers: {
               ...state.customers,
               ...custs,
@@ -1109,7 +1309,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               : typeof result.hasMore === "boolean"
                 ? result.hasMore
                 : convs.length >= 100,
-          }));
+            };
+          });
 
           // Hook avatar cho tin nhan moi: hoi thoai moi/cap nhat nhung chua
           // co anh that -> hoi Extension lay avatar ngay (quét nho 10
@@ -1583,8 +1784,63 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   messages: {},
+  conversationDrafts: {},
+  setConversationDraft: (conversationId, patch) => {
+    if (!conversationId) return;
+    set((state) => ({
+      conversationDrafts: {
+        ...state.conversationDrafts,
+        [conversationId]: {
+          ...(state.conversationDrafts[conversationId] || EMPTY_CONVERSATION_DRAFT),
+          ...patch,
+        },
+      },
+    }));
+  },
+  clearConversationDraft: (conversationId) => {
+    set((state) => {
+      if (!state.conversationDrafts[conversationId]) return state;
+      const next = { ...state.conversationDrafts };
+      delete next[conversationId];
+      return { conversationDrafts: next };
+    });
+  },
   sendMessage: (conversationId, content, attachments, options) => {
-    if (!content.trim() && (!attachments || attachments.length === 0)) return;
+    if (!content.trim() && (!attachments || attachments.length === 0)) return false;
+    // Chan ngay tu dau voi hoi thoai binh luan/loai chua ho tro: khong
+    // tao tin optimistic roi danh dau da gui gia. Tra false de UI giu
+    // nguyen draft cua hoi thoai nay.
+    const targetConv = get().conversations.find((c) => c.id === conversationId);
+    const isCommentConv =
+      targetConv?.kind === "comment" ||
+      targetConv?.sourceKind === "comment" ||
+      targetConv?.sourceKind === "ad_comment" ||
+      targetConv?.sourceKind === "dark_post_comment" ||
+      conversationId.startsWith("fb_comment_");
+    const isSupportedConv =
+      conversationId.startsWith("fb_conv_") ||
+      conversationId.startsWith("zalo_conv_") ||
+      conversationId.startsWith("zalo_group_");
+    if (isCommentConv || !isSupportedConv) {
+      set({
+        uiError: isCommentConv
+          ? "Trả lời bình luận chưa hỗ trợ trong Hộp thư — tin chưa được gửi. Trả lời trực tiếp trên Facebook."
+          : "Loại hội thoại này chưa hỗ trợ gửi tin trong OmniCRM — tin chưa được gửi.",
+      });
+      return false;
+    }
+    if (
+      (conversationId.startsWith("zalo_conv_") ||
+        conversationId.startsWith("zalo_group_")) &&
+      attachments &&
+      attachments.length > 0
+    ) {
+      set({
+        uiError:
+          "Chưa hỗ trợ gửi tệp qua Zalo trong OmniCRM nên chưa gửi gì cả. Bỏ tệp đính kèm rồi gửi lại.",
+      });
+      return false;
+    }
     // Chong gui trung (double-click / Enter lap): cung hoi thoai + cung
     // noi dung dang gui thi bo qua lan sau cho toi khi lan truoc xong.
     const alreadySending = (get().messages[conversationId] || []).some(
@@ -1593,7 +1849,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         m.content === content.trim() &&
         (m.attachments?.length || 0) === (attachments?.length || 0)
     );
-    if (alreadySending) return;
+    if (alreadySending) return false;
 
     const phones = extractPhonesFromText(content);
     let snippetText = content.trim();
@@ -1670,6 +1926,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
 
     void deliverMessage(set, get, conversationId, newMsg.id);
+    return true;
   },
 
   retrySendMessage: (conversationId, messageId) => {
@@ -1747,6 +2004,9 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   quickReplies: [],
   isQuickReplyAutoSend: false,
   setIsQuickReplyAutoSend: (isQuickReplyAutoSend) => set({ isQuickReplyAutoSend }),
+  isQuickReplySlashEnabled: true,
+  setIsQuickReplySlashEnabled: (isQuickReplySlashEnabled) =>
+    set({ isQuickReplySlashEnabled }),
   fetchQuickReplies: () =>
     dedupeInflight("quick-replies", async () => {
       try {
@@ -1767,11 +2027,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         body: JSON.stringify({ action: "ADD", reply }),
       });
       const data = await res.json();
-      if (data.success && Array.isArray(data.data)) {
+      if (res.ok && data.success && Array.isArray(data.data)) {
         set({ quickReplies: data.data });
+        return { ok: true };
       }
+      return { ok: false, error: data?.error || "Không thêm được mẫu trả lời nhanh" };
     } catch (e) {
       console.error("Lỗi thêm mẫu trả lời nhanh:", e);
+      return { ok: false, error: "Không thêm được mẫu trả lời nhanh (lỗi kết nối)" };
     }
   },
   updateQuickReply: async (reply) => {
@@ -1782,11 +2045,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         body: JSON.stringify({ action: "UPDATE", reply }),
       });
       const data = await res.json();
-      if (data.success && Array.isArray(data.data)) {
+      if (res.ok && data.success && Array.isArray(data.data)) {
         set({ quickReplies: data.data });
+        return { ok: true };
       }
+      return { ok: false, error: data?.error || "Không sửa được mẫu trả lời nhanh" };
     } catch (e) {
       console.error("Lỗi sửa mẫu trả lời nhanh:", e);
+      return { ok: false, error: "Không sửa được mẫu trả lời nhanh (lỗi kết nối)" };
     }
   },
   deleteQuickReply: async (id) => {
@@ -1797,11 +2063,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         body: JSON.stringify({ action: "DELETE", id }),
       });
       const data = await res.json();
-      if (data.success && Array.isArray(data.data)) {
+      if (res.ok && data.success && Array.isArray(data.data)) {
         set({ quickReplies: data.data });
+        return { ok: true };
       }
+      return { ok: false, error: data?.error || "Không xóa được mẫu trả lời nhanh" };
     } catch (e) {
       console.error("Lỗi xóa mẫu trả lời nhanh:", e);
+      return { ok: false, error: "Không xóa được mẫu trả lời nhanh (lỗi kết nối)" };
     }
   },
 
@@ -1862,7 +2131,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         body: JSON.stringify({ action: "DELETE", id }),
       });
       const data = await res.json();
-      if (data.success && Array.isArray(data.data)) {
+      if (res.ok && data.success && Array.isArray(data.data)) {
         // Xoa the khoi danh sach + go the khoi cac hoi thoai dang mo (server
         // da xoa dong ConversationTag nho onDelete: Cascade).
         set((state) => ({
@@ -1872,9 +2141,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             tagIds: conv.tagIds.filter((t) => t !== id),
           })),
         }));
+        return { ok: true };
       }
+      return { ok: false, error: data?.error || "Không xóa được thẻ" };
     } catch (e) {
       console.error("Lỗi xóa thẻ tag:", e);
+      return { ok: false, error: "Không xóa được thẻ (lỗi kết nối)" };
     }
   },
 
@@ -2501,20 +2773,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   activeRightTab: "INFO",
   setActiveRightTab: (activeRightTab) => set({ activeRightTab }),
 
-  draftOrder: {
-    warehouseId: "",
-    items: [],
-    isFreeShipping: false,
-    isPaid: false,
-    paymentMethod: "COD",
-    shippingFee: 0,
-    discount: 0,
-    surcharge: 0,
-    transferAmount: 0,
-    assignedSale: "Sale Trực Tuyến",
-    internalNote: "",
-    printNote: "Cho khách kiểm hàng",
-    carrierProvider: "",
+  draftOrder: emptyDraftOrder(),
+  draftOrderOwnerKey: "",
+  draftOrdersByOwner: {},
+  activateDraftOrderOwner: (conversationId, customerId) => {
+    set((state) =>
+      switchDraftOrderOwner(state, draftOrderOwnerKey(conversationId, customerId))
+    );
   },
 
   setDraftField: (field, value) => {
@@ -2650,34 +2915,54 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   },
 
   resetDraftOrder: () => {
-    set({
-      draftOrder: {
-        warehouseId: "",
-        items: [],
-        isFreeShipping: false,
-        isPaid: false,
-        paymentMethod: "COD",
-        shippingFee: 0,
-        discount: 0,
-        surcharge: 0,
-        transferAmount: 0,
-        assignedSale: "Sale Trực Tuyến",
-        internalNote: "",
-        printNote: "Cho khách kiểm hàng",
-        carrierProvider: "",
-      },
+    set((state) => {
+      const byOwner = { ...state.draftOrdersByOwner };
+      if (state.draftOrderOwnerKey) delete byOwner[state.draftOrderOwnerKey];
+      return {
+        draftOrdersByOwner: byOwner,
+        draftOrder: emptyDraftOrder(state.draftOrder.warehouseId),
+      };
     });
   },
 
-  submitCreateOrder: async (customerOverride?: Partial<Customer>) => {
+  submitCreateOrder: async (customerOverride, options) => {
     const state = get();
-    const activeConv =
-      state.conversations.find((c) => c.id === state.selectedConversationId) ||
-      state.conversations[0];
+    // Khong fallback hoi thoai dau tien: hoi thoai chi dinh (neu co)
+    // hoac hoi thoai dang chon that; khong co thi chi tao khi caller
+    // truyen ro khach, tranh len don cho nham khach dau danh sach.
+    const activeConv = options?.conversationId
+      ? state.conversations.find((c) => c.id === options.conversationId)
+      : state.conversations.find((c) => c.id === state.selectedConversationId);
+    if (options?.conversationId && !activeConv) {
+      alert("Hội thoại của đơn này không còn tồn tại, chưa lưu đơn. Mở lại hội thoại của khách rồi thử lại.");
+      return null;
+    }
+    const targetCustomerId =
+      options?.customerId || customerOverride?.id || activeConv?.customerId || "";
+    if (!activeConv && !targetCustomerId) {
+      alert("Chưa chọn khách hàng cho đơn này, chưa lưu đơn.");
+      return null;
+    }
+    if (
+      activeConv &&
+      targetCustomerId &&
+      activeConv.customerId &&
+      targetCustomerId !== activeConv.customerId
+    ) {
+      alert("Khách của đơn không khớp hội thoại đang mở, chưa lưu đơn để tránh ghi nhầm khách.");
+      return null;
+    }
+    // Draft phai thuoc dung hoi thoai/khach dang luu. Draft chua gan
+    // chu (khoa rong, vd mo modal truc tiep) thi gan ngay tai day.
+    const ownerKey = draftOrderOwnerKey(activeConv?.id, targetCustomerId);
+    if (state.draftOrderOwnerKey && ownerKey && state.draftOrderOwnerKey !== ownerKey) {
+      alert("Bản nháp đơn đang thuộc khách/hội thoại khác, chưa lưu để tránh ghi nhầm. Mở đúng hội thoại của khách rồi thử lại.");
+      return null;
+    }
 
     const baseCustomer =
       (activeConv ? state.customers[activeConv.customerId] : null) || {
-        id: activeConv?.customerId || `cust_${Date.now()}`,
+        id: targetCustomerId || activeConv?.customerId || "",
         name: activeConv?.customerName || "Khách Hàng Facebook",
         phone: activeConv?.customerPhone || "",
         province: "",
@@ -2694,6 +2979,28 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     if (state.draftOrder.items.length === 0) {
       alert("Vui lòng chọn ít nhất 1 sản phẩm vào đơn hàng!");
       return null;
+    }
+    // Khong ghi de don NEW chi vi trung 9 so cuoi SDT: neu cache co don
+    // NEW trung SDT nhung khac customerId thi dung lai bao ro, khong
+    // gui len server (server cu co the tai su dung theo SDT) va cung
+    // khong tao trung. Don NEW dung customerId thi duoc cap nhat.
+    const phoneKey9 = (customer.phone || "").replace(/\D/g, "").replace(/^84/, "0").slice(-9);
+    if (phoneKey9.length === 9) {
+      const phoneOnlyNew = Object.values(state.ordersById).find(
+        (o) =>
+          o.status === "NEW" &&
+          o.customerId !== targetCustomerId &&
+          (o.customerPhone || "").replace(/\D/g, "").replace(/^84/, "0").slice(-9) === phoneKey9
+      );
+      const exactNew = Object.values(state.ordersById).some(
+        (o) => o.status === "NEW" && o.customerId === targetCustomerId
+      );
+      if (phoneOnlyNew && !exactNew) {
+        alert(
+          `Có đơn NEW ${phoneOnlyNew.code || ""} trùng 9 số cuối SĐT nhưng thuộc khách/hồ sơ khác nên chưa lưu để tránh ghi đè nhầm. Kiểm tra đơn đó trong tab Đơn hàng trước.`
+        );
+        return null;
+      }
     }
 
     try {
@@ -2725,7 +3032,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         channelName: pageName,
         pageId,
         pageName,
-        customerId: customer.id || (activeConv ? activeConv.customerId : `cust_${Date.now()}`),
+        customerId: targetCustomerId || customer.id || activeConv?.customerId || "",
         customerName: customer.name || (activeConv ? activeConv.customerName : "Khách Hàng Facebook"),
         customerPhone: customer.phone || (activeConv ? activeConv.customerPhone : ""),
         // 02/12: gui kem avatar khach (tu ho so khach hoac hoi thoai) de don
@@ -2754,6 +3061,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         // cap nhat don NEW co san cua khach thay vi tao trung, ke ca khi
         // danh sach orders tren frontend chua tai lai.
         reuseOpenNewOrder: true,
+        // Contract cho nhom API: chi tai su dung don NEW dung
+        // customerId nay (kem hoi thoai), KHONG chi trung 9 so cuoi
+        // SDT cua khach khac. Client da chan ca da biet trong cache;
+        // server can ton trong reuseMatch de chan ca chua tai ve.
+        reuseMatch: "exact-customer",
+        reuseCustomerId: targetCustomerId,
+        reuseConversationId: activeConv?.id || options?.conversationId || undefined,
         orderSource: "conversation",
       };
 

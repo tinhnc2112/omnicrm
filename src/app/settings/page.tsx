@@ -42,8 +42,8 @@ import { canonicalFacebookWebhookUrl } from "@/lib/facebookWebhookUrl";
 import { TAG_COLOR_OPTIONS, tagColorClasses } from "@/lib/tagColors";
 
 export default function SettingsPage() {
-  const { channels, tags, fetchTags, addTag, updateTag, deleteTag, quickReplies, fetchQuickReplies, addQuickReply, updateQuickReply, deleteQuickReply, isQuickReplyAutoSend, setIsQuickReplyAutoSend } = useCrmStore(
-    useShallow((s) => ({ channels: s.channels, tags: s.tags, fetchTags: s.fetchTags, addTag: s.addTag, updateTag: s.updateTag, deleteTag: s.deleteTag, quickReplies: s.quickReplies, fetchQuickReplies: s.fetchQuickReplies, addQuickReply: s.addQuickReply, updateQuickReply: s.updateQuickReply, deleteQuickReply: s.deleteQuickReply, isQuickReplyAutoSend: s.isQuickReplyAutoSend, setIsQuickReplyAutoSend: s.setIsQuickReplyAutoSend }))
+  const { channels, tags, fetchTags, addTag, updateTag, deleteTag, quickReplies, fetchQuickReplies, addQuickReply, updateQuickReply, deleteQuickReply, isQuickReplyAutoSend, setIsQuickReplyAutoSend, isQuickReplySlashEnabled, setIsQuickReplySlashEnabled } = useCrmStore(
+    useShallow((s) => ({ channels: s.channels, tags: s.tags, fetchTags: s.fetchTags, addTag: s.addTag, updateTag: s.updateTag, deleteTag: s.deleteTag, quickReplies: s.quickReplies, fetchQuickReplies: s.fetchQuickReplies, addQuickReply: s.addQuickReply, updateQuickReply: s.updateQuickReply, deleteQuickReply: s.deleteQuickReply, isQuickReplyAutoSend: s.isQuickReplyAutoSend, setIsQuickReplyAutoSend: s.setIsQuickReplyAutoSend, isQuickReplySlashEnabled: s.isQuickReplySlashEnabled, setIsQuickReplySlashEnabled: s.setIsQuickReplySlashEnabled }))
   );
   const router = useRouter();
 
@@ -208,7 +208,6 @@ export default function SettingsPage() {
   const [formShortcut, setFormShortcut] = useState("");
   const [formContent, setFormContent] = useState("");
   const [formTopic, setFormTopic] = useState("Báo giá");
-  const [suggestSlashEnabled, setSuggestSlashEnabled] = useState(true);
 
   const openAddReplyModal = () => {
     setEditingReply(null);
@@ -233,26 +232,29 @@ export default function SettingsPage() {
       return;
     }
     const cleanShortcut = formShortcut.trim().replace(/^\//, "");
-    if (editingReply) {
-      await updateQuickReply({
-        ...editingReply,
-        shortcut: cleanShortcut,
-        content: formContent.trim(),
-        topic: formTopic.trim() || undefined,
-      });
-    } else {
-      await addQuickReply({
-        shortcut: cleanShortcut,
-        content: formContent.trim(),
-        topic: formTopic.trim() || undefined,
-      });
+    const res = editingReply
+      ? await updateQuickReply({
+          ...editingReply,
+          shortcut: cleanShortcut,
+          content: formContent.trim(),
+          topic: formTopic.trim() || undefined,
+        })
+      : await addQuickReply({
+          shortcut: cleanShortcut,
+          content: formContent.trim(),
+          topic: formTopic.trim() || undefined,
+        });
+    if (!res.ok) {
+      alert(res.error || "Không lưu được mẫu trả lời nhanh, mẫu chưa được lưu.");
+      return;
     }
     setIsQuickReplyModalOpen(false);
   };
 
   const handleDeleteQuickReply = async (id: string, shortcut: string) => {
     if (confirm(`Bạn có chắc chắn muốn xóa mẫu trả lời "/${shortcut}"?`)) {
-      await deleteQuickReply(id);
+      const res = await deleteQuickReply(id);
+      if (!res.ok) alert(res.error || "Không xóa được mẫu trả lời nhanh.");
     }
   };
 
@@ -298,7 +300,11 @@ export default function SettingsPage() {
 
   const handleConfirmDeleteTag = async () => {
     if (!deletingTag) return;
-    await deleteTag(deletingTag.id);
+    const res = await deleteTag(deletingTag.id);
+    if (!res.ok) {
+      alert(res.error || "Không xóa được thẻ.");
+      return;
+    }
     setDeletingTag(null);
   };
 
@@ -467,22 +473,26 @@ export default function SettingsPage() {
           ...(newAppSecret ? { appSecret: newAppSecret } : {}),
         }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setIsEditingWebhook(false);
-        setShowVerifyToken(false);
-        setCustomVerifyToken("");
-        setHasSavedVerifyToken(true);
-        if (newAppSecret) {
-          setAppSecret("");
-          setShowAppSecret(false);
-          setHasSavedAppSecret(true);
-        }
-        setSavedWebhookSuccess(true);
-        setTimeout(() => setSavedWebhookSuccess(false), 3000);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        alert(data?.error || "Không lưu được cấu hình Webhook, cấu hình chưa thay đổi.");
+        return false;
       }
+      setIsEditingWebhook(false);
+      setShowVerifyToken(false);
+      setCustomVerifyToken("");
+      if (customVerifyToken.trim()) setHasSavedVerifyToken(true);
+      if (newAppSecret) {
+        setAppSecret("");
+        setShowAppSecret(false);
+        setHasSavedAppSecret(true);
+      }
+      setSavedWebhookSuccess(true);
+      setTimeout(() => setSavedWebhookSuccess(false), 3000);
+      return true;
     } catch (e) {
-      alert("Lỗi lưu cấu hình Webhook");
+      alert("Lỗi kết nối khi lưu cấu hình Webhook, cấu hình chưa thay đổi.");
+      return false;
     }
   };
 
@@ -496,16 +506,18 @@ export default function SettingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ appSecret: "" }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setAppSecret("");
-        setShowAppSecret(false);
-        setHasSavedAppSecret(false);
-        setSavedWebhookSuccess(true);
-        setTimeout(() => setSavedWebhookSuccess(false), 3000);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        alert(data?.error || "Không xóa được App Secret.");
+        return;
       }
+      setAppSecret("");
+      setShowAppSecret(false);
+      setHasSavedAppSecret(false);
+      setSavedWebhookSuccess(true);
+      setTimeout(() => setSavedWebhookSuccess(false), 3000);
     } catch (e) {
-      alert("Lỗi xóa App Secret");
+      alert("Lỗi kết nối khi xóa App Secret.");
     }
   };
 
@@ -532,10 +544,11 @@ export default function SettingsPage() {
     }));
   };
 
+  // Nut tren cung chi luu cau hinh Webhook (cac muc khac co nut luu
+  // rieng); chi bao thanh cong khi server xac nhan.
   const handleSave = async () => {
-    await handleSaveWebhookConfig();
-    setIsEditingWebhook(false);
-    setShowVerifyToken(false);
+    const ok = await handleSaveWebhookConfig();
+    if (!ok) return;
     setSaveSuccessMsg(true);
     setTimeout(() => setSaveSuccessMsg(false), 3000);
   };
@@ -564,7 +577,7 @@ export default function SettingsPage() {
               <span>Cài Đặt Hệ Thống</span>
             </h1>
             <p className="text-[13px] text-[#6E6E73] mt-1">
-              Verify Token, Webhook, phân quyền và cấu hình vận chuyển
+              Verify Token, Webhook, mẫu trả lời, thẻ và cấu hình vận chuyển
             </p>
           </div>
 
@@ -573,7 +586,7 @@ export default function SettingsPage() {
             className="h-9 px-4 bg-[#0071E3] hover:bg-[#0077ED] active:scale-[0.98] text-white rounded-full text-[13px] font-medium flex items-center space-x-2 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer shadow-none"
           >
             <Save className="w-4 h-4" />
-            <span>Lưu tất cả cấu hình</span>
+            <span>Lưu cấu hình Webhook</span>
           </button>
         </div>
 
@@ -635,7 +648,7 @@ export default function SettingsPage() {
         {saveSuccessMsg && (
           <div className="p-3 bg-emerald-600 text-white rounded-[18px] text-[13px] font-medium flex items-center space-x-2 animate-in fade-in shadow-none">
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            <span>Cấu hình hệ thống đã được lưu thành công!</span>
+            <span>Đã lưu cấu hình Webhook. Các mục khác dùng nút lưu riêng của từng mục.</span>
           </div>
         )}
 
@@ -1222,8 +1235,8 @@ export default function SettingsPage() {
                         <label className="flex items-start space-x-2.5 cursor-pointer">
                           <input
                             type="checkbox"
-                            checked={suggestSlashEnabled}
-                            onChange={(e) => setSuggestSlashEnabled(e.target.checked)}
+                            checked={isQuickReplySlashEnabled}
+                            onChange={(e) => setIsQuickReplySlashEnabled(e.target.checked)}
                             className="mt-0.5 rounded text-[#424245] focus:ring-blue-500"
                           />
                           <div>
@@ -1231,7 +1244,7 @@ export default function SettingsPage() {
                               Gợi ý mẫu trả lời nhanh khi nhập /
                             </span>
                             <span className="text-xs text-[#6E6E73] leading-tight block mt-0.5">
-                              Tự động hiện danh sách gợi ý khi gõ ký tự / ở khung chat
+                              Tự động hiện danh sách gợi ý khi gõ ký tự / ở khung chat (chỉ trong phiên này, tải lại trang sẽ bật lại)
                             </span>
                           </div>
                         </label>
@@ -1249,7 +1262,7 @@ export default function SettingsPage() {
                               Gửi ngay mẫu trả lời nhanh khi chọn
                             </span>
                             <span className="text-xs text-[#6E6E73] leading-tight block mt-0.5">
-                              Khi click hoặc nhấn Enter chọn mẫu, tin nhắn sẽ gửi đi ngay lập tức
+                              Khi click hoặc nhấn Enter chọn mẫu, tin nhắn sẽ gửi đi ngay lập tức (chỉ trong phiên này)
                             </span>
                           </div>
                         </label>
@@ -1307,8 +1320,13 @@ export default function SettingsPage() {
               <div className="space-y-4">
                 <div className="border-b border-gray-100 pb-3">
                   <h2 className="text-[13px] font-medium text-gray-900">
-                    Cài Đặt Chia Hội Thoại Tự Động Cho Sale
+                    Chia Hội Thoại Cho Sale — chưa triển khai
                   </h2>
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-[12px] p-3 mt-2" role="status">
+                    Chia hội thoại tự động chưa triển khai trong OmniCRM:
+                    lựa chọn dưới đây chỉ để tham khảo, không được lưu và
+                    không chia hội thoại cho ai.
+                  </p>
                 </div>
 
                 <div className="space-y-3">
@@ -1317,11 +1335,12 @@ export default function SettingsPage() {
                       type="radio"
                       name="routing"
                       defaultChecked
+                      disabled
                       className="mt-0.5 text-[#424245]"
                     />
                     <div>
                       <strong className="text-xs text-gray-900 block">
-                        Xoay vòng Round-robin (Được đề xuất)
+                        Xoay vòng Round-robin (chưa triển khai)
                       </strong>
                       <span className="text-xs text-gray-600">
                         Mỗi khách hàng nhắn tin mới sẽ được chia lần lượt đều đặn cho các nhân viên Sale đang ở trạng thái Online.
@@ -1400,8 +1419,13 @@ export default function SettingsPage() {
               <div className="space-y-4">
                 <div className="border-b border-gray-100 pb-3">
                   <h2 className="text-[13px] font-medium text-gray-900">
-                    Ma Trận Phân Quyền Chi Tiết (RBAC Matrix)
+                    Phân Quyền (RBAC) — chưa triển khai
                   </h2>
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-[12px] p-3 mt-2" role="status">
+                    Phân quyền theo vai trò chưa triển khai trong OmniCRM:
+                    bảng dưới đây chỉ là bản phác thảo, không được lưu và
+                    không giới hạn quyền của ai.
+                  </p>
                 </div>
 
                 <div className="overflow-x-auto border border-gray-200 rounded-[18px]">
@@ -1436,10 +1460,11 @@ export default function SettingsPage() {
                                 <input
                                   type="checkbox"
                                   checked={val}
+                                  disabled
                                   onChange={() =>
                                     toggleRbac(permKey as keyof typeof rbacMatrix, role)
                                   }
-                                  className="w-4 h-4 text-[#424245] rounded cursor-pointer"
+                                  className="w-4 h-4 text-[#424245] rounded"
                                 />
                               </td>
                             );
@@ -1463,11 +1488,11 @@ export default function SettingsPage() {
 
                 <div className="space-y-3">
                   {[
-                    { name: "Giao Hàng Nhanh (GHN)", code: "GHN" as CarrierProvider, token: "ghn_prod_token_99182371" },
-                    { name: "Giao Hàng Tiết Kiệm (GHTK)", code: "GHTK" as CarrierProvider, token: "ghtk_token_a8849201" },
+                    { name: "Giao Hàng Nhanh (GHN)", code: "GHN" as CarrierProvider },
+                    { name: "Giao Hàng Tiết Kiệm (GHTK)", code: "GHTK" as CarrierProvider },
                     { name: "Shopee Xpress (SPX)", code: "SPX" as CarrierProvider },
-                    { name: "Viettel Post", code: "VIETTEL_POST" as CarrierProvider, token: "vtpost_token_77192" },
-                    { name: "J&T Express", code: "JT_EXPRESS" as CarrierProvider, token: "jt_api_key_88410" },
+                    { name: "Viettel Post", code: "VIETTEL_POST" as CarrierProvider },
+                    { name: "J&T Express", code: "JT_EXPRESS" as CarrierProvider },
                   ].map((carrier) => (
                     <div
                       key={carrier.code}
@@ -1487,8 +1512,8 @@ export default function SettingsPage() {
                               </span>
                             )
                           ) : (
-                            <span className="text-xs font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                              🟢 Đã kích hoạt
+                            <span className="text-xs font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                              Chưa triển khai kết nối
                             </span>
                           )}
                           <button
@@ -1496,7 +1521,7 @@ export default function SettingsPage() {
                             className="px-2.5 py-1 text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded-lg flex items-center space-x-1"
                           >
                             <SlidersHorizontal className="w-3 h-3" />
-                            <span>Cấu hình chi tiết</span>
+                            <span>{carrier.code === "SPX" ? "Cấu hình chi tiết" : "Xem trạng thái"}</span>
                           </button>
                         </div>
                       </div>
@@ -1508,7 +1533,12 @@ export default function SettingsPage() {
                       )}
                       {carrier.code === "SPX" && spxStatus && !spxStatus.configured && (
                         <p className="text-xs text-[#6E6E73]">
-                          Chưa nhập Mã User / Secret Key. Bấm “Cấu hình chi tiết” để kết nối.
+                          Chưa có đủ Mã User / Secret Key / App ID / App Secret chính thức. Bấm “Cấu hình chi tiết” để sửa địa chỉ lấy hàng và người trả cước.
+                        </p>
+                      )}
+                      {carrier.code !== "SPX" && (
+                        <p className="text-xs text-[#6E6E73]">
+                          Chưa có kết nối thật cho hãng này trong OmniCRM, không có cấu hình nào được lưu.
                         </p>
                       )}
                     </div>
@@ -1561,7 +1591,7 @@ export default function SettingsPage() {
                     {"{TOTAL_PRODUCT_QUANTITY}"} {"{PRODUCT_CUSTOM}"}.
                   </p>
                   {labelMsg && (
-                    <p className="text-xs text-emerald-700">{labelMsg}</p>
+                    <p className={`text-xs ${labelMsg.startsWith("Đã") ? "text-emerald-700" : "text-rose-600"}`}>{labelMsg}</p>
                   )}
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button

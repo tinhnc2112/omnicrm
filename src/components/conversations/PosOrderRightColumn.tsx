@@ -168,11 +168,14 @@ export function PosOrderRightColumn() {
     resetDraftOrder,
     ordersById,
     fetchOrdersPage,
+    activateDraftOrderOwner,
   } = useCrmStore(
     useShallow((s) => {
-      const conv =
-        s.conversations.find((c) => c.id === s.selectedConversationId) ||
-        s.conversations[0];
+      // Khong fallback hoi thoai dau tien: chua chon/khong con hoi
+      // thoai thi cot POS trong, tranh len don cho nham khach.
+      const conv = s.conversations.find(
+        (c) => c.id === s.selectedConversationId
+      );
       return {
         activeConv: conv,
         customerRecord: conv ? s.customers[conv.customerId] : undefined,
@@ -193,6 +196,7 @@ export function PosOrderRightColumn() {
         resetDraftOrder: s.resetDraftOrder,
         ordersById: s.ordersById,
         fetchOrdersPage: s.fetchOrdersPage,
+        activateDraftOrderOwner: s.activateDraftOrderOwner,
       };
     })
   );
@@ -215,6 +219,14 @@ export function PosOrderRightColumn() {
   const ordersFetchedRef = useRef<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Khoa draft POS theo hoi thoai/khach dang mo (ke ca khi hoi thoai
+  // duoc chon tu dong luc tai danh sach) va dong trang thai tam cua
+  // khach truoc: tim san pham, banner don vua tao, modal khach/don.
+  const posOwnerConversationId = activeConv?.id || "";
+  const posOwnerCustomerId = activeConv?.customerId || "";
+  useEffect(() => {
+    activateDraftOrderOwner(posOwnerConversationId, posOwnerCustomerId);
+  }, [activateDraftOrderOwner, posOwnerConversationId, posOwnerCustomerId]);
   // Ghi chú khách hàng: gõ nháp ở local, tự lưu debounce 700ms + lưu ngay khi rời ô
   // (trước đây PATCH từng phím — vừa nhiều request vừa dễ lệch thứ tự khi gõ nhanh
   // rồi chuyển hội thoại ngay, có thể mất chữ cuối).
@@ -232,6 +244,23 @@ export function PosOrderRightColumn() {
   const [modalCustomerGender, setModalCustomerGender] = useState<"Nữ" | "Nam" | "Khác">("Nữ");
   const [modalCustomerAddress, setModalCustomerAddress] = useState("");
   const [modalCustomerNotes, setModalCustomerNotes] = useState("");
+
+  const prevPosOwnerRef = useRef("");
+  useEffect(() => {
+    const key = `${posOwnerConversationId}|${posOwnerCustomerId}`;
+    if (prevPosOwnerRef.current && prevPosOwnerRef.current !== key) {
+      setProductSearch("");
+      setCreatedOrderCode(null);
+      setCreatedOrder(null);
+      setCreatedOrderReused(false);
+      setViewingOrder(null);
+      setLabelPrintOrder(null);
+      setIsCustomerModalOpen(false);
+      setCopiedTrackingId(null);
+    }
+    prevPosOwnerRef.current = key;
+  }, [posOwnerConversationId, posOwnerCustomerId]);
+
 
   const openCustomerModal = () => {
     if (!customer) return;
@@ -375,16 +404,30 @@ export function PosOrderRightColumn() {
     : null;
 
   // Ghi chú khách hàng: đồng bộ bản nháp khi đổi khách; lưu debounce + lưu khi rời ô.
+  const notesPendingRef = useRef<{ customerId: string; value: string } | null>(null);
   useEffect(() => {
+    // Doi khach khi con ghi chu chua kip luu debounce: luu ngay cho
+    // dung khach cu, khong mang sang khach moi va khong lam mat chu.
+    const pending = notesPendingRef.current;
     if (notesTimerRef.current) clearTimeout(notesTimerRef.current);
+    if (pending && pending.customerId !== customer?.id) {
+      updateCustomer(pending.customerId, { notes: pending.value });
+      notesPendingRef.current = null;
+    }
     setNotesDraft(customer?.notes || "");
     setNotesSavedTick(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer?.id]);
 
-  const saveCustomerNotes = (value: string) => {
-    if (!customer) return;
-    if (value === (customer.notes || "")) return;
-    updateCustomer(customer.id, { notes: value });
+  const saveCustomerNotes = (value: string, customerId = customer?.id) => {
+    if (!customerId) return;
+    if (customerId === customer?.id && value === (customer.notes || "")) {
+      notesPendingRef.current = null;
+      return;
+    }
+    updateCustomer(customerId, { notes: value });
+    notesPendingRef.current = null;
+    if (customerId !== customer?.id) return;
     setNotesSavedTick(true);
     if (notesSavedTimerRef.current) clearTimeout(notesSavedTimerRef.current);
     notesSavedTimerRef.current = setTimeout(() => setNotesSavedTick(false), 2000);
@@ -403,14 +446,11 @@ export function PosOrderRightColumn() {
   );
   const posOpenNewOrder = useMemo(() => {
     if (!customer) return null;
-    const phone = normPhone(customer.phone);
+    // Chi don NEW dung customerId moi duoc lay dia chi/ghi de; trung
+    // 9 so cuoi SDT nhung khac khach thi khong cham vao.
     return (
       (orders || [])
-        .filter((o) => {
-          if (o.status !== "NEW") return false;
-          if (customer.id && o.customerId === customer.id) return true;
-          return !!phone && normPhone(o.customerPhone) === phone;
-        })
+        .filter((o) => o.status === "NEW" && !!customer.id && o.customerId === customer.id)
         .sort(
           (a, b) =>
             new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
@@ -721,11 +761,7 @@ export function PosOrderRightColumn() {
         { mergeOnly: true }
       );
       const freshCustomerOrders = Object.values(useCrmStore.getState().ordersById)
-        .filter((o) => {
-          if (customer.id && o.customerId === customer.id) return true;
-          const phone = normPhone(customer.phone);
-          return !!phone && normPhone(o.customerPhone) === phone;
-        })
+        .filter((o) => !!customer.id && o.customerId === customer.id)
         .sort(
           (a, b) =>
             new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
@@ -767,14 +803,17 @@ export function PosOrderRightColumn() {
         // thi bam vao don o danh sach "Don hang cua khach" ben duoi.
         return;
       }
-      const order = await submitCreateOrder({
+      const order = await submitCreateOrder(
+        {
           ...customer,
           province: posAddress.province,
           district: posAddress.district,
           ward: posAddress.ward,
           detailAddress: posAddress.detail,
           fullAddress: buildFullAddress(posAddress),
-        });
+        },
+        { conversationId: activeConv.id, customerId: customer.id }
+      );
       if (order) {
         setCreatedOrder(order);
         setCreatedOrderReused(!!(order as any).reusedExistingOrder);
@@ -907,17 +946,22 @@ export function PosOrderRightColumn() {
                 value={notesDraft}
                 onChange={(e) => {
                   const v = e.target.value;
+                  const notesCustomerId = customer.id;
                   setNotesDraft(v);
                   setNotesSavedTick(false);
+                  notesPendingRef.current = { customerId: notesCustomerId, value: v };
                   if (notesTimerRef.current) clearTimeout(notesTimerRef.current);
-                  notesTimerRef.current = setTimeout(() => saveCustomerNotes(v), 700);
+                  notesTimerRef.current = setTimeout(
+                    () => saveCustomerNotes(v, notesCustomerId),
+                    700
+                  );
                 }}
                 onBlur={() => {
                   if (notesTimerRef.current) {
                     clearTimeout(notesTimerRef.current);
                     notesTimerRef.current = null;
                   }
-                  saveCustomerNotes(notesDraft);
+                  saveCustomerNotes(notesDraft, customer.id);
                 }}
                 placeholder="Sở thích, lưu ý giao hàng..."
                 className="w-full px-3 py-2.5 border border-[#D2D2D7] rounded-lg text-xs bg-[#F5F5F7] focus:bg-white focus:outline-hidden focus:border-zinc-400 text-[#1D1D1F] transition-colors"
