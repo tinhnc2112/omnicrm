@@ -97,12 +97,6 @@ const ConversationRow = React.memo(function ConversationRow({
               // day avatar mo tab Facebook moi, chet 1 vung 40px).
               clickable={false}
             />
-            {isUnread && (
-              <span
-                className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 bg-[#FF3B30] rounded-full ring-2 ring-white shrink-0 max-md:hidden"
-                title="Tin nhắn mới chưa đọc"
-              />
-            )}
           </div>
 
           <div className="min-w-0 leading-tight">
