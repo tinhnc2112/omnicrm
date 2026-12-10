@@ -9,6 +9,20 @@ register(
   "data:text/javascript," +
     encodeURIComponent(`
       export async function resolve(specifier, context, next) {
+        if (specifier === "@prisma/client") {
+          return {
+            url: "data:text/javascript," + encodeURIComponent(
+              "export class PrismaClient {} export const Prisma = {};"
+            ),
+            shortCircuit: true,
+          };
+        }
+        if (specifier.startsWith("@/")) {
+          const base = "file://" + process.cwd() + "/src/" + specifier.slice(2);
+          try { return await next(base + ".ts", context); } catch {}
+          try { return await next(base + "/index.ts", context); } catch {}
+          return next(base, context);
+        }
         if ((specifier.startsWith("./") || specifier.startsWith("../")) && !/\\.[a-z]+$/i.test(specifier)) {
           try { return await next(specifier + ".ts", context); } catch {}
         }
@@ -276,5 +290,12 @@ test("SPX 120023 fallback keeps legacy detail and changes routing fields only", 
       message: "NotSupportCodDeliverAddressErrorCode",
     }),
     true
+  );
+  // Message alone (no definite retcode) must not trigger the fallback.
+  assert.equal(
+    isUnsupportedCodDeliverAddressError({
+      message: "NotSupportCodDeliverAddressErrorCode",
+    }),
+    false
   );
 });

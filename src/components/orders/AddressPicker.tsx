@@ -246,19 +246,37 @@ function fillOldAddressValue(
     if (wardHit) ward = wardHit.name;
   }
   if (parsed.ward && !ward) {
-    for (const d of dists) {
-      const hit = matchOption(listWardsByDistrict(d.code), parsed.ward);
-      if (hit) {
-        district = d.name;
-        ward = hit.name;
-        break;
-      }
+    // Every district in this province containing a ward of this name.
+    const wardDistricts = dists.filter((d) =>
+      matchOption(listWardsByDistrict(d.code), parsed.ward)
+    );
+    if (parsed.district) {
+      // A district was entered but the ward is not in it (or the district
+      // itself is unknown): keep both exactly as entered and flag the
+      // contradiction. Never silently replace the district with the
+      // first district that happens to contain a same-named ward.
+      district = distHit ? distHit.name : parsed.district;
+      ward = parsed.ward;
+      wardFreeText = true;
+      noteText =
+        wardDistricts.length > 0
+          ? `“${parsed.ward}” không thuộc “${parsed.district}” trong tỉnh ${province} (địa giới cũ) — đã giữ nguyên cả hai, kiểm tra lại quận/huyện trước khi lưu.`
+          : `Không tìm thấy “${parsed.ward}” trong tỉnh ${province} (địa giới cũ) — đã giữ nguyên tên, kiểm tra lại trước khi lưu.`;
+    } else if (wardDistricts.length === 1) {
+      district = wardDistricts[0].name;
+      ward =
+        matchOption(listWardsByDistrict(wardDistricts[0].code), parsed.ward)?.name ||
+        parsed.ward;
+    } else if (wardDistricts.length > 1) {
+      // Same-named ward in several districts: do not pick the first.
+      ward = parsed.ward;
+      wardFreeText = true;
+      noteText = `Có nhiều “${parsed.ward}” trong tỉnh ${province} (địa giới cũ) — chọn đúng quận/huyện của khách, app không tự đoán.`;
+    } else {
+      ward = parsed.ward;
+      wardFreeText = true;
+      noteText = `Không tìm thấy “${parsed.ward}” trong tỉnh ${province} (địa giới cũ) — đã giữ nguyên tên, kiểm tra lại trước khi lưu.`;
     }
-  }
-  if (parsed.ward && !ward) {
-    ward = parsed.ward;
-    wardFreeText = true;
-    noteText = `Không tìm thấy “${parsed.ward}” trong tỉnh ${province} (địa giới cũ) — đã giữ nguyên tên, kiểm tra lại trước khi lưu.`;
   }
   return {
     next: { era: "old", province, district, ward, detail },
@@ -359,6 +377,26 @@ export function addressPickerValueFromAdminSegments(text: string): AddressPicker
         break;
       }
     }
+    if (!ward && oldProvince) {
+      // Ward segment exists in another district of the province: keep
+      // the entered district and ward side by side (contradiction is
+      // visible and blocked later) instead of silently moving the ward
+      // into the detail text or switching district.
+      for (const d of listDistrictsByProvince(oldProvince.code)) {
+        if (d.code === district.code) continue;
+        const otherWards = listWardsByDistrict(d.code);
+        for (let i = 0; i < segments.length; i++) {
+          if (i === provinceIndex || i === districtIndex) continue;
+          const hit = otherWards.find((x) => bareOf(x.name) === bareOf(segments[i]));
+          if (hit) {
+            ward = hit;
+            wardIndex = i;
+            break;
+          }
+        }
+        if (ward) break;
+      }
+    }
   } else if (newProvince) {
     const wards = listNewWardsByProvince(newProvince.code);
     for (let i = 0; i < segments.length; i++) {
@@ -372,20 +410,31 @@ export function addressPickerValueFromAdminSegments(text: string): AddressPicker
       }
     }
     if (!ward && oldProvince) {
+      // Collect every (district, ward) match for a segment. Only infer
+      // the district when the ward name is unique in the province;
+      // a same-named ward in several districts must not resolve to the
+      // first district.
+      const matches: { d: GazUnit; hit: GazUnit; i: number }[] = [];
       for (const d of listDistrictsByProvince(oldProvince.code)) {
         const wards = listWardsByDistrict(d.code);
         for (let i = 0; i < segments.length; i++) {
           if (i === provinceIndex) continue;
           const hit = wards.find((x) => bareOf(x.name) === bareOf(segments[i]));
-          if (hit) {
-            ward = hit;
-            wardIndex = i;
-            district = d;
-            era = "old";
-            break;
-          }
+          if (hit) matches.push({ d, hit, i });
         }
-        if (ward) break;
+      }
+      const matchDistricts = new Set(matches.map((m) => m.d.code));
+      if (matches.length > 0 && matchDistricts.size === 1) {
+        ward = matches[0].hit;
+        wardIndex = matches[0].i;
+        district = matches[0].d;
+        era = "old";
+      } else if (matches.length > 0) {
+        // Ambiguous ward: keep the ward name, leave district empty so
+        // the user picks it instead of the app guessing the first.
+        ward = matches[0].hit;
+        wardIndex = matches[0].i;
+        era = "old";
       }
     }
   }
@@ -682,16 +731,16 @@ export function AddressPicker({ value, onChange, onAddressFocus, onAdminPickerOp
       if (inferred) {
         district = inferred;
       } else {
-        // Tim xa trong toan tinh cu de biet huyen chua no.
-        let found = false;
-        for (const d of listDistrictsByProvince(provCode)) {
-          if (matchOption(listWardsByDistrict(d.code), ward)) {
-            district = d.name;
-            found = true;
-            break;
-          }
-        }
-        if (!found) {
+        // districtOfWard only answers when the ward belongs to exactly
+        // one district. If the ward exists in several districts, keep
+        // the ward and leave the district empty for the user to pick —
+        // never take the first matching district.
+        const exists = listDistrictsByProvince(provCode).some((d) =>
+          matchOption(listWardsByDistrict(d.code), ward)
+        );
+        if (exists) {
+          noteText = `Có nhiều “${ward}” trong tỉnh ${province} (địa giới cũ) — chọn đúng quận/huyện của khách, app không tự đoán.`;
+        } else {
           ward = "";
           noteText = `Không tìm thấy xã/phường đã chọn trong địa giới cũ của tỉnh ${province} — chọn lại xã/phường.`;
         }

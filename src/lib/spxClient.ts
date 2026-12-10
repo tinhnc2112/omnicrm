@@ -13,11 +13,85 @@ const TEST_HOST = "https://test-stable.spx.com.vn";
 export class SpxApiError extends Error {
   retCode: number;
   debugMsg?: string;
-  constructor(retCode: number, message: string, debugMsg?: string) {
+  // True when a mutating request was sent but no definite answer came
+  // back (timeout / network / 5xx or non-JSON without ret_code / a
+  // success envelope with no confirmation record for the shipment).
+  // SPX may already have processed it; reconcile before retrying.
+  uncertain?: boolean;
+  code?: string;
+  constructor(
+    retCode: number,
+    message: string,
+    debugMsg?: string,
+    opts?: { uncertain?: boolean; code?: string }
+  ) {
     super(message);
     this.retCode = retCode;
     this.debugMsg = debugMsg;
+    this.uncertain = opts?.uncertain;
+    this.code = opts?.code;
   }
+}
+
+export function isSpxApiUncertainOutcome(error: unknown): boolean {
+  return Boolean((error as { uncertain?: boolean } | null)?.uncertain);
+}
+
+function uncertainSpxError(message: string): SpxApiError {
+  return new SpxApiError(0, message, undefined, {
+    uncertain: true,
+    code: "SPX_OUTCOME_UNKNOWN",
+  });
+}
+
+// Paths that change SPX state. A timeout/network failure on these is
+// an uncertain outcome; on read/check paths it is a plain failure.
+const SPX_MUTATING_PATHS = new Set([
+  "/open/api/v1/order/batch_create_order",
+  "/open/api/v1/order/cancel_order",
+  "/open/api/v1/order/update_order",
+  "/open/api/v2/order/update_order",
+]);
+
+/**
+ * Only report cancel/update success when the response carries a record
+ * matching this shipment. A matching fail_list entry is a definite
+ * failure; no matching record at all is an uncertain outcome.
+ */
+export function assertSpxShipmentConfirmed(
+  data: any,
+  trackingNo: string,
+  actionLabel: string
+): any {
+  const matches = (row: any) =>
+    Boolean(row) &&
+    (String(row?.tracking_no || "") === trackingNo ||
+      String(row?.spx_tn || "") === trackingNo);
+  const failList = Array.isArray(data?.fail_list) ? data.fail_list : [];
+  const failedRow = failList.find(matches) || (failList.length === 1 ? failList[0] : undefined);
+  if (failedRow) {
+    throw new SpxApiError(
+      failedRow.ret_code || 4000,
+      failedRow.message || `${actionLabel} SPX thất bại`,
+      failedRow.debug_msg
+    );
+  }
+  const candidates = [
+    data,
+    data?.order,
+    ...(Array.isArray(data?.orders) ? data.orders : []),
+    ...(Array.isArray(data?.list) ? data.list : []),
+    ...(Array.isArray(data?.update_order_result_list)
+      ? data.update_order_result_list
+      : []),
+  ];
+  const confirmed = candidates.find(matches);
+  if (!confirmed) {
+    throw uncertainSpxError(
+      `SPX không trả về bản ghi xác nhận ${actionLabel} cho vận đơn ${trackingNo} nên chưa rõ kết quả. Kiểm tra lại trên SPX trước khi thử lại.`
+    );
+  }
+  return confirmed;
 }
 
 export const SPX_ORDER_STATUS_TEXT: Record<number, string> = {
@@ -113,6 +187,7 @@ async function spxPost(path: string, body: Record<string, any>): Promise<any> {
   const signParams = { "app-id": appId, "random-num": randomNum, timestamp, ...fullBody };
   const checkSign = computeCheckSign(signParams, config.appSecret);
 
+  const mutating = SPX_MUTATING_PATHS.has(path);
   let res: Response;
   try {
     res = await fetch(`${host}${path}`, {
@@ -125,17 +200,36 @@ async function spxPost(path: string, body: Record<string, any>): Promise<any> {
         "random-num": String(randomNum),
       },
       body: JSON.stringify(fullBody),
+      signal: AbortSignal.timeout(20000),
     });
   } catch (e: any) {
-    throw new Error(`Không gọi được SPX: ${e.message || e}`);
+    const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
+    if (mutating) {
+      throw uncertainSpxError(
+        `Chưa rõ SPX đã xử lý yêu cầu hay chưa (${timedOut ? "hết thời gian chờ" : "lỗi mạng"} sau khi đã gửi). Kiểm tra lại trên SPX trước khi thử lại để tránh trùng vận đơn.`
+      );
+    }
+    throw new Error(
+      `Không gọi được SPX: ${timedOut ? "hết thời gian chờ" : e.message || e}`
+    );
   }
   let json: any;
   try {
     json = await res.json();
   } catch {
+    if (mutating) {
+      throw uncertainSpxError(
+        `Chưa rõ SPX đã xử lý yêu cầu hay chưa (SPX trả HTTP ${res.status} không phải JSON). Kiểm tra lại trên SPX trước khi thử lại.`
+      );
+    }
     throw new Error(`SPX trả về không phải JSON (HTTP ${res.status}).`);
   }
   if (json.ret_code !== 0) {
+    if (mutating && res.status >= 500 && json.ret_code === undefined) {
+      throw uncertainSpxError(
+        `Chưa rõ SPX đã xử lý yêu cầu hay chưa (SPX trả HTTP ${res.status} không kèm mã lỗi rõ ràng). Kiểm tra lại trên SPX trước khi thử lại.`
+      );
+    }
     throw new SpxApiError(json.ret_code, json.message || "SPX báo lỗi", undefined);
   }
   return json.data;
@@ -294,7 +388,9 @@ export async function spxCreateOrder(
   }
   const created = Array.isArray(data.orders) && data.orders[0];
   if (!created || !created.tracking_no) {
-    throw new Error("SPX không trả về mã vận đơn.");
+    throw uncertainSpxError(
+      "SPX không trả về mã vận đơn và cũng không báo lỗi rõ ràng nên chưa rõ vận đơn đã được tạo hay chưa. Kiểm tra lại trên SPX trước khi tạo lại."
+    );
   }
   return created;
 }
@@ -305,11 +401,7 @@ export async function spxCancelOrder(trackingNo: string, reason = 2) {
   const data = await spxPost("/open/api/v1/order/cancel_order", {
     orders: [{ tracking_no: trackingNo, cancel_reason: reason }],
   });
-  const fail = Array.isArray(data.fail_list) && data.fail_list[0];
-  if (fail) {
-    throw new SpxApiError(fail.ret_code || 4000, fail.message || "Hủy đơn SPX thất bại", fail.debug_msg);
-  }
-  return data.orders?.[0] || { tracking_no: trackingNo };
+  return assertSpxShipmentConfirmed(data, trackingNo, "hủy đơn");
 }
 
 // ---------- Tra cứu hành trình ----------
@@ -403,7 +495,17 @@ export async function spxGetWaybill(trackingNo: string) {
   if (fail) {
     throw new SpxApiError(fail.ret_code || 3000, fail.message || "Lấy vận đơn SPX thất bại", fail.debug_msg);
   }
-  return data.orders?.[0] || null;
+  const waybill =
+    (Array.isArray(data.orders) ? data.orders : []).find(
+      (row: any) => String(row?.tracking_no || "") === trackingNo
+    ) || null;
+  if (!waybill) {
+    throw new SpxApiError(
+      3000,
+      `SPX không trả về vận đơn khớp mã ${trackingNo}.`
+    );
+  }
+  return waybill;
 }
 
 // ---------- Sửa đơn (1.9, bản cũ) ----------
@@ -429,11 +531,7 @@ export async function spxUpdateOrder(
       },
     ],
   });
-  const fail = Array.isArray(data.fail_list) && data.fail_list[0];
-  if (fail) {
-    throw new SpxApiError(fail.ret_code || 4000, fail.message || "Sửa đơn SPX thất bại", fail.debug_msg);
-  }
-  return data.orders?.[0] || { tracking_no: trackingNo };
+  return assertSpxShipmentConfirmed(data, trackingNo, "sửa đơn");
 }
 
 // ---------- Sửa đơn (1.11 Update Order V2 — thay thế 1.9 đã Deprecated) ----------
@@ -535,5 +633,8 @@ export async function spxUpdateOrderV2(input: SpxUpdateV2Input) {
       .join("; ");
     throw new SpxApiError(0, `SPX cập nhật một phần thất bại: ${names}`);
   }
+  // Success requires a confirmation record for this shipment; an
+  // empty/foreign response is an uncertain outcome, not a success.
+  assertSpxShipmentConfirmed(data, input.trackingNo, "sửa đơn");
   return data;
 }

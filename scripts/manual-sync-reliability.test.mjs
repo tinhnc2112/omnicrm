@@ -20,7 +20,8 @@ test("manual sync has a time budget and reports incomplete instead of silent suc
 });
 
 test("graph conversation fetches cannot hang the whole sync", () => {
-  assert.match(meta, /AbortSignal\.timeout\(20000\)/);
+  assert.match(meta, /AbortSignal\.timeout\(opts\.timeoutMs \?\? 15000\)/);
+  assert.match(meta, /timeoutMs: 20000/);
 });
 
 test("manual sync is chunked, resumable and persists progress", () => {

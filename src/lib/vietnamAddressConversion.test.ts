@@ -145,6 +145,27 @@ describe("convertLegacyAddress", () => {
     assert.equal(converted?.province, "Thành phố Hải Phòng");
   });
 
+  it("huyen mau thuan voi xa/tinh thi chan, khong bo qua huyen", () => {
+    assert.throws(
+      () =>
+        convertLegacyAddress({
+          province: "Hậu Giang",
+          district: "Huyện Châu Thành",
+          ward: "Xã Long Thạnh",
+        }),
+      AmbiguousLegacyAddressError
+    );
+    assert.throws(
+      () =>
+        convertLegacyAddress({
+          province: "An Giang",
+          district: "Huyện Châu Phú",
+          ward: "Xã Phú Hội",
+        }),
+      AmbiguousLegacyAddressError
+    );
+  });
+
   it("xa cu bi chia cho nhieu xa moi thi chan, khong doan", () => {
     assert.throws(
       () =>

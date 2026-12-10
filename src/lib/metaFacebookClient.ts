@@ -5,6 +5,7 @@
 
 import {
   buildSubscribedFields,
+  sanitizeMetaError,
   collectPaginated,
   dedupeComments,
   mapAdToStory,
@@ -20,20 +21,37 @@ export interface MetaSendResponse {
 export class MetaApiError extends Error {
   metaCode?: number;
   metaSubcode?: number;
-  constructor(message: string, metaCode?: number, metaSubcode?: number) {
+  // True when the request may already have been processed by Meta
+  // (timeout / network failure / 5xx without a Meta error body after a
+  // mutating request was sent). Callers must not blindly retry a send
+  // whose outcome is uncertain, or the customer may get it twice.
+  uncertain?: boolean;
+  code?: string;
+  constructor(
+    message: string,
+    metaCode?: number,
+    metaSubcode?: number,
+    opts?: { uncertain?: boolean; code?: string }
+  ) {
     super(message);
     this.name = "MetaApiError";
     this.metaCode = metaCode;
     this.metaSubcode = metaSubcode;
+    this.uncertain = opts?.uncertain;
+    this.code = opts?.code;
   }
 }
 
-function throwMetaError(data: any, fallback: string): never {
+function throwMetaError(data: any, fallback: string, token?: string): never {
   throw new MetaApiError(
-    data?.error?.message || fallback,
+    sanitizeMetaError(data?.error?.message || fallback, token ? [token] : []),
     data?.error?.code,
     data?.error?.error_subcode
   );
+}
+
+export function isMetaUncertainOutcome(error: unknown): boolean {
+  return Boolean((error as { uncertain?: boolean } | null)?.uncertain);
 }
 
 export interface MetaPageProfile {
@@ -50,51 +68,125 @@ export class MetaFacebookClient {
   private apiVersion = "v21.0";
   private baseUrl = "https://graph.facebook.com";
 
-  // Graph GET with the token in the Authorization header (never in the
-  // URL, so it cannot leak into logs). Throws MetaApiError with the
-  // Meta error code preserved for caller-side classification.
-  private async graphGet(path: string, token: string, params: Record<string, string> = {}) {
+  // Every Graph request: token in the Authorization header (never in
+  // the URL, so it cannot leak into logs), a hard timeout, and error
+  // messages scrubbed of the token. A timeout/network failure or a
+  // 5xx without a Meta error body on a MUTATING request is reported
+  // as uncertain (Meta may already have processed it); an explicit
+  // Meta error response is a definite rejection.
+  private async graphRequest(
+    path: string,
+    token: string,
+    opts: {
+      method?: string;
+      params?: Record<string, string>;
+      body?: unknown;
+      timeoutMs?: number;
+      mutating?: boolean;
+      fallbackError?: string;
+    } = {}
+  ) {
     const url = new URL(`${this.baseUrl}/${this.apiVersion}/${path.replace(/^\//, "")}`);
-    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-    const res = await fetch(url.toString(), {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    for (const [k, v] of Object.entries(opts.params || {})) url.searchParams.set(k, v);
+    let res: Response;
+    try {
+      res = await fetch(url.toString(), {
+        method: opts.method || "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        },
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 15000),
+      });
+    } catch (e: any) {
+      const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
+      throw new MetaApiError(
+        sanitizeMetaError(
+          opts.mutating
+            ? `Chưa rõ Meta đã xử lý yêu cầu hay chưa (${timedOut ? "hết thời gian chờ" : "lỗi mạng"} sau khi đã gửi). Kiểm tra lại trên Facebook trước khi gửi lại để tránh trùng.`
+            : `Không gọi được Meta Graph (${timedOut ? "hết thời gian chờ" : "lỗi mạng"}).`,
+          [token]
+        ),
+        undefined,
+        undefined,
+        {
+          uncertain: Boolean(opts.mutating),
+          code: opts.mutating ? "META_OUTCOME_UNKNOWN" : "META_NETWORK_ERROR",
+        }
+      );
+    }
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok || data?.error) {
-      throwMetaError(data, `Meta Graph lỗi ${res.status}`);
+      if (opts.mutating && res.status >= 500 && !data?.error) {
+        throw new MetaApiError(
+          `Chưa rõ Meta đã xử lý yêu cầu hay chưa (Meta trả HTTP ${res.status} không kèm lỗi rõ ràng). Kiểm tra lại trên Facebook trước khi gửi lại để tránh trùng.`,
+          undefined,
+          undefined,
+          { uncertain: true, code: "META_OUTCOME_UNKNOWN" }
+        );
+      }
+      throwMetaError(data, opts.fallbackError || `Meta Graph lỗi ${res.status}`, token);
+    }
+    if (data?.success === false) {
+      throw new MetaApiError(
+        sanitizeMetaError(opts.fallbackError || "Meta từ chối yêu cầu.", [token])
+      );
+    }
+    return data;
+  }
+
+  private async graphGet(
+    path: string,
+    token: string,
+    params: Record<string, string> = {},
+    timeoutMs?: number
+  ) {
+    return this.graphRequest(path, token, { params, timeoutMs });
+  }
+
+  // Send one Messenger message and require Meta's message_id as proof.
+  // A 200 without message_id is an uncertain outcome, not a success.
+  private async sendGraphMessage(
+    pageAccessToken: string,
+    payload: unknown,
+    fallbackError: string
+  ): Promise<MetaSendResponse> {
+    const data = await this.graphRequest("me/messages", pageAccessToken, {
+      method: "POST",
+      body: payload,
+      mutating: true,
+      fallbackError,
+    });
+    if (!data?.message_id) {
+      throw new MetaApiError(
+        "Meta không trả về mã tin nhắn nên chưa rõ tin đã gửi hay chưa. Kiểm tra lại đoạn chat trước khi gửi lại để tránh trùng.",
+        undefined,
+        undefined,
+        { uncertain: true, code: "META_OUTCOME_UNKNOWN" }
+      );
     }
     return data;
   }
 
   /**
    * 1. Gửi tin nhắn văn bản trực tiếp đến Messenger của khách
-   * POST https://graph.facebook.com/v21.0/me/messages?access_token=...
+   * POST https://graph.facebook.com/v21.0/me/messages (token ở header Authorization)
    */
   async sendMessage(
     pageAccessToken: string,
     recipientPsid: string,
     text: string
   ): Promise<MetaSendResponse> {
-    const url = `${this.baseUrl}/${this.apiVersion}/me/messages?access_token=${pageAccessToken}`;
-
-    const payload = {
-      recipient: { id: recipientPsid },
-      messaging_type: "RESPONSE",
-      message: { text: text.trim() },
-    };
-
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    if (!res.ok) {
-      throwMetaError(data, "Lỗi gửi tin nhắn qua Meta Graph API");
-    }
-
-    return data;
+    return this.sendGraphMessage(
+      pageAccessToken,
+      {
+        recipient: { id: recipientPsid },
+        messaging_type: "RESPONSE",
+        message: { text: text.trim() },
+      },
+      "Lỗi gửi tin nhắn qua Meta Graph API"
+    );
   }
 
   /**
@@ -104,34 +196,23 @@ export class MetaFacebookClient {
    * (đã xác nhận / đang chuẩn bị / đang giao / đã giao). TUYỆT ĐỐI không
    * dùng cho quảng cáo, chào hàng hay chat thường — Meta có thể phạt hoặc
    * khóa quyền gửi tin của app.
-   * POST https://graph.facebook.com/v21.0/me/messages?access_token=...
+   * POST https://graph.facebook.com/v21.0/me/messages (token ở header Authorization)
    */
   async sendOrderUpdateMessage(
     pageAccessToken: string,
     recipientPsid: string,
     text: string
   ): Promise<MetaSendResponse> {
-    const url = `${this.baseUrl}/${this.apiVersion}/me/messages?access_token=${pageAccessToken}`;
-
-    const payload = {
-      recipient: { id: recipientPsid },
-      messaging_type: "MESSAGE_TAG",
-      tag: "POST_PURCHASE_UPDATE",
-      message: { text: text.trim() },
-    };
-
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    if (!res.ok) {
-      throwMetaError(data, "Lỗi gửi tin cập nhật đơn hàng qua Meta Graph API");
-    }
-
-    return data;
+    return this.sendGraphMessage(
+      pageAccessToken,
+      {
+        recipient: { id: recipientPsid },
+        messaging_type: "MESSAGE_TAG",
+        tag: "POST_PURCHASE_UPDATE",
+        message: { text: text.trim() },
+      },
+      "Lỗi gửi tin cập nhật đơn hàng qua Meta Graph API"
+    );
   }
 
   /**
@@ -143,34 +224,23 @@ export class MetaFacebookClient {
     type: "image" | "file" | "video" | "audio",
     url: string
   ): Promise<MetaSendResponse> {
-    const apiUrl = `${this.baseUrl}/${this.apiVersion}/me/messages?access_token=${pageAccessToken}`;
-
-    const payload = {
-      recipient: { id: recipientPsid },
-      messaging_type: "RESPONSE",
-      message: {
-        attachment: {
-          type,
-          payload: {
-            url,
-            is_reusable: true,
+    return this.sendGraphMessage(
+      pageAccessToken,
+      {
+        recipient: { id: recipientPsid },
+        messaging_type: "RESPONSE",
+        message: {
+          attachment: {
+            type,
+            payload: {
+              url,
+              is_reusable: true,
+            },
           },
         },
       },
-    };
-
-    const res = await fetch(apiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const data = await res.json();
-    if (!res.ok) {
-      throwMetaError(data, "Lỗi gửi file đính kèm qua Meta Graph API");
-    }
-
-    return data;
+      "Lỗi gửi file đính kèm qua Meta Graph API"
+    );
   }
 
   /**
@@ -184,7 +254,7 @@ export class MetaFacebookClient {
    * chứng minh ứng dụng khác đang giữ thread. Route gửi vì vậy thử gửi
    * trực tiếp trước và chỉ gọi hàm này khi Meta xác nhận thread đang bị
    * ứng dụng khác kiểm soát.
-   * POST https://graph.facebook.com/v21.0/{page_id}/take_thread_control?access_token=...
+   * POST https://graph.facebook.com/v21.0/{page_id}/take_thread_control (token ở header Authorization)
    * body: { recipient: { id: <PSID> }, metadata: "omnicrm-take-control" }
    */
   async takeThreadControl(
@@ -192,58 +262,56 @@ export class MetaFacebookClient {
     pageAccessToken: string,
     recipientPsid: string
   ): Promise<any> {
-    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/take_thread_control?access_token=${pageAccessToken}`;
-
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        recipient: { id: recipientPsid },
-        metadata: "omnicrm-take-control",
-      }),
-    });
-
-    const data = await res.json();
-    if (!res.ok) {
-      // Giữ lại mã lỗi Meta (code / error_subcode) để route gửi phân biệt
-      // trường hợp 2018464 (chưa phải ứng dụng mặc định) với lỗi khác.
-      throwMetaError(data, "Không lấy được quyền điều khiển đoạn chat");
+    // Giữ lại mã lỗi Meta (code / error_subcode) để route gửi phân biệt
+    // trường hợp 2018464 (chưa phải ứng dụng mặc định) với lỗi khác.
+    const data = await this.graphRequest(
+      `${pageId}/take_thread_control`,
+      pageAccessToken,
+      {
+        method: "POST",
+        body: {
+          recipient: { id: recipientPsid },
+          metadata: "omnicrm-take-control",
+        },
+        mutating: true,
+        fallbackError: "Không lấy được quyền điều khiển đoạn chat",
+      }
+    );
+    if (data?.success !== true) {
+      throw new MetaApiError(
+        "Meta không xác nhận đã lấy được quyền điều khiển đoạn chat nên chưa rõ kết quả.",
+        undefined,
+        undefined,
+        { uncertain: true, code: "META_OUTCOME_UNKNOWN" }
+      );
     }
-
     return data;
   }
 
   /**
    * 2. Lấy thông tin Fanpage từ Page Access Token
-   * GET https://graph.facebook.com/v21.0/me?fields=id,name,picture&access_token=...
+   * GET https://graph.facebook.com/v21.0/me?fields=id,name,picture (token ở header Authorization)
    */
   async getPageProfile(pageAccessToken: string): Promise<MetaPageProfile> {
-    const url = `${this.baseUrl}/${this.apiVersion}/me?fields=id,name,picture.type(large)&access_token=${pageAccessToken}`;
-
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Token Facebook không hợp lệ hoặc đã hết hạn");
-    }
-
-    return data;
+    return this.graphRequest("me", pageAccessToken, {
+      params: { fields: "id,name,picture.type(large)" },
+      fallbackError: "Token Facebook không hợp lệ hoặc đã hết hạn",
+    });
   }
 
   /**
    * 3. Lấy tên và avatar của khách hàng từ Facebook PSID
-   * GET https://graph.facebook.com/v21.0/{PSID}?fields=id,name,profile_pic&access_token=...
+   * GET https://graph.facebook.com/v21.0/{PSID}?fields=id,name,profile_pic (token ở header Authorization)
    */
   async getUserProfile(userPsid: string, pageAccessToken: string) {
-    const url = `${this.baseUrl}/${this.apiVersion}/${userPsid}?fields=id,name,first_name,last_name,profile_pic&access_token=${pageAccessToken}`;
-
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!res.ok) {
+    try {
+      return await this.graphGet(encodeURIComponent(userPsid), pageAccessToken, {
+        fields: "id,name,first_name,last_name,profile_pic",
+      });
+    } catch {
       // Nếu không lấy được do chính sách quyền riêng tư, trả về ID
       return { id: userPsid, name: "Khách Hàng Facebook" };
     }
-
-    return data;
   }
 
   /**
@@ -264,16 +332,12 @@ export class MetaFacebookClient {
       // still preserves every Messenger field this app depends on.
     }
     const fields = buildSubscribedFields(existingFields);
-    const url = new URL(`${this.baseUrl}/${this.apiVersion}/${pageId}/subscribed_apps`);
-    url.searchParams.set("subscribed_fields", fields.join(","));
-    const res = await fetch(url.toString(), {
+    const data = await this.graphRequest(`${pageId}/subscribed_apps`, pageAccessToken, {
       method: "POST",
-      headers: { Authorization: `Bearer ${pageAccessToken}` },
+      params: { subscribed_fields: fields.join(",") },
+      mutating: true,
+      fallbackError: "Lỗi đăng ký Webhook với Fanpage",
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data?.error) {
-      throwMetaError(data, "Lỗi đăng ký Webhook với Fanpage");
-    }
     return {
       success: data.success === true,
       subscribedFields: fields,
@@ -299,25 +363,33 @@ export class MetaFacebookClient {
     const fields =
       "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}";
     const batchLimit = Math.min(maxConversations, 50);
-    let nextUrl: string | null = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=${batchLimit}&access_token=${pageAccessToken}`;
-
-    while (nextUrl && allConversations.length < maxConversations) {
+    // Page by cursor only: paging.next embeds the token in its URL, so
+    // it is never followed as-is.
+    let after: string | null = null;
+    let firstPage = true;
+    while ((firstPage || after) && allConversations.length < maxConversations) {
+      firstPage = false;
       try {
-        const res: Response = await fetch(nextUrl, { signal: AbortSignal.timeout(20000) });
-        const data: any = await res.json();
-        if (!res.ok) {
-          console.error("Lỗi lấy trang hội thoại từ Facebook:", data.error?.message);
-          break;
-        }
-
+        const data: any = await this.graphGet(
+          `${pageId}/conversations`,
+          pageAccessToken,
+          {
+            fields,
+            limit: String(batchLimit),
+            ...(after ? { after } : {}),
+          },
+          20000
+        );
         const batch = data.data || [];
         if (batch.length === 0) break;
-
         allConversations.push(...batch);
-
-        nextUrl = data.paging?.next || null;
-      } catch (e) {
-        console.error("Lỗi gọi Facebook Graph API khi phân trang:", e);
+        after = data.paging?.cursors?.after || null;
+        if (!data.paging?.next) break;
+      } catch (e: any) {
+        console.error(
+          "Lỗi gọi Facebook Graph API khi phân trang:",
+          sanitizeMetaError(e, [pageAccessToken])
+        );
         break;
       }
     }
@@ -340,13 +412,19 @@ export class MetaFacebookClient {
   ): Promise<{ conversations: any[]; nextAfter: string | null }> {
     const fields =
       "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}";
-    let url = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=${limit}&access_token=${pageAccessToken}`;
-    if (after) url += `&after=${encodeURIComponent(after)}`;
-    const res: Response = await fetch(url, { signal: AbortSignal.timeout(20000) });
-    const data: any = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không đọc được hội thoại từ Facebook");
-    }
+    const data: any = await this.graphRequest(
+      `${pageId}/conversations`,
+      pageAccessToken,
+      {
+        params: {
+          fields,
+          limit: String(limit),
+          ...(after ? { after } : {}),
+        },
+        timeoutMs: 20000,
+        fallbackError: "Không đọc được hội thoại từ Facebook",
+      }
+    );
     return {
       conversations: data.data || [],
       nextAfter: data.paging?.cursors?.after || null,
@@ -363,13 +441,11 @@ export class MetaFacebookClient {
   async getMessageById(messageId: string, pageAccessToken: string) {
     const fields =
       "id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload}";
-    const url = `${this.baseUrl}/${this.apiVersion}/${encodeURIComponent(messageId)}?fields=${fields}&access_token=${pageAccessToken}`;
-    const res: Response = await fetch(url, { signal: AbortSignal.timeout(10000) });
-    const data: any = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không đọc được tin nhắn");
-    }
-    return data;
+    return this.graphRequest(encodeURIComponent(messageId), pageAccessToken, {
+      params: { fields },
+      timeoutMs: 10000,
+      fallbackError: "Không đọc được tin nhắn",
+    });
   }
 
   /**
@@ -429,7 +505,7 @@ export class MetaFacebookClient {
         edgeStats.push({
           edge: spec.edge,
           count: 0,
-          error: `${err?.metaCode ? `#${err.metaCode} ` : ""}${err?.message || err}`,
+          error: `${err?.metaCode ? `#${err.metaCode} ` : ""}${sanitizeMetaError(err, [pageAccessToken])}`,
         });
       }
     }
@@ -453,12 +529,10 @@ export class MetaFacebookClient {
     // attachments (phân loại ảnh/video). Trường "type" đã bỏ vì Meta báo
     // lỗi #12 (deprecated từ v3.3); "shares" cũng lỗi #12 nên không lấy.
     const fields = "id,message,created_time,permalink_url,full_picture,is_published,from{id,name,picture},status_type,attachments{type,media_type},likes.summary(true),comments.summary(true)";
-    const url = `${this.baseUrl}/${this.apiVersion}/${pageId}/posts?fields=${fields}&limit=${limit}&access_token=${pageAccessToken}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không đọc được bài viết từ Facebook");
-    }
+    const data = await this.graphRequest(`${pageId}/posts`, pageAccessToken, {
+      params: { fields, limit: String(limit) },
+      fallbackError: "Không đọc được bài viết từ Facebook",
+    });
     return data.data || [];
   }
 
@@ -498,7 +572,7 @@ export class MetaFacebookClient {
     try {
       return await this.getPostByIdDetailed(postId, pageAccessToken);
     } catch (err: any) {
-      console.error(`Không đọc được bài ${postId}:`, err?.message || err);
+      console.error(`Không đọc được bài ${postId}:`, sanitizeMetaError(err, [pageAccessToken]));
       return null;
     }
   }
@@ -576,13 +650,19 @@ export class MetaFacebookClient {
     const fields = "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent";
     // filter=stream tra ca binh luan tra loi (reply) long nhau; mac dinh chi
     // tra binh luan goc. Hop thu can ca reply cua Trang nen dung stream.
-    const filter = includeReplies ? "&filter=stream" : "";
-    const url = `${this.baseUrl}/${this.apiVersion}/${postId}/comments?fields=${fields}${filter}&order=reverse_chronological&limit=${limit}&access_token=${pageAccessToken}`;
-    const res: Response = await fetch(url);
-    const data: any = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không đọc được bình luận từ Facebook");
-    }
+    const data = await this.graphRequest(
+      `${encodeURIComponent(postId)}/comments`,
+      pageAccessToken,
+      {
+        params: {
+          fields,
+          ...(includeReplies ? { filter: "stream" } : {}),
+          order: "reverse_chronological",
+          limit: String(limit),
+        },
+        fallbackError: "Không đọc được bình luận từ Facebook",
+      }
+    );
     return data.data || [];
   }
 
@@ -621,11 +701,23 @@ export class MetaFacebookClient {
    * POST https://graph.facebook.com/v21.0/{comment_id}?is_hidden=true|false
    */
   async setCommentHidden(commentId: string, pageAccessToken: string, hidden: boolean) {
-    const url = `${this.baseUrl}/${this.apiVersion}/${commentId}?is_hidden=${hidden}&access_token=${pageAccessToken}`;
-    const res = await fetch(url, { method: "POST" });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không ẩn/hiện được bình luận");
+    const data = await this.graphRequest(
+      encodeURIComponent(commentId),
+      pageAccessToken,
+      {
+        method: "POST",
+        params: { is_hidden: String(hidden) },
+        mutating: true,
+        fallbackError: "Không ẩn/hiện được bình luận",
+      }
+    );
+    if (data?.success !== true) {
+      throw new MetaApiError(
+        "Meta không xác nhận đã ẩn/hiện bình luận nên chưa rõ kết quả.",
+        undefined,
+        undefined,
+        { uncertain: true, code: "META_OUTCOME_UNKNOWN" }
+      );
     }
     return data;
   }
@@ -635,11 +727,22 @@ export class MetaFacebookClient {
    * POST https://graph.facebook.com/v21.0/{comment_id}/likes
    */
   async likeComment(commentId: string, pageAccessToken: string) {
-    const url = `${this.baseUrl}/${this.apiVersion}/${commentId}/likes?access_token=${pageAccessToken}`;
-    const res = await fetch(url, { method: "POST" });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không thích được bình luận");
+    const data = await this.graphRequest(
+      `${encodeURIComponent(commentId)}/likes`,
+      pageAccessToken,
+      {
+        method: "POST",
+        mutating: true,
+        fallbackError: "Không thích được bình luận",
+      }
+    );
+    if (data?.success !== true) {
+      throw new MetaApiError(
+        "Meta không xác nhận đã thích bình luận nên chưa rõ kết quả.",
+        undefined,
+        undefined,
+        { uncertain: true, code: "META_OUTCOME_UNKNOWN" }
+      );
     }
     return data;
   }
@@ -649,15 +752,19 @@ export class MetaFacebookClient {
    * POST https://graph.facebook.com/v21.0/{comment_id}/comments?message=...
    */
   async replyToComment(commentId: string, pageAccessToken: string, message: string) {
-    const url = `${this.baseUrl}/${this.apiVersion}/${commentId}/comments?access_token=${pageAccessToken}`;
-    const res = await fetch(url, {
+    const data = await this.graphRequest(`${encodeURIComponent(commentId)}/comments`, pageAccessToken, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: message.trim() }),
+      body: { message: message.trim() },
+      mutating: true,
+      fallbackError: "Không trả lời được bình luận",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không trả lời được bình luận");
+    if (!data?.id) {
+      throw new MetaApiError(
+        "Meta không trả về mã bình luận nên chưa rõ bình luận đã đăng hay chưa. Kiểm tra lại bài viết trước khi đăng lại để tránh trùng.",
+        undefined,
+        undefined,
+        { uncertain: true, code: "META_OUTCOME_UNKNOWN" }
+      );
     }
     return data;
   }
@@ -667,15 +774,19 @@ export class MetaFacebookClient {
    * POST https://graph.facebook.com/v21.0/{post_id}/comments?message=...
    */
   async commentOnPost(postId: string, pageAccessToken: string, message: string) {
-    const url = `${this.baseUrl}/${this.apiVersion}/${postId}/comments?access_token=${pageAccessToken}`;
-    const res = await fetch(url, {
+    const data = await this.graphRequest(`${encodeURIComponent(postId)}/comments`, pageAccessToken, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: message.trim() }),
+      body: { message: message.trim() },
+      mutating: true,
+      fallbackError: "Không bình luận được lên bài viết",
     });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error?.message || "Không bình luận được lên bài viết");
+    if (!data?.id) {
+      throw new MetaApiError(
+        "Meta không trả về mã bình luận nên chưa rõ bình luận đã đăng hay chưa. Kiểm tra lại bài viết trước khi đăng lại để tránh trùng.",
+        undefined,
+        undefined,
+        { uncertain: true, code: "META_OUTCOME_UNKNOWN" }
+      );
     }
     return data;
   }

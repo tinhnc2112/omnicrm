@@ -72,6 +72,9 @@ export async function collectAccountsPages(
       break;
     }
     if (url.protocol !== "https:" || url.hostname !== "graph.facebook.com") break;
+    // paging.next embeds the token in the URL; the caller sends it in
+    // the Authorization header instead, so strip it before following.
+    url.searchParams.delete("access_token");
     current = await fetchNext(url.toString());
     if (current?.error) break;
   }

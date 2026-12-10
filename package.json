@@ -9,7 +9,8 @@
     "start": "next start",
     "prisma:generate": "prisma generate",
     "test:audit-backend": "node --test scripts/audit-backend.test.mjs",
-    "test:integration-perf": "node --test scripts/integration-perf.test.mjs scripts/quote-follow-up.test.mjs scripts/order-api.test.mjs"
+    "test:integration-perf": "node --test scripts/integration-perf.test.mjs scripts/quote-follow-up.test.mjs scripts/order-api.test.mjs",
+    "test:spx-meta": "node --test scripts/spx-meta-integration.test.mjs"
   },
   "keywords": [],
   "author": "",

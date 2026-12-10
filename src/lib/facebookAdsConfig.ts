@@ -104,6 +104,7 @@ async function graphGet(
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   const res = await fetchImpl(url.toString(), {
     headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15000),
   });
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok || data?.error) {
@@ -183,10 +184,15 @@ export async function inspectUserToken(
   let isValid = true;
   if (opts.appId && opts.appSecret) {
     try {
-      const url = new URL("https://graph.facebook.com/v21.0/debug_token");
-      url.searchParams.set("input_token", userToken);
-      const res = await fetchImpl(url.toString(), {
-        headers: { Authorization: `Bearer ${opts.appId}|${opts.appSecret}` },
+      // input_token goes in the POST body, never the URL.
+      const res = await fetchImpl("https://graph.facebook.com/v21.0/debug_token", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${opts.appId}|${opts.appSecret}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ input_token: userToken }),
+        signal: AbortSignal.timeout(15000),
       });
       const data: any = await res.json().catch(() => ({}));
       const info = data?.data;

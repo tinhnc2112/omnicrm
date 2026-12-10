@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { metaClient } from "@/lib/metaFacebookClient";
+import { metaClient, isMetaUncertainOutcome } from "@/lib/metaFacebookClient";
+import { sanitizeMetaError } from "@/lib/facebookAdsLogic.js";
 import { getFbWebhookConfig } from "@/lib/webhookConfig";
 import { RequestTiming } from "@/lib/timing";
 import {
@@ -13,7 +14,25 @@ import { appendSentFacebookMessage } from "@/lib/realConversationsStore";
 function metaSendErrorResponse(error: any) {
   const metaCode = error?.metaCode;
   const metaSubcode = error?.metaSubcode;
-  console.error("Gửi tin Facebook thất bại:", { metaCode, metaSubcode, message: error?.message });
+  console.error("Gửi tin Facebook thất bại:", {
+    metaCode,
+    metaSubcode,
+    uncertain: Boolean(error?.uncertain),
+    message: sanitizeMetaError(error),
+  });
+  if (isMetaUncertainOutcome(error)) {
+    return NextResponse.json(
+      {
+        success: false,
+        uncertain: true,
+        code: "META_OUTCOME_UNKNOWN",
+        error:
+          sanitizeMetaError(error) ||
+          "Chưa rõ Meta đã gửi tin hay chưa. Kiểm tra lại đoạn chat trước khi gửi lại để tránh trùng.",
+      },
+      { status: 502 }
+    );
+  }
   if (metaCode === 27 || metaCode === 2018464 || metaSubcode === 2018464) {
     return NextResponse.json({ success:false, code:"THREAD_CONTROL_NOT_DEFAULT_APP", metaCode, metaSubcode,
       error:"Không gửi được vì Conversation Routing chưa bật hoặc OmniCRM chưa phải ứng dụng mặc định của Trang. Vào Cài đặt Trang → Tin nhắn nâng cao (Conversation Routing) → chọn Omni CRM làm ứng dụng mặc định, rồi gửi lại. Khi đó AI Meta có thể không còn tự giữ/trả lời các đoạn chat mới." }, { status:409 });
@@ -35,7 +54,7 @@ function metaSendErrorResponse(error: any) {
       error:"Token của Trang đã hết hạn hoặc bị thu hồi. Cần đổi lại Page Access Token trong Cài đặt OmniCRM." }, { status:403 });
   }
   return NextResponse.json({ success:false, code:"META_SEND_FAILED", metaCode, metaSubcode,
-    error: error?.message || "Meta từ chối gửi tin nhắn." }, { status:502 });
+    error: sanitizeMetaError(error) || "Meta từ chối gửi tin nhắn." }, { status:502 });
 }
 
 export async function POST(req: NextRequest) {
@@ -122,7 +141,11 @@ export async function POST(req: NextRequest) {
     }
 
     const attachmentResults: unknown[] = [];
-    for (const att of attachments) {
+    const failedAttachmentIndexes: number[] = [];
+    const uncertainAttachmentIndexes: number[] = [];
+    let firstAttachmentError: unknown = null;
+    for (let index = 0; index < attachments.length; index++) {
+      const att = attachments[index];
       let attUrl = typeof att?.url === "string" ? att.url : "";
       // New Neon uploads (/api/upload/<id>?token=...) and legacy
       // /uploads/ both become absolute via publicDomain for Meta fetch.
@@ -135,7 +158,15 @@ export async function POST(req: NextRequest) {
       else if (att?.type === "VIDEO") attType = "video";
       else if (att?.type === "AUDIO") attType = "audio";
 
-      if (!attUrl.startsWith("http")) continue;
+      if (!attUrl.startsWith("http")) {
+        // Invalid attachment URL is a definite per-file failure, never
+        // silently skipped.
+        failedAttachmentIndexes.push(index);
+        if (!firstAttachmentError) {
+          firstAttachmentError = new Error("Tệp đính kèm không có đường dẫn hợp lệ để gửi.");
+        }
+        continue;
+      }
       try {
         const attRes = await sendWithThreadRetry(() =>
           metaClient.sendAttachment(pageAccessToken, recipientPsid, attType, attUrl)
@@ -148,13 +179,53 @@ export async function POST(req: NextRequest) {
           );
         }
       } catch (e) {
-        if (!textResult) throw e;
-        const err = e as { metaCode?: number; metaSubcode?: number };
-        console.error("Lỗi gửi đính kèm lên Meta:", { metaCode: err?.metaCode, metaSubcode: err?.metaSubcode });
+        failedAttachmentIndexes.push(index);
+        if (isMetaUncertainOutcome(e)) uncertainAttachmentIndexes.push(index);
+        if (!firstAttachmentError) firstAttachmentError = e;
+        const err = e as { metaCode?: number; metaSubcode?: number; uncertain?: boolean };
+        console.error("Lỗi gửi đính kèm lên Meta:", {
+          index,
+          metaCode: err?.metaCode,
+          metaSubcode: err?.metaSubcode,
+          uncertain: Boolean(err?.uncertain),
+        });
       }
     }
     timing.mark("attachments");
     timing.log("facebook-send");
+    const failedAttachments = failedAttachmentIndexes.map((i) => attachments[i]);
+    const somethingSent = Boolean(textResult?.message_id) || attachmentResults.length > 0;
+    if (failedAttachmentIndexes.length > 0 && !somethingSent) {
+      // Nothing was confirmed sent: surface the first error as a
+      // definite/uncertain failure instead of a fake partial success.
+      throw firstAttachmentError || new Error("Không gửi được tệp đính kèm qua Meta.");
+    }
+    if (failedAttachmentIndexes.length > 0) {
+      // Partial success contract (client useCrmStore already handles
+      // it): HTTP 207, success=true, partial=true, and exactly which
+      // attachments failed so retry sends only those files.
+      const res = NextResponse.json(
+        {
+          success: true,
+          partial: true,
+          textResult,
+          attachmentResults,
+          failedAttachments,
+          failedAttachmentIndexes,
+          ...(uncertainAttachmentIndexes.length > 0
+            ? {
+                uncertain: true,
+                uncertainAttachmentIndexes,
+                error:
+                  "Một số tệp chưa rõ đã gửi hay chưa (Meta không xác nhận). Kiểm tra lại đoạn chat trước khi gửi lại các tệp đó để tránh trùng.",
+              }
+            : {}),
+        },
+        { status: 207 }
+      );
+      res.headers.set("Server-Timing", timing.header());
+      return res;
+    }
     const res = NextResponse.json({ success: true, textResult, attachmentResults });
     res.headers.set("Server-Timing", timing.header());
     return res;

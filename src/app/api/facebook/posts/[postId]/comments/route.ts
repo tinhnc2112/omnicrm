@@ -46,7 +46,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ postId: 
     return NextResponse.json({ success: true, data: result });
   } catch (error: any) {
     return NextResponse.json(
-      { success: false, error: error.message || "Không gửi được bình luận" },
+      { success: false, error: error.message || "Không gửi được bình luận", uncertain: Boolean(error.uncertain), code: error.code },
       { status: 500 }
     );
   }

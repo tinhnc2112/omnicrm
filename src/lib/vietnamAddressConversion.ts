@@ -66,6 +66,12 @@ function ambiguous(province: string, district: string, ward: string): never {
   );
 }
 
+function contradictoryDistrict(province: string, district: string, ward: string): never {
+  throw new AmbiguousLegacyAddressError(
+    `Địa chỉ "${[ward, district, province].filter(Boolean).join(", ")}" có quận/huyện không khớp với xã/phường và tỉnh đã nhập nên app không tự đoán tuyến SPX. Hãy kiểm tra lại quận/huyện, hoặc sửa đơn sang địa chỉ mới 2 cấp (tỉnh + xã/phường, bỏ quận/huyện) rồi đẩy lại.`
+  );
+}
+
 /**
  * Chuyen dia chi cu sang moi, giu nguyen ngu canh tinh + huyen + xa.
  * - Co huyen: tra dung khoa tinh cu + huyen cu + xa cu.
@@ -98,6 +104,46 @@ export function convertLegacyAddress(input: {
     if (targets.size > 1 || SPLIT.some((r) => r[0] === p && r[1] === d && r[2] === w)) {
       ambiguous(province, district, ward);
     }
+    // District is the predecessor district of an already-new ward
+    // (e.g. "Thanh pho Ho Chi Minh + Tan Uyen + Binh Co", or the same
+    // ward written under its old province). Only accept when the legacy
+    // map proves this district contained a ward that became exactly
+    // this new ward in exactly this province.
+    const predecessor = UNIQUE.filter(
+      (r) =>
+        r[1] === d &&
+        bareAddressName(r[4]) === w &&
+        (bareAddressName(r[3]) === p || r[0] === p)
+    );
+    const predecessorTargets = new Set(predecessor.map((r) => `${r[3]}|${r[4]}`));
+    if (predecessorTargets.size === 1) {
+      return {
+        province: predecessor[0][3],
+        ward: predecessor[0][4],
+        converted: bareAddressName(predecessor[0][3]) !== p,
+      };
+    }
+    // Province already written with its new name while district+ward
+    // are still the old pair (e.g. "Hai Phong + Nam Sach + Nam Chinh"):
+    // accept only when the legacy map proves that exact old
+    // district+ward became a ward of this new province.
+    const oldPairInNewProvince = UNIQUE.filter(
+      (r) => r[1] === d && r[2] === w && bareAddressName(r[3]) === p
+    );
+    const oldPairTargets = new Set(oldPairInNewProvince.map((r) => `${r[3]}|${r[4]}`));
+    if (oldPairTargets.size === 1) {
+      return {
+        province: oldPairInNewProvince[0][3],
+        ward: oldPairInNewProvince[0][4],
+        converted: true,
+      };
+    }
+    // A district was supplied but matches neither the legacy
+    // province+district+ward key nor a proven predecessor. Never fall
+    // through to the district-less lookups below: that would silently
+    // ignore a contradictory district (and could route a split ward
+    // through a same-named ward in another district).
+    contradictoryDistrict(province, district, ward);
   }
 
   // Dia chi da theo dia gioi moi: xa ton tai dung trong tinh moi.

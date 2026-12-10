@@ -99,7 +99,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ postId: 
     });
   } catch (error: any) {
     return NextResponse.json(
-      { success: false, error: error.message || "Không thực hiện được thao tác" },
+      { success: false, error: error.message || "Không thực hiện được thao tác", uncertain: Boolean(error.uncertain), code: error.code },
       { status: 500 }
     );
   }

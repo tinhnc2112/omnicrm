@@ -1961,8 +1961,8 @@ export default function SettingsPage() {
             </div>
             <div className="p-5 space-y-3">
               <p className="text-xs text-[#6E6E73]">
-                Bản xem trước dùng dữ liệu mẫu (mã vận đơn SPXVN06394765410C). Khi in
-                đơn thật, app điền đúng dữ liệu của đơn đó.
+                Bản xem trước dùng dữ liệu mẫu ghi rõ là mẫu (không phải mã vận
+                đơn thật). Khi in đơn thật, app điền đúng dữ liệu của đơn đó.
               </p>
               {labelPreviewLoading && (
                 <p className="text-sm text-muted-foreground py-8 text-center">

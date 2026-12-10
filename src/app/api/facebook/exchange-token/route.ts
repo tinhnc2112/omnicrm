@@ -37,6 +37,7 @@ export async function POST(req: NextRequest) {
     const exchangeRes = await fetch("https://graph.facebook.com/v21.0/oauth/access_token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      signal: AbortSignal.timeout(15000),
       body: new URLSearchParams({
         grant_type: "fb_exchange_token",
         client_id: appId,
@@ -66,6 +67,7 @@ export async function POST(req: NextRequest) {
     pagesUrl.searchParams.set("limit", "50");
     const pagesRes = await fetch(pagesUrl.toString(), {
       headers: { Authorization: `Bearer ${longLivedUserToken}` },
+      signal: AbortSignal.timeout(15000),
     });
     const pagesData = await pagesRes.json().catch(() => ({}));
     if (!pagesRes.ok || pagesData.error) {
@@ -85,6 +87,7 @@ export async function POST(req: NextRequest) {
     const accountRows = await collectAccountsPages(pagesData, async (url) => {
       const res = await fetch(url, {
         headers: { Authorization: `Bearer ${longLivedUserToken}` },
+        signal: AbortSignal.timeout(15000),
       });
       return res.json().catch(() => ({}));
     });

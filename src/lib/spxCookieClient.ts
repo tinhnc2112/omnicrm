@@ -139,11 +139,52 @@ export class SpxCookieNotConfiguredError extends Error {
 
 export class SpxWebCheckError extends Error {
   retcode: number;
+  uncertain = false;
   constructor(retcode: number, message: string) {
     super(message);
     this.name = "SpxWebCheckError";
     this.retcode = retcode;
   }
+}
+
+// SPX answered with an explicit retcode: a definite rejection, safe to
+// treat as "not done". The retcode is preserved for classification
+// (e.g. 120023 COD-address fallback, 30010 address already exists).
+export class SpxWebError extends Error {
+  retcode: number;
+  uncertain = false;
+  constructor(retcode: number, message: string) {
+    super(message);
+    this.name = "SpxWebError";
+    this.retcode = retcode;
+  }
+}
+
+// The mutating request was sent but no definite answer came back
+// (timeout / network failure / 5xx or non-JSON without a retcode /
+// success response missing its confirmation record). SPX may already
+// have created/cancelled/updated the shipment: callers must reconcile
+// before retrying instead of assuming failure.
+export class SpxUncertainOutcomeError extends Error {
+  code = "SPX_OUTCOME_UNKNOWN";
+  uncertain = true;
+  constructor(message?: string) {
+    super(
+      message ||
+        "Chưa rõ SPX đã xử lý yêu cầu hay chưa. Kiểm tra lại trên SPX trước khi thử lại để tránh trùng vận đơn."
+    );
+    this.name = "SpxUncertainOutcomeError";
+  }
+}
+
+export function isSpxUncertainOutcome(error: unknown): boolean {
+  return Boolean((error as { uncertain?: boolean } | null)?.uncertain);
+}
+
+function scrubSpxSecret(text: string, cookie: string): string {
+  let out = String(text || "");
+  if (cookie && cookie.length >= 8) out = out.split(cookie).join("[redacted]");
+  return out.replace(/Cookie:\s*[^\s]+/gi, "Cookie: [redacted]");
 }
 
 const SPX_WEB_BASE = "https://spx.vn";
@@ -232,7 +273,17 @@ function isLoginPage(text: string): boolean {
 
 async function spxWebFetch(
   url: string,
-  opts: { method?: string; body?: any; cookie: string; nonce?: string }
+  opts: {
+    method?: string;
+    body?: any;
+    cookie: string;
+    nonce?: string;
+    // True for requests that change SPX state (create/cancel/save
+    // address): a timeout/network failure after sending is an
+    // uncertain outcome, not a definite failure.
+    mutating?: boolean;
+    timeoutMs?: number;
+  }
 ): Promise<any> {
   const csrf = extractCsrfToken(opts.cookie);
   let res: Response;
@@ -253,9 +304,21 @@ async function spxWebFetch(
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       redirect: "manual",
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 20000),
     });
   } catch (e: any) {
-    throw new Error(`Không gọi được portal SPX: ${e.message || e}`);
+    const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
+    if (opts.mutating) {
+      throw new SpxUncertainOutcomeError(
+        `Chưa rõ SPX đã xử lý yêu cầu hay chưa (${timedOut ? "hết thời gian chờ" : "lỗi mạng"} sau khi đã gửi). Kiểm tra lại trên SPX trước khi thử lại để tránh trùng vận đơn.`
+      );
+    }
+    throw new Error(
+      scrubSpxSecret(
+        `Không gọi được portal SPX: ${timedOut ? "hết thời gian chờ" : e.message || e}`,
+        opts.cookie
+      )
+    );
   }
 
   // Portal hết phiên thường trả redirect về trang đăng nhập (302) hoặc trả
@@ -264,7 +327,13 @@ async function spxWebFetch(
   if ((res.status === 301 || res.status === 302 || res.status === 303 || res.status === 307) && /login|authenticate/i.test(loc)) {
     throw new SpxCookieSessionExpiredError();
   }
-  const text = await res.text();
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (e: any) {
+    if (opts.mutating) throw new SpxUncertainOutcomeError();
+    throw new Error(scrubSpxSecret(`Không đọc được phản hồi SPX: ${e.message || e}`, opts.cookie));
+  }
   if (isLoginPage(text)) {
     throw new SpxCookieSessionExpiredError();
   }
@@ -277,6 +346,11 @@ async function spxWebFetch(
   try {
     json = JSON.parse(text);
   } catch {
+    if (opts.mutating) {
+      throw new SpxUncertainOutcomeError(
+        `Chưa rõ SPX đã xử lý yêu cầu hay chưa (portal trả HTTP ${res.status} không phải JSON). Kiểm tra lại trên SPX trước khi thử lại.`
+      );
+    }
     throw new Error(`Portal SPX trả về không phải JSON (HTTP ${res.status}).`);
   }
   // Envelope thật của portal: {retcode, message, detail, debug, data}.
@@ -288,12 +362,22 @@ async function spxWebFetch(
     );
   }
   if (typeof code === "number" && code !== 0) {
-    const msg = json.message || json.msg || `Portal SPX báo lỗi (retcode ${code}).`;
+    const msg = scrubSpxSecret(
+      json.message || json.msg || `Portal SPX báo lỗi (retcode ${code}).`,
+      opts.cookie
+    );
     if (code === 1000) throw new SpxCookieNotFoundError();
-    throw new Error(msg);
+    throw new SpxWebError(code, msg);
   }
   if (json.success === false) {
-    throw new Error(json.message || json.msg || "Portal SPX báo thất bại.");
+    throw new Error(
+      scrubSpxSecret(json.message || json.msg || "Portal SPX báo thất bại.", opts.cookie)
+    );
+  }
+  if (opts.mutating && res.status >= 500) {
+    throw new SpxUncertainOutcomeError(
+      `Chưa rõ SPX đã xử lý yêu cầu hay chưa (portal trả HTTP ${res.status}). Kiểm tra lại trên SPX trước khi thử lại.`
+    );
   }
   return json.data ?? json;
 }
@@ -393,7 +477,54 @@ async function spxWebGetLocationIds(cookie: string, provinceName: string, cityNa
   return { stateLocationId, cityLocationId };
 }
 
-// Tìm address_id đã lưu trong sổ địa chỉ (khớp SĐT + địa chỉ chi tiết).
+// Chuẩn hóa chi tiết địa chỉ để so khớp CHÍNH XÁC: bỏ dấu/case/dấu câu
+// và khoảng trắng thừa, nhưng giữ nguyên mọi chữ/số — "Số 1" và "Số 10"
+// là hai địa chỉ khác nhau và không bao giờ khớp nhau.
+export function normalizeSpxDetailAddress(detail: string): string {
+  return bareAddressName(String(detail || ""))
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Chỉ tái dùng address_id trong sổ SPX khi bản ghi khớp CHÍNH XÁC cả
+ * bốn: chi tiết địa chỉ, tỉnh/thành mới, phường/xã mới và SĐT (9 số
+ * cuối). Thiếu bất kỳ trường nào, hoặc chỉ khớp một phần (substring),
+ * đều không tái dùng — địa chỉ cũ trùng tên xã ở tỉnh khác, hay "Số 1"
+ * so với "Số 10", từng làm vận đơn sai tuyến/nhầm nhà.
+ */
+export function findExactSpxAddressId(
+  list: unknown,
+  expected: { phone: string; detailAddress: string; state: string; city: string; type?: 1 | 2 }
+): { addressId: string; addressPkId?: number } | null {
+  const phone9 = last9Digits(expected.phone);
+  const detail = normalizeSpxDetailAddress(expected.detailAddress);
+  const state = bareAddressName(expected.state || "");
+  const city = bareAddressName(expected.city || "");
+  if (!phone9 || phone9.length !== 9 || !detail || !state || !city) return null;
+  for (const it of Array.isArray(list) ? list : []) {
+    if (!it?.address_id) continue;
+    if (expected.type !== undefined && it?.type !== undefined && Number(it.type) !== expected.type) {
+      continue;
+    }
+    if (last9Digits(String(it?.contact_phone || "")) !== phone9) continue;
+    const itState = String(it?.province || it?.state || "");
+    const itCity = String(it?.district || it?.city || "");
+    if (!itState || !itCity) continue;
+    if (bareAddressName(itState) !== state) continue;
+    if (bareAddressName(itCity) !== city) continue;
+    if (normalizeSpxDetailAddress(String(it?.detail || "")) !== detail) continue;
+    return {
+      addressId: String(it.address_id),
+      addressPkId: it?.id ? Number(it.id) : undefined,
+    };
+  }
+  return null;
+}
+
+// Tìm address_id đã lưu trong sổ địa chỉ (khớp chính xác SĐT + chi tiết
+// + tỉnh + xã; xem findExactSpxAddressId).
 // type: 1 = địa chỉ người gửi, 2 = địa chỉ người nhận.
 async function spxWebFindAddressId(
   cookie: string,
@@ -402,38 +533,19 @@ async function spxWebFindAddressId(
   detailAddress: string,
   expected?: { state: string; city: string }
 ): Promise<{ addressId: string; addressPkId?: number } | null> {
+  if (!expected) return null;
   const data = await spxWebFetch(getSpxWebEndpoint("addressSearch"), {
     method: "POST",
     body: { type, query_type: 2 },
     cookie,
   });
-  const list = Array.isArray(data?.list) ? data.list : [];
-  const normDetail = (detailAddress || "").toLowerCase().replace(/[^a-z0-9à-ỹđ ]/gi, " ").replace(/\s+/g, " ").trim();
-  for (const it of list) {
-    const itPhone = last9Digits(String(it?.contact_phone || ""));
-    if (phone9 && itPhone && itPhone !== phone9) continue;
-    // Khong tai dung address_id chi vi trung SDT + chi tiet: dia chi cu
-    // trung ten xa o tinh khac co the da luu sai tuyen trong so SPX.
-    if (expected) {
-      const itState = String(it?.province || it?.state || "");
-      const itCity = String(it?.district || it?.city || "");
-      if (
-        !itState ||
-        !itCity ||
-        bareAddressName(itState) !== bareAddressName(expected.state) ||
-        bareAddressName(itCity) !== bareAddressName(expected.city)
-      ) {
-        continue;
-      }
-    }
-    const itDetail = String(it?.detail || "").toLowerCase().replace(/[^a-z0-9à-ỹđ ]/gi, " ").replace(/\s+/g, " ").trim();
-    // Khớp khi chi tiết trùng hẳn, hoặc một bên chứa bên còn lại.
-    const match = itDetail && normDetail && (itDetail === normDetail || itDetail.includes(normDetail) || normDetail.includes(itDetail));
-    if (match && it?.address_id) {
-      return { addressId: String(it.address_id), addressPkId: it?.id ? Number(it.id) : undefined };
-    }
-  }
-  return null;
+  return findExactSpxAddressId(data?.list, {
+    phone: phone9,
+    detailAddress,
+    state: expected.state,
+    city: expected.city,
+    type,
+  });
 }
 
 // Lưu địa chỉ vào sổ địa chỉ, trả address_id. Nếu đã tồn tại (30010)
@@ -466,6 +578,7 @@ async function spxWebSaveAddress(
         address_version: 2,
       },
       cookie,
+      mutating: true,
     });
     const created = data || {};
     const addressId = created?.address_id || created?.data?.address_id;
@@ -475,8 +588,21 @@ async function spxWebSaveAddress(
     }
   } catch (e: any) {
     // 30010 = địa chỉ đã tồn tại — không phải lỗi, đi tìm trong sổ.
+    // Kết quả chưa rõ khi lưu cũng đi tìm bản ghi khớp chính xác trước;
+    // không tìm thấy thì ném lại lỗi chưa rõ ở dưới.
     const msg = String(e?.message || "");
-    if (!/30010|already exists/i.test(msg)) throw e;
+    const alreadyExists = e?.retcode === 30010 || /30010|already exists/i.test(msg);
+    if (!alreadyExists && !isSpxUncertainOutcome(e)) throw e;
+    const found = await spxWebFindAddressId(
+      cookie,
+      type,
+      phone9,
+      resolved.detailAddress,
+      resolved
+    );
+    if (found) return found;
+    if (!alreadyExists) throw e;
+    return null;
   }
   return spxWebFindAddressId(cookie, type, phone9, resolved.detailAddress, resolved);
 }
@@ -886,10 +1012,11 @@ export function buildSpxDeliverFallbackPayload(
 
 export function isUnsupportedCodDeliverAddressError(error: unknown): boolean {
   const e = error as any;
-  return (
-    e?.retcode === 120023 ||
-    /NotSupportCodDeliverAddressErrorCode/i.test(String(e?.message || ""))
-  );
+  // Only a definite SPX rejection carrying retcode 120023 may trigger
+  // the new-routing-fields fallback. A message that merely mentions
+  // the code, or an uncertain outcome, must never switch the address
+  // fields the user entered.
+  return e?.retcode === 120023 && !isSpxUncertainOutcome(e);
 }
 
 export function buildWebCreatePayload(
@@ -1269,6 +1396,8 @@ export async function spxCookieCreateOrder(
       body: { list: [p] },
       cookie,
       nonce,
+      mutating: true,
+      timeoutMs: 30000,
     });
     return Array.isArray(data?.list) ? data.list[0] : data?.order || data;
   };
@@ -1290,7 +1419,20 @@ export async function spxCookieCreateOrder(
   const trackingNo = created?.spx_tn || created?.tracking_no || "";
   const orderSn = created?.order_sn || "";
   if (!trackingNo) {
-    throw new Error("Portal SPX không trả về mã vận đơn — kiểm tra lại endpoint/payload.");
+    const entryCode = Number(created?.retcode);
+    if (Number.isFinite(entryCode) && entryCode !== 0) {
+      // SPX explicitly rejected this order entry: definite failure.
+      throw new SpxWebCheckError(
+        entryCode,
+        created?.message || created?.detail || `Portal SPX từ chối tạo vận đơn (retcode ${entryCode}).`
+      );
+    }
+    // No tracking number and no explicit rejection: the shipment may
+    // already exist. Report an uncertain outcome so the caller
+    // reconciles against the SPX order list before creating again.
+    throw new SpxUncertainOutcomeError(
+      "Portal SPX không trả về mã vận đơn và cũng không báo lỗi rõ ràng nên chưa rõ vận đơn đã được tạo hay chưa. Kiểm tra danh sách đơn trên SPX trước khi tạo lại."
+    );
   }
   const feeValue =
     created?.estimated_shipping_fee ?? created?.total_shipping_fee ?? created?.basic_shipping_fee;
@@ -1527,6 +1669,39 @@ export async function spxCookieListRecentOrders(limit = 100): Promise<any[]> {
 // VN260025370164962H). SỬA 03/12/2026: tiền tố cũ "SPX-" SAI (mã vận đơn
 // thật không có gạch ngang) nên hủy bằng mã vận đơn bị trả 20005
 // "order sn invalid" — đã đổi thành "SPX".
+/**
+ * Chỉ coi hủy thành công khi response có bản ghi khớp đúng vận đơn
+ * (order_sn hoặc mã vận đơn). fail_list chứa vận đơn này là lỗi chắc
+ * chắn; thiếu cả hai là kết quả chưa rõ, không báo thành công.
+ */
+export function assertSpxCancelConfirmed(
+  data: any,
+  orderSn: string,
+  trackingNo?: string
+): any[] {
+  const matches = (row: any) =>
+    Boolean(row) &&
+    (String(row?.order_sn || "") === orderSn ||
+      (trackingNo !== undefined &&
+        (String(row?.spx_tn || "") === trackingNo ||
+          String(row?.tracking_no || "") === trackingNo)));
+  const failList = Array.isArray(data?.fail_list) ? data.fail_list : [];
+  const failedRow = failList.find(matches);
+  if (failedRow) {
+    throw new SpxWebError(
+      Number(failedRow?.retcode) || 0,
+      failedRow?.message || "SPX báo hủy vận đơn thất bại. Mã vận đơn vẫn còn hiệu lực."
+    );
+  }
+  const succeeded = (Array.isArray(data?.list) ? data.list : []).filter(matches);
+  if (succeeded.length === 0) {
+    throw new SpxUncertainOutcomeError(
+      "SPX không trả về bản ghi xác nhận hủy cho vận đơn này nên chưa rõ đã hủy hay chưa. Kiểm tra lại trên SPX trước khi thử lại."
+    );
+  }
+  return succeeded;
+}
+
 export async function spxCookieCancelOrder(
   trackingNoOrOrderSn: string,
   _reason = 2
@@ -1534,7 +1709,9 @@ export async function spxCookieCancelOrder(
   const cfg = getSpxCookieConfig();
   if (!cfg) throw new SpxCookieNotConfiguredError();
   let orderSn = trackingNoOrOrderSn;
+  let trackingNo: string | undefined;
   if (trackingNoOrOrderSn.startsWith("SPX")) {
+    trackingNo = trackingNoOrOrderSn;
     const info = await spxCookieTrackOrder(trackingNoOrOrderSn);
     if (!info.orderSn) {
       throw new Error(`Không tìm thấy order_sn cho mã ${trackingNoOrOrderSn} nên không hủy được.`);
@@ -1545,11 +1722,10 @@ export async function spxCookieCancelOrder(
     method: "POST",
     body: { list: [orderSn] },
     cookie: cfg.cookie,
+    mutating: true,
   });
-  const failed = Array.isArray(data.fail_list)
-    ? data.fail_list.map((f: any) => f.order_sn).filter(Boolean)
-    : [];
-  return { failed, succeeded: Array.isArray(data.list) ? data.list : [], raw: data };
+  const succeeded = assertSpxCancelConfirmed(data, orderSn, trackingNo);
+  return { failed: [], succeeded, raw: data };
 }
 
 // Kiểm tra phiên cookie còn sống không (chỉ gọi khi người dùng bấm kiểm tra).

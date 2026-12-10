@@ -30,7 +30,10 @@ export async function POST(req: NextRequest) {
     }
     if (body?.action === "record-print") {
       const printCounts = await recordPrintCounts(orderIds);
-      return NextResponse.json({ success: true, printCounts });
+      const notRecordedOrderIds = orderIds.filter(
+        (id) => id !== "sample" && printCounts[id] === undefined
+      );
+      return NextResponse.json({ success: true, printCounts, notRecordedOrderIds });
     }
     if (body?.action !== undefined) {
       return NextResponse.json(

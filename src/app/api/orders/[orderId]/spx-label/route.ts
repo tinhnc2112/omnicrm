@@ -47,6 +47,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ orderId:
       return NextResponse.json({ success: true, printCount: 1 });
     }
     const counts = await recordPrintCounts([orderId]);
+    if (counts[orderId] === undefined) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Đơn đã hủy/hoàn hoặc không tìm thấy nên không ghi được lần in nhãn.",
+        },
+        { status: 409 }
+      );
+    }
     return NextResponse.json({ success: true, printCount: counts[orderId] });
   } catch (e: any) {
     return NextResponse.json(

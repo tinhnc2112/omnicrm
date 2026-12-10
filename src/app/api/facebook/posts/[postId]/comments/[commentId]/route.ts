@@ -32,7 +32,7 @@ export async function POST(
     return NextResponse.json({ success: true });
   } catch (error: any) {
     return NextResponse.json(
-      { success: false, error: error.message || "Không thực hiện được thao tác" },
+      { success: false, error: error.message || "Không thực hiện được thao tác", uncertain: Boolean(error.uncertain), code: error.code },
       { status: 500 }
     );
   }

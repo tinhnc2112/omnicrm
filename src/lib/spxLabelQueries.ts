@@ -7,10 +7,35 @@
 // Nhan van don SPX: doc dung cac don can in + san pham cua cac mon trong
 // do (1 + 1 query), khong getOrders()/getProducts() toan bang.
 // ---------------------------------------------------------------------------
+/**
+ * Lý do chặn in nhãn, hoặc null nếu in được. Đơn đã hủy/hoàn (theo
+ * trạng thái đơn hoặc mã trạng thái SPX 8 = đã hủy, 9/10 = chờ hoàn/đã
+ * hoàn) không in nhãn nữa — mã vận đơn không còn hiệu lực.
+ */
+export function spxLabelBlockReason(order: {
+  status?: string | null;
+  spxStatus?: number | null;
+}): string | null {
+  const status = String(order?.status || "").toUpperCase();
+  if (status === "CANCELLED" || order?.spxStatus === 8) {
+    return "Đơn đã hủy, mã vận đơn đã hủy ở SPX nên không in được nhãn.";
+  }
+  if (
+    status === "RETURNED" ||
+    status === "RETURNING" ||
+    order?.spxStatus === 9 ||
+    order?.spxStatus === 10
+  ) {
+    return "Đơn đã hoàn/đang hoàn về nên không in được nhãn vận đơn nữa.";
+  }
+  return null;
+}
+
 export interface LabelOrderRow {
   id: string;
   code: string;
   status: string;
+  spxStatus: number | null;
   carrierTrackingCode: string | null;
   customerName: string;
   customerPhone: string;
@@ -56,6 +81,7 @@ const LABEL_ORDER_SELECT = {
   id: true,
   code: true,
   status: true,
+  spxStatus: true,
   carrierTrackingCode: true,
   customerName: true,
   customerPhone: true,

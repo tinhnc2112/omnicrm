@@ -14,6 +14,7 @@ import {
   nextPickupTimestamp,
   SPX_ORDER_STATUS_TEXT,
   SpxApiError,
+  isSpxApiUncertainOutcome,
 } from "@/lib/spxClient";
 import {
   validateOrderForCarrier,
@@ -29,6 +30,7 @@ import {
   spxCookieCheckSession,
   spxCookieListRecentOrders,
   isUnsupportedCodDeliverAddressError,
+  isSpxUncertainOutcome,
   SpxCookieSessionExpiredError,
   SpxCookieNotConfiguredError,
   SpxCookieNotFoundError,
@@ -409,11 +411,11 @@ async function handleSpxCookieAction(
         pickupTime
       );
     } catch (e) {
-      const definite =
-        e instanceof SpxCookieSessionExpiredError ||
-        e instanceof SpxCookieNotConfiguredError ||
-        isUnsupportedCodDeliverAddressError(e);
-      await failSpxCreate(order, claim.claimValue, definite);
+      // Only an uncertain outcome (request sent, no definite answer)
+      // keeps the UNCERTAIN claim for reconciliation. Explicit SPX
+      // rejections (including 120023) and pre-create validation are
+      // definite: no shipment was created.
+      await failSpxCreate(order, claim.claimValue, !isSpxUncertainOutcome(e));
       throw e;
     }
     const saved = await finalizeSpxCreate(order, claim.claimValue, {
@@ -749,10 +751,10 @@ export async function POST(req: NextRequest) {
           isCod,
         }, pickupTime);
       } catch (e) {
-        // SpxApiError = SPX da tra loi tu choi ro rang (fail_list) nen
-        // chac chan chua tao; loi khac (mang/timeout/khong co ma) la
-        // chua ro, giu UNCERTAIN de doi chieu truoc khi tao lai.
-        await failSpxCreate(order, claim.claimValue, e instanceof SpxApiError);
+        // Explicit SPX rejection = definite, no shipment created.
+        // Timeout/network/missing confirmation = uncertain, keep the
+        // UNCERTAIN claim so the next attempt reconciles first.
+        await failSpxCreate(order, claim.claimValue, !isSpxApiUncertainOutcome(e));
         throw e;
       }
       const saved = await finalizeSpxCreate(order, claim.claimValue, {
@@ -894,6 +896,20 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: false, error: "Action không hỗ trợ" }, { status: 400 });
   } catch (error: any) {
+    if (isSpxUncertainOutcome(error) || isSpxApiUncertainOutcome(error)) {
+      console.error("[spx] ket qua chua ro:", error?.message || error);
+      return NextResponse.json(
+        {
+          success: false,
+          uncertain: true,
+          code: "SPX_OUTCOME_UNKNOWN",
+          error:
+            error?.message ||
+            "Chưa rõ SPX đã xử lý yêu cầu hay chưa. Kiểm tra lại trên SPX trước khi thử lại.",
+        },
+        { status: 502 }
+      );
+    }
     if (error instanceof SpxApiError) {
       // L4 (dot Vercel 04/12): khong forward debugMsg cua SPX ve frontend.
       return NextResponse.json(

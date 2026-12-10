@@ -22,6 +22,8 @@ import {
   escapeHtml,
   type SpxLabelData,
 } from "./spxLabelTemplate";
+import { spxLabelBlockReason } from "./spxLabelQueries";
+export { spxLabelBlockReason } from "./spxLabelQueries";
 import {
   getLabelPrintCounts,
   loadSpxLabelSenderAddress,
@@ -52,11 +54,22 @@ export async function readPrintCounts(
   return getLabelPrintCounts(orderIds);
 }
 
-/** Tang so lan in cho cac don (moi don +1) trong Neon. */
+/**
+ * Tang so lan in cho cac don (moi don +1) trong Neon. Don huy/hoan
+ * khong duoc ghi lan in (nhan cua chung da bi chan o buildSpxLabels);
+ * chung vang mat khoi ket qua de route bao ro thay vi bao thanh cong.
+ */
 export async function recordPrintCounts(
   orderIds: string[]
 ): Promise<Record<string, number>> {
-  return recordLabelPrints(orderIds);
+  const uniqueIds = [...new Set(orderIds.filter(Boolean))];
+  const realIds = uniqueIds.filter((id) => id !== "sample");
+  if (realIds.length === 0) return recordLabelPrints(uniqueIds);
+  const { orders } = await getOrdersForLabels(realIds);
+  const blocked = new Set(
+    orders.filter((o) => spxLabelBlockReason(o)).map((o) => o.id)
+  );
+  return recordLabelPrints(uniqueIds.filter((id) => !blocked.has(id)));
 }
 
 function composeAddress(parts: (string | undefined | null)[]): string {
@@ -219,16 +232,17 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+// Dữ liệu xem trước mẫu: ghi rõ là mẫu ở mọi trường, không dùng mã vận
+// đơn/tên/SĐT/địa chỉ trông như dữ liệu thật.
 const SAMPLE = {
-  trackingCode: "SPXVN06394765410C",
-  receiverName: "Hội Thương",
-  receiverPhone: "0837307375",
-  receiverAddress: "Số 4/23/23 Hẻm 240 Nguyễn Chí Thanh, Phường Hội Phú, Tỉnh Gia Lai",
+  trackingCode: "SPX-MAU-KHONG-PHAI-VAN-DON-THAT",
+  receiverName: "Khách mẫu — không phải đơn thật",
+  receiverPhone: "0000000000",
+  receiverAddress: "Địa chỉ mẫu — không dùng để giao hàng",
   items: [
-    { name: "Gừng", weightGrams: 100, quantity: 1 },
-    { name: "Tỏi", weightGrams: 100, quantity: 1 },
+    { name: "Sản phẩm mẫu", weightGrams: 100, quantity: 1 },
   ],
-  sortCode: "MTA-42-08-NH02",
+  sortCode: "MAU",
 };
 
 /**
@@ -272,6 +286,15 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
         success: false,
         error: "Không tìm thấy đơn hàng.",
         status: 404,
+      } satisfies SpxLabelResult;
+    }
+    const blockReason = spxLabelBlockReason(order);
+    if (blockReason) {
+      return {
+        orderId,
+        success: false,
+        error: blockReason,
+        status: 409,
       } satisfies SpxLabelResult;
     }
     const trackingCode = (order.carrierTrackingCode || "").trim();
