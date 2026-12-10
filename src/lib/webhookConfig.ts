@@ -7,6 +7,7 @@
 // ve tim kiem.
 import { getPrisma } from "./prisma";
 import { isStaleBackendWebhookUrl } from "./facebookWebhookUrl";
+import { activePagesOnly, pickDefaultActivePage } from "./connectedPageSelection";
 
 export interface ConnectedPageConfig {
   pageId: string;
@@ -127,14 +128,15 @@ async function loadFbWebhookConfig(): Promise<FbWebhookConfig> {
   const prisma = getPrisma();
   const [cfg, pages] = await Promise.all([
     getAppConfigMap(),
+    // Chi Trang dang ket noi moi vao config: moi duong dung config
+    // (webhook, gui tin, bai viet, token) deu khong cham duoc Trang da go.
     prisma.channel.findMany({
-      where: { type: "FACEBOOK_PAGE" },
+      where: { type: "FACEBOOK_PAGE", isConnected: true },
       orderBy: { createdAt: "asc" },
     }),
   ]);
-  const connectedPages: ConnectedPageConfig[] = pages.map(toConnectedPage);
-  const defaultPageId = cfg.default_page_id || connectedPages[0]?.pageId || "";
-  const def = connectedPages.find((p) => p.pageId === defaultPageId) || connectedPages[0];
+  const connectedPages: ConnectedPageConfig[] = activePagesOnly(pages.map(toConnectedPage));
+  const def = pickDefaultActivePage(connectedPages, cfg.default_page_id);
 
   return {
     // Bao mat (audit 03/12): KHONG dung token mac dinh. Truoc day neu
@@ -191,11 +193,14 @@ export async function saveFbWebhookConfig(
       await upsertPageChannel(p);
     }
   }
-  if (config.pageId) {
+  if (config.pageId && config.pageAccessToken) {
+    // Chi khi co token moi thi day moi la ket noi Trang chu dich. Luu
+    // webhook kem pageId cu (trang Cai dat gui lai legacyPageId, khong
+    // token) khong duoc bat lai hay ghi de ten/avatar cua Trang da go.
     const page: ConnectedPageConfig = {
       pageId: config.pageId,
-      pageName: config.pageName || "Fanpage Facebook",
-      pageAccessToken: config.pageAccessToken || "",
+      pageName: config.pageName || "",
+      pageAccessToken: config.pageAccessToken,
       pageAvatar: config.pageAvatar || "",
       connectedAt: config.connectedAt || new Date().toISOString(),
       isActive: true,
@@ -218,7 +223,7 @@ async function upsertPageChannel(page: ConnectedPageConfig): Promise<void> {
     create: {
       id: channelId,
       type: "FACEBOOK_PAGE",
-      name: page.pageName,
+      name: page.pageName || "Fanpage Facebook",
       externalId: page.pageId,
       avatar: page.pageAvatar || "",
       accessToken: page.pageAccessToken || "",
@@ -227,8 +232,9 @@ async function upsertPageChannel(page: ConnectedPageConfig): Promise<void> {
       defaultWarehouseId: page.defaultWarehouseId || null,
     },
     update: {
-      name: page.pageName,
-      avatar: page.pageAvatar || "",
+      // Ten/avatar rong = giu nguyen ban da luu, khong ghi de thanh trong.
+      ...(page.pageName ? { name: page.pageName } : {}),
+      ...(page.pageAvatar ? { avatar: page.pageAvatar } : {}),
       // Token chi ghi de khi co gia tri moi (o nhap de trong = giu token cu).
       ...(page.pageAccessToken ? { accessToken: page.pageAccessToken } : {}),
       isConnected: page.isActive !== false,
@@ -265,7 +271,8 @@ export async function addOrUpdateConnectedPage(
   invalidateFbConfigCache();
   const cfg = await getAppConfigMap(["default_page_id"]);
   const pages = await getAllConnectedPages();
-  if (pages.length === 1 || !cfg.default_page_id) {
+  const isActivePage = pages.some((p) => p.pageId === page.pageId);
+  if (isActivePage && (pages.length === 1 || !cfg.default_page_id)) {
     await setAppConfig("default_page_id", page.pageId);
     invalidateFbConfigCache();
   }
@@ -286,7 +293,7 @@ export async function removeConnectedPage(
   const cfg = await getAppConfigMap(["default_page_id"]);
   if (cfg.default_page_id === pageId) {
     const pages = await getAllConnectedPages();
-    const next = pages.find((p) => p.isActive);
+    const next = pages[0];
     await setAppConfig("default_page_id", next?.pageId || "");
     invalidateFbConfigCache();
   }

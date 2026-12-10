@@ -25,6 +25,7 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
   const [appSecret, setAppSecret] = useState("");
   const [appId, setAppId] = useState("1166854845794207");
   const [autoSave, setAutoSave] = useState(true);
+  const [targetPageIds, setTargetPageIds] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<{
@@ -37,6 +38,7 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
       // tay); khi autoSave BAT (mac dinh) route khong tra token ve nua vi
       // token da luu server-side — nut Copy chi hien khi co token.
       permanentToken?: string;
+      saved?: boolean;
       expiresAt: string;
     }>;
     message: string;
@@ -76,6 +78,10 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
           appSecret: appSecret.trim(),
           appId: appId.trim(),
           autoSave,
+          selectedPageIds: targetPageIds
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean),
         }),
       });
 
@@ -230,9 +236,28 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                   className="rounded border-zinc-300 text-[#424245] focus:ring-blue-500 cursor-pointer"
                 />
                 <label htmlFor="autoSaveCheckbox" className="text-[#424245] cursor-pointer select-none">
-                  Tự động lưu Token vĩnh viễn của các Fanpage vào hệ thống CRM
+                  Tự động lưu Token vĩnh viễn của Trang đích vào hệ thống CRM
                 </label>
               </div>
+              {autoSave && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#6E6E73]">
+                    ID Fanpage đích (không bắt buộc)
+                  </label>
+                  <input
+                    type="text"
+                    value={targetPageIds}
+                    onChange={(e) => setTargetPageIds(e.target.value)}
+                    placeholder="Nhập ID Fanpage cần lưu"
+                    className="w-full h-10 px-3 border border-[#D2D2D7] rounded-lg font-mono text-[13px] focus:outline-hidden focus:border-slate-400 bg-white focus:bg-white"
+                  />
+                  <p className="text-xs text-[#86868B]">
+                    Để trống: chỉ cập nhật Trang đã kết nối trong CRM, không tự
+                    kích hoạt mọi Trang token chạm tới. Muốn lưu Trang mới,
+                    nhập ID của đúng Trang đó (nhiều Trang cách nhau dấu phẩy).
+                  </p>
+                </div>
+              )}
 
               {errorMsg && (
                 <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg flex items-center space-x-2">
@@ -303,7 +328,7 @@ export function ExchangeTokenModal({ isOpen, onClose, onSuccess }: ExchangeToken
                       <div className="flex items-center space-x-2 shrink-0">
                         <span className="flex items-center gap-1.5 font-medium text-emerald-700 whitespace-nowrap text-xs">
                           <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                          <span>Vĩnh viễn</span>
+                          <span>{p.saved ? "Đã lưu vào CRM" : "Chưa lưu"}</span>
                         </span>
                         {p.permanentToken && (
                           <button

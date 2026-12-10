@@ -136,7 +136,8 @@ test("manual reconcile and webhook use contextual guard without auto sync", () =
   assert.match(auto, /senderType: \{ in: \["CUSTOMER", "AGENT"\] \}/);
   assert.match(auto, /creationReason: JSON\.stringify/);
   assert.match(auto, /auto_order_intent_/);
-  assert.match(auto, /allowMissingPhone: true/);
+  assert.doesNotMatch(auto, /allowMissingPhone: true/);
+  assert.match(auto, /status: "DELIVERED"/);
   assert.match(auto, /has-open-order/);
   assert.match(route, /reconcileMissingAutoOrders\(\)/);
   assert.match(store, /maybeCreateRepeatOrderForConversation\(conversationId\)/);

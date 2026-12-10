@@ -13,6 +13,7 @@ import {
 import { maybeCreateOrderFromPhone } from "./autoOrderFromPhone";
 import { getPrisma } from "./prisma";
 import { nextUnreadCount } from "./conversationUnreadLogic.js";
+import { zaloGroupSenderCustomerId } from "./zaloGroupIdentity";
 
 export interface ZaloIncomingEvent {
   msgId: string;
@@ -191,7 +192,8 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
     const fallbackName = isGroup
       ? `Nhóm Zalo (${event.threadId.slice(-4)})`
       : `Khách Zalo (${event.threadId.slice(-4)})`;
-    const name = (!isSelf && event.senderName) || fallbackName;
+    // Nhom: khach dai dien giu ten nhom, khong lay ten thanh vien vua gui.
+    const name = (!isGroup && !isSelf && event.senderName) || fallbackName;
     customer = await prisma.customer.create({
       data: {
         id: customerId,
@@ -212,6 +214,7 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
       },
     });
   } else if (
+    !isGroup &&
     !isSelf &&
     event.senderName &&
     (customer.name.startsWith("Khách Zalo") || customer.name.startsWith("Nhóm Zalo"))
@@ -222,24 +225,72 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
     });
   }
 
+  // Nhom: SDT/dia chi/don gan vao khach ca nhan cua nguoi gui (senderId),
+  // khong gan vao khach dai dien nhom. Khong biet senderId thi khong gan
+  // cho ai va khong tu tao don.
+  const senderCustomerId = zaloGroupSenderCustomerId(
+    event.threadType,
+    event.senderId,
+    isSelf
+  );
+  let senderCustomer: any = null;
+  if (senderCustomerId) {
+    senderCustomer = await prisma.customer.findUnique({ where: { id: senderCustomerId } });
+    if (!senderCustomer) {
+      const senderName =
+        event.senderName || `Khách Zalo (${String(event.senderId).slice(-4)})`;
+      senderCustomer = await prisma.customer.create({
+        data: {
+          id: senderCustomerId,
+          name: senderName,
+          phone: null,
+          carrier: "Khác",
+          avatar: zaloAvatarUrl(senderName),
+          zaloUserId: String(event.senderId),
+          province: "",
+          district: "",
+          ward: "",
+          detailAddress: "",
+          fullAddress: null,
+          totalOrders: 0,
+          totalSpent: 0,
+          returnRate: 0,
+          isBlacklisted: false,
+        },
+      });
+    } else if (event.senderName && senderCustomer.name.startsWith("Khách Zalo")) {
+      senderCustomer = await prisma.customer.update({
+        where: { id: senderCustomerId },
+        data: { name: event.senderName, avatar: zaloAvatarUrl(event.senderName) },
+      });
+    }
+  }
+  const profileCustomer: any = isGroup ? senderCustomer : customer;
+
   // Boc tach SDT & Dia chi tu dong (chi voi tin khach gui)
   const phones = !isSelf ? extractPhonesFromText(text) : [];
   const parsedAddress = !isSelf ? parseVietnameseAddress(text) : null;
   const custPatch: any = {};
-  if (phones.length > 0 && !customer.phone) {
+  if (profileCustomer && phones.length > 0 && !profileCustomer.phone) {
     custPatch.phone = phones[0];
     custPatch.carrier = detectCarrier(phones[0]) as TelecomCarrier;
   }
-  if (parsedAddress && !customer.province) {
+  if (profileCustomer && parsedAddress && !profileCustomer.province) {
     custPatch.province = parsedAddress.province;
     custPatch.district = parsedAddress.district;
     custPatch.ward = parsedAddress.ward;
     custPatch.detailAddress = parsedAddress.detail;
     custPatch.fullAddress = parsedAddress.fullText;
   }
-  if (Object.keys(custPatch).length > 0) {
-    customer = await prisma.customer.update({ where: { id: customerId }, data: custPatch });
+  if (profileCustomer && Object.keys(custPatch).length > 0) {
+    const updated = await prisma.customer.update({
+      where: { id: profileCustomer.id },
+      data: custPatch,
+    });
+    if (isGroup) senderCustomer = updated;
+    else customer = updated;
   }
+  const orderCustomer: any = isGroup ? senderCustomer : customer;
 
   // 2. Tao tin nhan moi (dedupe theo id = msgId)
   const msgTime = new Date(event.timestamp || Date.now());
@@ -250,7 +301,11 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
       id: event.msgId || `zalo_msg_${Date.now()}`,
       conversationId,
       senderType: isSelf ? "AGENT" : "CUSTOMER",
-      senderName: isSelf ? "Bạn" : customer.name,
+      senderName: isSelf
+        ? "Bạn"
+        : isGroup
+          ? event.senderName || String(event.senderId || "") || customer.name
+          : customer.name,
       content: displayText,
       seq,
       isPhoneDetected: phones.length > 0,
@@ -284,7 +339,7 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
               insertedCustomerMessageTimes: [msgTime],
             }),
         ...(isSelf ? { staffReadAt: msgTime } : {}),
-        hasPhone: Boolean(customer.phone),
+        hasPhone: isGroup ? false : Boolean(customer.phone),
       },
     });
   } else {
@@ -298,7 +353,7 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
         snippet: displayText,
         lastMessageAt: msgTime,
         unreadCount: isSelf ? 0 : 1,
-        hasPhone: Boolean(customer.phone),
+        hasPhone: isGroup ? false : Boolean(customer.phone),
         hasOrder: false,
         isAiAgentActive: false,
       },
@@ -314,10 +369,10 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
 
   // Tu tao don khi khach gui SDT (chi tin moi that — ham tu chan tin cu
   // qua moc thoi gian, de dong bo lich su khong sinh don oat).
-  if (!isSelf && phones.length > 0) {
+  if (!isSelf && phones.length > 0 && orderCustomer) {
     const autoRes = await maybeCreateOrderFromPhone({
-      customerId,
-      customerName: customer.name,
+      customerId: orderCustomer.id,
+      customerName: orderCustomer.name,
       phoneRaw: phones[0],
       conversationId,
       channelId: "zalo-personal",
@@ -328,12 +383,12 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
     if (!autoRes.created && autoRes.reason) {
       if (autoRes.reason === "old-message") {
         const delayMin = Math.round((Date.now() - msgTime.getTime()) / 60000);
-        console.log(`[auto-order] bo qua tin cu: khach ${customerId}, gui luc ${msgTime.toISOString()}, xu ly luc ${new Date().toISOString()}, tre ${delayMin} phut`);
+        console.log(`[auto-order] bo qua tin cu: khach ${orderCustomer.id}, gui luc ${msgTime.toISOString()}, xu ly luc ${new Date().toISOString()}, tre ${delayMin} phut`);
       } else {
-        console.log(`[auto-order] khong tao don: khach ${customerId}, ly do ${autoRes.reason}`);
+        console.log(`[auto-order] khong tao don: khach ${orderCustomer.id}, ly do ${autoRes.reason}`);
       }
     }
   }
 
-  return { conversationId, customerId, messageId: newMessage.id };
+  return { conversationId, customerId, senderCustomerId, messageId: newMessage.id };
 }

@@ -3,6 +3,12 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { getPrisma } from "@/lib/prisma";
+import {
+  exactThreadIdFromUrl,
+  filterConflictingAssignments,
+  isRealFbcdnAvatar,
+  resolveBatchProfileTarget,
+} from "@/lib/facebookProfileMatch";
 
 // Batch-save avatar/profile resolutions from the Extension.
 // Progress is durable in AppConfig (avatar_backfill_progress); the old
@@ -26,15 +32,7 @@ interface BackfillProgress {
   error?: string | null;
 }
 
-function isRealAvatar(url: unknown): url is string {
-  return (
-    typeof url === "string" &&
-    url.startsWith("https://") &&
-    url.includes("fbcdn.net") &&
-    !url.includes("graph.facebook.com") &&
-    !url.includes("84628273_176159830277856")
-  );
-}
+const isRealAvatar = isRealFbcdnAvatar;
 
 function unboxAvatarUrl(v: unknown): string | null {
   if (typeof v === "string") return v;
@@ -111,7 +109,10 @@ export async function POST(req: Request) {
       if (!/^\d{5,30}$/.test(globalId)) continue;
       items.push({
         globalId,
-        threadId: typeof raw?.threadId === "string" ? raw.threadId.slice(0, 100) : undefined,
+        threadId:
+          typeof raw?.threadId === "string" && /^\d{5,30}$/.test(raw.threadId)
+            ? raw.threadId
+            : undefined,
         customerId: typeof raw?.customerId === "string" ? raw.customerId.slice(0, 200) : undefined,
         avatarUrl: raw?.avatarUrl,
       });
@@ -148,13 +149,17 @@ export async function POST(req: Request) {
         : Promise.resolve([]),
     ]);
 
-    const customerIdByThread = new Map<string, string>();
+    // Khop thread CHINH XAC: /inbox/123 khong duoc khop thread 1234.
+    // Mot thread chi toi nhieu khach thi de nguyen tap hop de buoc chon
+    // dich coi la mo ho va bo qua, khong lay nguoi cuoi cung.
+    const customerIdsByThread = new Map<string, Set<string>>();
     const convCountByCustomer = new Map<string, number>();
     for (const conv of convs) {
       convCountByCustomer.set(conv.customerId, (convCountByCustomer.get(conv.customerId) || 0) + 1);
-      const url = conv.customer?.fbThreadUrl || "";
-      for (const t of threadIds) {
-        if (url.includes(`/inbox/${t}`)) customerIdByThread.set(t, conv.customerId);
+      const exact = exactThreadIdFromUrl(conv.customer?.fbThreadUrl);
+      if (exact && threadIds.includes(exact)) {
+        if (!customerIdsByThread.has(exact)) customerIdsByThread.set(exact, new Set());
+        customerIdsByThread.get(exact)!.add(conv.customerId);
       }
     }
 type KnownCustomer = {
@@ -168,7 +173,7 @@ type KnownCustomer = {
     );
     const missingIds = [
       ...new Set(
-        [...customerIdByThread.values()].filter((id) => !knownCustomers.has(id))
+        [...customerIdsByThread.values()].flatMap((ids) => [...ids]).filter((id) => !knownCustomers.has(id))
       ),
     ];
     if (missingIds.length) {
@@ -179,39 +184,60 @@ type KnownCustomer = {
       for (const c of extra) knownCustomers.set(c.id, c);
     }
 
+    // UID da thuoc ve khach khac trong DB thi khong gan trung cho khach nay.
+    const uidOwners = await prisma.customer.findMany({
+      where: { fbGlobalUid: { in: [...new Set(items.map((i) => i.globalId))] } },
+      select: { id: true, fbGlobalUid: true },
+    });
+    const ownerByGlobalUid = new Map(
+      uidOwners.map((c: any) => [c.fbGlobalUid as string, c.id as string])
+    );
+
     let updatedCount = 0;
     let probeWithAvatar = 0;
     const savedCustomers = new Set<string>();
     const skippedCustomers = new Set<string>();
     const patches = new Map<string, { fbProfileUrl?: string; fbGlobalUid?: string; avatar?: string }>();
 
+    const assignments: Array<{
+      customerId: string;
+      globalId: string;
+      realAvatar: string | null;
+    }> = [];
     for (const item of items) {
-      const profileUrl = `https://facebook.com/${item.globalId}`;
       const avatarStr = unboxAvatarUrl(item.avatarUrl);
       const realAvatar = isRealAvatar(avatarStr) ? avatarStr : null;
       if (realAvatar) probeWithAvatar++;
-
-      const targetIds = new Set<string>();
-      if (item.customerId && knownCustomers.has(item.customerId)) targetIds.add(item.customerId);
-      if (item.threadId && customerIdByThread.has(item.threadId)) {
-        targetIds.add(customerIdByThread.get(item.threadId) as string);
+      const target = resolveBatchProfileTarget(
+        item,
+        new Set(knownCustomers.keys()),
+        customerIdsByThread
+      );
+      if (!target) continue;
+      assignments.push({ customerId: target, globalId: item.globalId, realAvatar });
+    }
+    for (const assignment of filterConflictingAssignments(assignments)) {
+      const cid = assignment.customerId;
+      const cust = knownCustomers.get(cid);
+      if (!cust) continue;
+      // Khach da co UID khac: khong ghi de UID/profile/avatar bang UID
+      // moi (co the la gan nham nguoi).
+      if (cust.fbGlobalUid && cust.fbGlobalUid !== assignment.globalId) continue;
+      const uidOwner = ownerByGlobalUid.get(assignment.globalId);
+      if (uidOwner && uidOwner !== cid) continue;
+      updatedCount += convCountByCustomer.get(cid) || 1;
+      const profileUrl = `https://facebook.com/${assignment.globalId}`;
+      const patch: { fbProfileUrl?: string; fbGlobalUid?: string; avatar?: string } =
+        patches.get(cid) || {};
+      if (cust.fbProfileUrl !== profileUrl) patch.fbProfileUrl = profileUrl;
+      if (cust.fbGlobalUid !== assignment.globalId) patch.fbGlobalUid = assignment.globalId;
+      if (assignment.realAvatar && !isRealAvatar(cust.avatar)) {
+        patch.avatar = assignment.realAvatar;
+        savedCustomers.add(cid);
+      } else if (assignment.realAvatar) {
+        skippedCustomers.add(cid);
       }
-      for (const cid of targetIds) {
-        updatedCount += convCountByCustomer.get(cid) || 1;
-        const cust = knownCustomers.get(cid);
-        if (!cust) continue;
-        const patch: { fbProfileUrl?: string; fbGlobalUid?: string; avatar?: string } =
-          patches.get(cid) || {};
-        if (cust.fbProfileUrl !== profileUrl) patch.fbProfileUrl = profileUrl;
-        if (cust.fbGlobalUid !== item.globalId) patch.fbGlobalUid = item.globalId;
-        if (realAvatar && !isRealAvatar(cust.avatar)) {
-          patch.avatar = realAvatar;
-          savedCustomers.add(cid);
-        } else if (realAvatar) {
-          skippedCustomers.add(cid);
-        }
-        if (Object.keys(patch).length) patches.set(cid, patch);
-      }
+      if (Object.keys(patch).length) patches.set(cid, patch);
     }
 
     if (patches.size) {
