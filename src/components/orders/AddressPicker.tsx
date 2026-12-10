@@ -176,6 +176,31 @@ const KNOWN_WARD_SUCCESSORS: Record<string, string> = {
 
 const OTHER_VALUE = "__other__";
 
+// Xếp kết quả tìm địa danh để Enter chọn đúng mục đang nổi bật đầu
+// danh sách: khớp nguyên tên trước, rồi tên bắt đầu bằng từ khóa,
+// rồi mới tới khớp một phần. Chuẩn hóa bỏ dấu để "hồ chí" khớp
+// "TP. Hồ Chí Minh".
+export function rankAddressOptions(options: GazUnit[], query: string): GazUnit[] {
+  const q = normalizeVietnamese(query.trim());
+  if (!q) return options;
+  const score = (option: GazUnit) => {
+    const full = normalizeVietnamese(option.name);
+    const bare = bareOf(option.name);
+    if (full === q || bare === q) return 0;
+    if (bare.startsWith(q)) return 1;
+    if (full.startsWith(q)) return 2;
+    if (bare.split(" ").some((word) => word.startsWith(q))) return 3;
+    if (bare.includes(q)) return 4;
+    if (full.includes(q)) return 5;
+    return 99;
+  };
+  return options
+    .map((option, index) => ({ option, index, score: score(option) }))
+    .filter((x) => x.score < 99)
+    .sort((a, b) => a.score - b.score || a.index - b.index)
+    .map((x) => x.option);
+}
+
 
 function fillOldAddressValue(
   parsed: { province: string; district: string; ward: string },
@@ -464,14 +489,12 @@ interface AddressPickerProps {
   compact?: boolean;
 }
 
-export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, onAdminPickerOpen, compact = false }: AddressPickerProps) {
-  const [pasteText, setPasteText] = useState("");
+export function AddressPicker({ value, onChange, onAddressFocus, onAdminPickerOpen, compact = false }: AddressPickerProps) {
   const [note, setNote] = useState<string | null>(null);
   const [wardOther, setWardOther] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerLevel, setPickerLevel] = useState<"province" | "district" | "ward">("province");
   const [pickerQuery, setPickerQuery] = useState("");
-  const [pasteOpen, setPasteOpen] = useState(false);
   const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [detailDraft, setDetailDraft] = useState(value.detail);
   const [adminDraft, setAdminDraft] = useState(() => [value.ward, value.district, value.province].filter(Boolean).join(", "));
@@ -593,12 +616,6 @@ export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, o
     );
     setPickerOpen(true);
     onAdminPickerOpen?.();
-  }
-
-  function applyPaste() {
-    if (applyParsedText(pasteText, { preserveDetailIfEmpty: false })) {
-      setPasteText("");
-    }
   }
 
   function changeEra(era: AddressEra) {
@@ -727,9 +744,15 @@ export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, o
       : pickerLevel === "district"
         ? withCurrent(districts, value.district)
         : wardOptions;
-  const filteredLevelOptions = levelOptions.filter((option) =>
-    normalizeVietnamese(option.name).includes(normalizeVietnamese(pickerQuery.trim()))
-  );
+  const filteredLevelOptions = rankAddressOptions(levelOptions, pickerQuery);
+  const highlightedOption = pickerQuery.trim() ? filteredLevelOptions[0] : undefined;
+
+  function selectLevelOption(option: GazUnit) {
+    setNote(null);
+    if (pickerLevel === "province") changeProvince(option.name);
+    else if (pickerLevel === "district") changeDistrict(option.name);
+    else changeWard(option.name);
+  }
   const selectedLevelValue =
     pickerLevel === "province" ? value.province : pickerLevel === "district" ? value.district : value.ward;
 
@@ -878,27 +901,30 @@ export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, o
             <input
               type="search"
               value={pickerQuery}
-              onChange={(e) => setPickerQuery(e.target.value)}
+              onChange={(e) => { setPickerQuery(e.target.value); setNote(null); }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (highlightedOption) selectLevelOption(highlightedOption);
+              }}
               placeholder="Nhập để tìm kiếm"
               className="h-9 w-full rounded-lg border border-[#D2D2D7] bg-[#F5F5F7] pl-9 pr-3 text-[13px] outline-hidden focus:border-[#0071E3] focus:bg-white"
             />
           </div>
 
           <div className="max-h-56 overflow-y-auto py-1" role="listbox">
-            {filteredLevelOptions.map((option) => {
+            {filteredLevelOptions.map((option, optionIndex) => {
               const selected = option.name === selectedLevelValue;
+              const highlighted = !!highlightedOption && optionIndex === 0;
               return (
                 <button
                   key={`${option.code}-${option.name}`}
                   type="button"
                   role="option"
                   aria-selected={selected}
-                  onClick={() => {
-                    if (pickerLevel === "province") changeProvince(option.name);
-                    else if (pickerLevel === "district") changeDistrict(option.name);
-                    else changeWard(option.name);
-                  }}
-                  className={`flex h-10 w-full items-center justify-between gap-2 px-3 text-left text-[13px] hover:bg-[#F5F5F7] ${selected ? "bg-[#F5F5F7] font-medium text-[#1D1D1F]" : "text-[#1D1D1F]"}`}
+                  onClick={() => selectLevelOption(option)}
+                  className={`flex h-10 w-full items-center justify-between gap-2 px-3 text-left text-[13px] hover:bg-[#F5F5F7] ${highlighted ? "bg-[#E8F4FD] font-medium text-[#1D1D1F]" : selected ? "bg-[#F5F5F7] font-medium text-[#1D1D1F]" : "text-[#1D1D1F]"}`}
                 >
                   <span className="min-w-0 truncate">{option.name}</span>
                   {selected && <Check className="h-4 w-4 shrink-0 text-[#0071E3]" />}
@@ -940,51 +966,8 @@ export function AddressPicker({ value, onChange, onPasteFocus, onAddressFocus, o
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setPasteOpen((open) => !open)}
-          className="text-xs font-medium text-[#0071E3]"
-        >
-          {pasteOpen ? "Ẩn ô dán địa chỉ" : "Dán địa chỉ đầy đủ để tự điền"}
-        </button>
-        {value.era === "old" && value.province && mappedNewDisplay && !sameName && (
-          <span className="truncate text-xs text-[#6E6E73]">{value.province} → {mappedNewDisplay} (mới)</span>
-        )}
-      </div>
-
-      {(pasteOpen || pasteText) && (
-        <div className="flex gap-1.5">
-          <input
-            type="text"
-            value={pasteText}
-            onChange={(e) => setPasteText(e.target.value)}
-            onPaste={(e) => {
-              const text = e.clipboardData.getData("text");
-              if (text && applyParsedText(text, { preserveDetailIfEmpty: false })) {
-                e.preventDefault();
-                setPasteText("");
-              }
-            }}
-            onBlur={applyPaste}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                applyPaste();
-              }
-            }}
-            onFocus={onPasteFocus}
-            placeholder="Vd: Xóm 7, Thôn 6, xã Tiến Thắng, huyện Lý Nhân, tỉnh Hà Nam"
-            className={`${inputCls} min-w-0 flex-1`}
-          />
-          <button
-            type="button"
-            onClick={applyPaste}
-            className="h-10 shrink-0 rounded-full bg-[#0071E3] px-3 text-xs font-medium text-white"
-          >
-            Tự điền
-          </button>
-        </div>
+      {value.era === "old" && value.province && mappedNewDisplay && !sameName && (
+        <div className="truncate text-xs text-[#6E6E73]">{value.province} → {mappedNewDisplay} (mới)</div>
       )}
 
       {value.era === "old" && value.province && splitTargets && (
