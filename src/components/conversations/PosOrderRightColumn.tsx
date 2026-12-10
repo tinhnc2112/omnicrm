@@ -9,16 +9,13 @@ import { CarrierProvider, Order, Product, ProductVariant } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { getFacebookProfileOrSearchUrl } from "@/lib/facebookUrlHelper";
 import { extractAddressCandidates } from "@/lib/addressCandidates";
-import { formatAddressCandidateTime, type AddressCandidate } from "@/lib/addressCandidateTypes";
 import {
   AddressPicker,
-  AddressCandidateList,
   addressPickerValueFromParsed,
   addressPickerValueFromParts,
   buildFullAddress,
   EMPTY_ADDRESS,
   hasAddressPickerValue,
-  sameAddressPickerValue,
   type AddressPickerValue,
 } from "@/components/orders/AddressPicker";
 import { baseProductName } from "@/lib/utils";
@@ -217,7 +214,6 @@ export function PosOrderRightColumn() {
   const journeyFetchedIdsRef = useRef<Set<string>>(new Set());
   const ordersFetchedRef = useRef<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [showAddressSuggest, setShowAddressSuggest] = useState(false);
 
   // Ghi chú khách hàng: gõ nháp ở local, tự lưu debounce 700ms + lưu ngay khi rời ô
   // (trước đây PATCH từng phím — vừa nhiều request vừa dễ lệch thứ tự khi gõ nhanh
@@ -541,27 +537,6 @@ export function PosOrderRightColumn() {
         : detectedAddresses[0]
           ? addressPickerValueFromParsed(detectedAddresses[0])
           : posProfileAddress;
-  const posAddressSource =
-    posAddressState.key === posAddressContextKey
-      ? posAddressState.source
-      : hasAddressPickerValue(posSavedOrderAddress)
-        ? "order"
-        : detectedAddresses[0]
-          ? "message"
-          : hasAddressPickerValue(posProfileAddress)
-            ? "profile"
-            : "empty";
-  const posSelectedCandidate =
-    detectedAddresses.find((c) => c.id === posAddressState.candidateId) ||
-    (posAddressSource === "message" ? detectedAddresses[0] : undefined);
-  const posHasNewerCandidate =
-    !!detectedAddresses[0] &&
-    posAddressSource !== "manual" &&
-    !sameAddressPickerValue(
-      posAddress,
-      addressPickerValueFromParsed(detectedAddresses[0])
-    );
-
   const handlePosAddressChange = (v: AddressPickerValue) => {
     setPosAddressState({
       key: posAddressContextKey,
@@ -571,20 +546,6 @@ export function PosOrderRightColumn() {
       touched: true,
     });
   };
-  const applyPosAddressCandidate = (candidate: AddressCandidate) => {
-    setPosAddressState({
-      key: posAddressContextKey,
-      value: addressPickerValueFromParsed(candidate),
-      source: "message",
-      candidateId: candidate.id,
-      touched: true,
-    });
-    setShowAddressSuggest(false);
-  };
-
-  useEffect(() => {
-    setShowAddressSuggest(false);
-  }, [activeConv?.id]);
 
   // ---- Đơn hàng của khách (kiểu Pancake): tất cả đơn của khách đó, mới
   // nhất trước. Khớp theo customerId trước (đơn tạo từ hội thoại/POS lưu
@@ -853,7 +814,7 @@ export function PosOrderRightColumn() {
               : "text-[#515154] hover:bg-white border-transparent"
           }`}
         >
-          Tạo đơn POS {draftOrder.items.length > 0 && `(${draftOrder.items.length})`}
+          Tạo đơn {draftOrder.items.length > 0 && `(${draftOrder.items.length})`}
         </button>
       </div>
 
@@ -1179,54 +1140,12 @@ export function PosOrderRightColumn() {
                 <div className="relative">
                   <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">
                     Địa chỉ giao hàng
-                    {detectedAddresses.length > 0 && (
-                      <span className="text-[#0071E3] font-normal">
-                        {" "}· {detectedAddresses.length} địa chỉ từ tin nhắn
-                      </span>
-                    )}
                   </label>
-                  <div className="mb-1.5 text-xs text-[#6E6E73]">
-                    {posAddressSource === "message" && posSelectedCandidate
-                      ? `Đã tự nhận địa chỉ khách gửi${posSelectedCandidate.sentAt ? ` · ${formatAddressCandidateTime(posSelectedCandidate.sentAt)}` : ""}. Bấm vào địa chỉ để chọn địa chỉ khác.`
-                      : posAddressSource === "order"
-                        ? "Đang giữ địa chỉ đã lưu trên đơn NEW. Bấm vào địa chỉ để xem/chọn địa chỉ khách gửi."
-                        : posAddressSource === "profile"
-                          ? "Chưa nhận diện được địa chỉ trong tin nhắn — đang dùng địa chỉ hồ sơ."
-                          : posAddressSource === "manual"
-                            ? "Đã sửa tay địa chỉ của đơn này."
-                            : "Bấm vào địa chỉ để nhận diện địa chỉ khách đã gửi."}
-                    {posHasNewerCandidate && posAddressSource === "order"
-                      ? " Khách có địa chỉ gửi mới hơn trong gợi ý."
-                      : ""}
-                  </div>
                   <AddressPicker
                     key={`${hasAddressPickerValue(posSavedOrderAddress) ? "edit" : "create"}-${activeConv.id}-${customer.id}-${posOpenNewOrder?.id || "new"}`}
                     value={posAddress}
                     onChange={handlePosAddressChange}
-                    onPasteFocus={() => setShowAddressSuggest(true)}
-                    onAddressFocus={() => setShowAddressSuggest(true)}
-                    onAdminPickerOpen={() => setShowAddressSuggest(false)}
                   />
-                  {showAddressSuggest && (
-                    <div className="mt-2">
-                      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-[#6E6E73]">
-                        <span>Địa chỉ khách đã gửi</span>
-                        <button
-                          type="button"
-                          onClick={() => setShowAddressSuggest(false)}
-                          className="font-medium text-[#0071E3]"
-                        >
-                          Đóng gợi ý
-                        </button>
-                      </div>
-                      <AddressCandidateList
-                        candidates={detectedAddresses}
-                        selectedFullText={buildFullAddress(posAddress)}
-                        selectedCandidateId={posAddressState.candidateId}
-                        onSelect={applyPosAddressCandidate}
-                      />
-                    </div>
-                  )}
                 </div>
               </div>
             </div>

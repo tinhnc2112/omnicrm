@@ -26,7 +26,6 @@ import { useCrmStore } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
 import {
   AddressPicker,
-  AddressCandidateList,
   addressPickerValueFromParsed,
   addressPickerValueFromParts,
   buildFullAddress,
@@ -35,10 +34,6 @@ import {
   type AddressPickerValue,
 } from "@/components/orders/AddressPicker";
 import { extractAddressCandidates } from "@/lib/addressCandidates";
-import {
-  formatAddressCandidateTime,
-  type AddressCandidate,
-} from "@/lib/addressCandidateTypes";
 import { CarrierProvider, Customer, Order, OrderItem, ProductVariant } from "@/types";
 import { HoverDropdownMenu } from "@/components/ui/hover-dropdown-menu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -78,7 +73,6 @@ export function CreateOrderDedicatedModal({
     "empty" | "message" | "profile" | "order" | "manual"
   >("empty");
   const [addrCandidateId, setAddrCandidateId] = useState("");
-  const [showAddressCandidates, setShowAddressCandidates] = useState(false);
   const addrTouchedRef = useRef(false);
   const [searchProduct, setSearchProduct] = useState("");
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
@@ -148,47 +142,12 @@ export function CreateOrderDedicatedModal({
       }),
     [customer?.province, customer?.district, customer?.ward, customer?.detailAddress]
   );
-  const selectedAddressCandidate =
-    addressCandidates.find((c) => c.id === addrCandidateId) ||
-    (addrSource === "message" ? addressCandidates[0] : undefined);
-
   const handleAddrChange = (value: AddressPickerValue) => {
     addrTouchedRef.current = true;
     setAddr(value);
     setAddrSource("manual");
     setAddrCandidateId("");
   };
-  const applyAddressCandidate = (candidate: AddressCandidate) => {
-    addrTouchedRef.current = true;
-    setAddr(addressPickerValueFromParsed(candidate));
-    setAddrSource("message");
-    setAddrCandidateId(candidate.id);
-    setShowAddressCandidates(false);
-  };
-  const renderAddressSource = () => (
-    <div className="mb-1.5 text-xs text-[#6E6E73]">
-      {addrSource === "message" && selectedAddressCandidate
-        ? `Đã tự nhận địa chỉ khách gửi${selectedAddressCandidate.sentAt ? ` · ${formatAddressCandidateTime(selectedAddressCandidate.sentAt)}` : ""}. Bấm vào địa chỉ để chọn địa chỉ khác.`
-        : addrSource === "order"
-          ? "Đang giữ địa chỉ đã lưu trên đơn NEW. Bấm vào địa chỉ để xem/chọn địa chỉ khách gửi."
-          : addrSource === "profile"
-            ? "Chưa nhận diện được địa chỉ trong tin nhắn — đang dùng địa chỉ hồ sơ."
-            : addrSource === "manual"
-              ? "Đã sửa tay địa chỉ của đơn này."
-              : "Bấm vào địa chỉ để nhận diện địa chỉ khách đã gửi."}
-    </div>
-  );
-  const renderAddressCandidates = () =>
-    showAddressCandidates ? (
-      <div className="mt-2">
-        <AddressCandidateList
-          candidates={addressCandidates}
-          selectedFullText={buildFullAddress(addr)}
-          selectedCandidateId={addrCandidateId}
-          onSelect={applyAddressCandidate}
-        />
-      </div>
-    ) : null;
 
   // Dien san khach moi khi mo modal (khong de lai ten/SDT cua khach
   // truoc, khong dung du lieu gia). Chi dong bo khi mo modal hoac doi
@@ -198,7 +157,6 @@ export function CreateOrderDedicatedModal({
     setCustomerName(customer?.name || "");
     setCustomerPhone(customer?.phone || "");
     addrTouchedRef.current = false;
-    setShowAddressCandidates(false);
     if (hasAddressPickerValue(savedOrderAddress)) {
       setAddr(savedOrderAddress);
       setAddrSource("order");
@@ -711,15 +669,11 @@ export function CreateOrderDedicatedModal({
                 </div>
               </div>
               <div className="mt-2">
-                {renderAddressSource()}
                 <AddressPicker
                   key={`${hasAddressPickerValue(savedOrderAddress) ? "edit" : "create"}-${activeConversation?.id || "no-conv"}-${customer?.id || "no-customer"}-${openNewOrder?.id || "new"}`}
                   value={addr}
                   onChange={handleAddrChange}
-                  onAddressFocus={() => setShowAddressCandidates(true)}
-                  onAdminPickerOpen={() => setShowAddressCandidates(false)}
                 />
-                {renderAddressCandidates()}
               </div>
               {mobileShipEditOpen && (
                 <div className="mt-3 space-y-1.5 border-t border-[#D2D2D7] pt-3">
@@ -854,15 +808,11 @@ export function CreateOrderDedicatedModal({
               </div>
 
               {/* Dia chi giao hang (picker: dan dia chi / chon dia gioi cu-moi) */}
-              {renderAddressSource()}
               <AddressPicker
                 key={`${hasAddressPickerValue(savedOrderAddress) ? "edit" : "create"}-${activeConversation?.id || "no-conv"}-${customer?.id || "no-customer"}-${openNewOrder?.id || "new"}`}
                 value={addr}
                 onChange={handleAddrChange}
-                onAddressFocus={() => setShowAddressCandidates(true)}
-                onAdminPickerOpen={() => setShowAddressCandidates(false)}
               />
-              {renderAddressCandidates()}
 
               <div>
                 <label className="text-xs font-medium text-[#6E6E73] block mb-0.5">Ghi chú in trên phiếu gửi</label>

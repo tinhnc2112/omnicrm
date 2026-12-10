@@ -118,6 +118,17 @@ describe("convertLegacyAddress", () => {
     );
   });
 
+  it("Binh Khanh / TP. Ho Chi Minh chuan hoa ten tinh day du cho SPX", () => {
+    assert.deepEqual(
+      convertLegacyAddress({ province: "TP. Hồ Chí Minh", ward: "Xã Bình Khánh" }),
+      {
+        province: "Thành phố Hồ Chí Minh",
+        ward: "Xã Bình Khánh",
+        converted: false,
+      }
+    );
+  });
+
   it("dia chi moi dung thi giu nguyen", () => {
     assert.deepEqual(
       convertLegacyAddress({ province: "Thành phố Cần Thơ", ward: "Xã Thạnh Hòa" }),

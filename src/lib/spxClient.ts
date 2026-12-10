@@ -165,6 +165,28 @@ export interface SpxCreateInput {
   isCod: boolean;
 }
 
+// Chuan hoa cap dia chi cho API SPX: dia chi cu 3 cap giu
+// state=tinh, city=huyen, district=xa, address_version=0. Dia chi moi
+// 2 cap (city trong, district=phuong/xa) phai gui city=phuong/xa,
+// district trong, address_version=2; gui version 0 voi city trong se
+// bi SPX hieu sai cap. Ten tinh phai day du ("Thanh pho Ho Chi Minh"),
+// khong dung dang rut gon "TP. Ho Chi Minh" (SPX tra location not found).
+export function normalizeSpxOfficialAddress(input: {
+  state: string;
+  city?: string;
+  district?: string;
+}): { state: string; city: string; district: string; addressVersion: 0 | 2 } {
+  const state = (input.state || "")
+    .trim()
+    .replace(/^TP\.?\s+/i, "Thành phố ");
+  const city = (input.city || "").trim();
+  const district = (input.district || "").trim();
+  if (!city && district) {
+    return { state, city: district, district: "", addressVersion: 2 };
+  }
+  return { state, city, district, addressVersion: 0 };
+}
+
 // Giờ lấy hàng mặc định: 10:00 sáng ngày hôm sau (giờ máy chủ, tức giờ shop).
 // Route tạo đơn lưu lại giá trị này vào đơn để lúc sửa đơn V2 gửi lại đúng giờ gốc.
 export function nextPickupTimestamp(): number {
@@ -185,19 +207,25 @@ export function buildSpxOrderPayload(
   if (!input.totalWeightGrams || input.totalWeightGrams <= 0) {
     throw new Error("Đơn chưa có cân nặng nên chưa tạo được vận đơn SPX.");
   }
+  const senderAddress = normalizeSpxOfficialAddress(sender);
+  const deliverAddress = normalizeSpxOfficialAddress({
+    state: input.deliverState,
+    city: input.deliverCity,
+    district: input.deliverDistrict,
+  });
   const itemNames = input.items.map((it) => `${it.name} x${it.quantity}`).join(", ").slice(0, 256);
   const allWeighted = input.items.length > 0 && input.items.every((it) => it.weightGrams > 0);
   const payload: any = {
     order_id: input.orderCode.slice(0, 32),
     base_info: { service_type: 1 },
     sender_info: {
-      sender_state: sender.state,
-      sender_city: sender.city,
-      sender_district: sender.district || "",
+      sender_state: senderAddress.state,
+      sender_city: senderAddress.city,
+      sender_district: senderAddress.district,
       sender_name: sender.name,
       sender_phone: normalizeVnPhone(sender.phone),
       sender_detail_address: sender.detailAddress,
-      sender_address_version: 0,
+      sender_address_version: senderAddress.addressVersion,
     },
     fulfillment_info: {
       payment_role: config.payer === "SHOP" ? 1 : 2,
@@ -211,14 +239,14 @@ export function buildSpxOrderPayload(
       allow_partial_delivery: 0,
     },
     deliver_info: {
-      deliver_state: input.deliverState,
-      deliver_city: input.deliverCity,
-      deliver_district: input.deliverDistrict,
+      deliver_state: deliverAddress.state,
+      deliver_city: deliverAddress.city,
+      deliver_district: deliverAddress.district,
       deliver_name: input.customerName,
       deliver_phone: normalizeVnPhone(input.customerPhone),
       deliver_detail_address: input.deliverDetail,
       ...(input.deliverInstruction ? { deliver_instruction: input.deliverInstruction.slice(0, 256) } : {}),
-      deliver_address_version: 0,
+      deliver_address_version: deliverAddress.addressVersion,
     },
     parcel_info: {
       parcel_weight: input.totalWeightGrams / 1000,
@@ -236,13 +264,13 @@ export function buildSpxOrderPayload(
         : {}),
     },
     return_info: {
-      return_state: sender.state,
-      return_city: sender.city,
-      return_district: sender.district || "",
+      return_state: senderAddress.state,
+      return_city: senderAddress.city,
+      return_district: senderAddress.district,
       return_name: sender.name,
       return_phone: sender.phone,
       return_detail_address: sender.detailAddress,
-      return_address_version: 0,
+      return_address_version: senderAddress.addressVersion,
     },
   };
   return payload;
@@ -308,18 +336,28 @@ export async function spxCheckFee(input: {
   isCod: boolean;
   parcelCategory: number;
 }) {
+  const pickupAddress = normalizeSpxOfficialAddress({
+    state: input.pickupState,
+    city: input.pickupCity,
+    district: input.pickupDistrict,
+  });
+  const deliverAddress = normalizeSpxOfficialAddress({
+    state: input.deliverState,
+    city: input.deliverCity,
+    district: input.deliverDistrict,
+  });
   const data = await spxPost("/open/api/v1/order/get_order_fee", {
     pickup_info: {
       pickup_mode: 0,
-      pickup_state: input.pickupState,
-      pickup_city: input.pickupCity,
-      pickup_district: input.pickupDistrict,
+      pickup_state: pickupAddress.state,
+      pickup_city: pickupAddress.city,
+      pickup_district: pickupAddress.district,
     },
     deliver_info: {
       deliver_mode: 0,
-      deliver_state: input.deliverState,
-      deliver_city: input.deliverCity,
-      deliver_district: input.deliverDistrict,
+      deliver_state: deliverAddress.state,
+      deliver_city: deliverAddress.city,
+      deliver_district: deliverAddress.district,
     },
     parcel_info: {
       is_cod: input.isCod ? 1 : 0,
@@ -444,19 +482,21 @@ export interface SpxUpdateV2Input {
 }
 
 export async function spxUpdateOrderV2(input: SpxUpdateV2Input) {
+  const senderAddress = normalizeSpxOfficialAddress(input.sender);
+  const deliverAddress = normalizeSpxOfficialAddress(input.deliver);
   const order: any = {
     tracking_no: input.trackingNo,
     order_id: input.orderId.slice(0, 32),
     base_info: { service_type: 1 },
-    sender_state: input.sender.state,
-    sender_city: input.sender.city,
-    sender_district: input.sender.district || "",
+    sender_state: senderAddress.state,
+    sender_city: senderAddress.city,
+    sender_district: senderAddress.district,
     sender_name: input.sender.name,
     sender_phone: normalizeVnPhone(input.sender.phone),
     sender_detail_address: input.sender.detailAddress,
-    deliver_state: input.deliver.state,
-    deliver_city: input.deliver.city,
-    deliver_district: input.deliver.district,
+    deliver_state: deliverAddress.state,
+    deliver_city: deliverAddress.city,
+    deliver_district: deliverAddress.district,
     deliver_name: input.deliver.name,
     deliver_phone: normalizeVnPhone(input.deliver.phone),
     deliver_detail_address: input.deliver.detailAddress,
