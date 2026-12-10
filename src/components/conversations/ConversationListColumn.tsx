@@ -385,10 +385,11 @@ export function ConversationListColumn({
           ? `; ${res.commentCount} bình luận mới${res.newAdComments ? ` (${res.newAdComments} từ quảng cáo)` : ""}${res.adPosts ? `, ${res.adPosts} bài quảng cáo` : ""}`
           : "";
       const adsText = res.adsWarning ? ` ⚠ ${res.adsWarning}` : "";
+      const syncText = res.syncWarning ? ` ⚠ ${res.syncWarning}` : "";
       setSyncAlert(
-        `Đã đồng bộ ${res.count ?? 0} cuộc trò chuyện${commentText}${spxText}${adsText}`
+        `Đã đồng bộ ${res.count ?? 0} cuộc trò chuyện${commentText}${spxText}${adsText}${syncText}`
       );
-      setTimeout(() => setSyncAlert(null), res.adsWarning ? 8000 : 3000);
+      setTimeout(() => setSyncAlert(null), res.adsWarning || res.syncWarning ? 10000 : 3000);
     } else {
       setSyncAlert(res.error || "Không thể đồng bộ");
       setTimeout(() => setSyncAlert(null), 4000);

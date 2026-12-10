@@ -1123,8 +1123,8 @@ async function mergeRawConversation(
     if (!customer.avatar || customer.avatar.includes("ui-avatars.com")) {
       patch.avatar = cleanAvatar;
     }
-    patch.fbProfileUrl = fbProfileUrl;
-    patch.fbThreadUrl = fbThreadUrl || null;
+    if (customer.fbProfileUrl !== fbProfileUrl) patch.fbProfileUrl = fbProfileUrl;
+    if ((customer.fbThreadUrl || null) !== (fbThreadUrl || null)) patch.fbThreadUrl = fbThreadUrl || null;
     if (Object.keys(patch).length > 0) {
       customer = await prisma.customer.update({ where: { id: customerId }, data: patch });
     }
@@ -1502,6 +1502,7 @@ function makeSingleFlight<T>() {
 }
 const pollFlight = makeSingleFlight<FastSyncResult>();
 const manualFlight = makeSingleFlight<number>();
+const manualDetailedFlight = makeSingleFlight<ManualConversationSyncResult>();
 
 // ---------------------------------------------------------------------------
 // MOC DONG BO POLL (watermark) — 05/12
@@ -1837,67 +1838,170 @@ export async function fastSyncLatestConversations(maxPerPage = 200): Promise<num
   return result.merged;
 }
 
+export interface ManualConversationSyncResult {
+  scanned: number;
+  merged: number;
+  skippedUnchanged: number;
+  failed: number;
+  incomplete: boolean;
+  errors: string[];
+  startedAt: string;
+  finishedAt: string;
+}
+
+const MANUAL_SYNC_TIME_BUDGET_MS = 150 * 1000;
+const MANUAL_SYNC_CONCURRENCY = 4;
+
 /**
- * Dong bo toan bo hoi thoai lich su tu tat ca Fanpage da ket noi.
- * Tra ve so hoi thoai da hop nhat.
+ * Dong bo tay hoi thoai (nut "Dong bo"): quet toi da
+ * maxConversationsPerSource hoi thoai moi nhat moi Trang, BO QUA nhanh
+ * hoi thoai khong doi (da hop nhat day du) va chi merge hoi thoai co
+ * tin moi/thieu, chay song song co gioi han. Truoc day merge tuan tu
+ * toan bo 60 hoi thoai x 25 tin ke ca khong doi, cong binh luan + SPX
+ * vuot 300 giay Vercel -> timeout giua chung, hoi thoai o cuoi danh
+ * sach (chieu/toi) khong bao gio ve app ma giao dien van bao thanh
+ * cong (10/12). Nay co ngan sach thoi gian, loi tung hoi thoai khong
+ * chan cac hoi thoai khac, va ket qua chi tiet de route/giao dien bao
+ * ro neu chua du thay vi am tham thieu.
  */
+export async function syncConversationsFromMetaDetailed(
+  maxConversationsPerSource = 100
+): Promise<ManualConversationSyncResult> {
+  if (manualDetailedFlight.isInFlight()) return manualDetailedFlight.current()!;
+  const promise = syncConversationsFromMetaDetailedInner(maxConversationsPerSource).finally(() => {
+    manualDetailedFlight.clear();
+  });
+  return manualDetailedFlight.begin(promise);
+}
+
+async function syncConversationsFromMetaDetailedInner(
+  maxConversationsPerSource = 100
+): Promise<ManualConversationSyncResult> {
+  const startedAtMs = Date.now();
+  const result: ManualConversationSyncResult = {
+    scanned: 0,
+    merged: 0,
+    skippedUnchanged: 0,
+    failed: 0,
+    incomplete: false,
+    errors: [],
+    startedAt: new Date(startedAtMs).toISOString(),
+    finishedAt: new Date(startedAtMs).toISOString(),
+  };
+  const prisma = getPrisma();
+  const config = await getFbWebhookConfig();
+  const allPages = (config.connectedPages || []).filter(
+    (p) => p.isActive && p.pageAccessToken && p.pageId
+  );
+  const pagesToSync =
+    allPages.length > 0
+      ? allPages
+      : config.pageAccessToken && config.pageId
+        ? [
+            {
+              pageId: config.pageId,
+              pageName: config.pageName || "Fanpage Facebook",
+              pageAccessToken: config.pageAccessToken,
+              pageAvatar: config.pageAvatar || "",
+              isActive: true,
+            },
+          ]
+        : [];
+  if (pagesToSync.length === 0) {
+    result.incomplete = true;
+    result.errors.push("no-connected-page");
+    result.finishedAt = new Date().toISOString();
+    return result;
+  }
+
+  for (const page of pagesToSync) {
+    let after: string | null = null;
+    let scannedThisPage = 0;
+    while (scannedThisPage < maxConversationsPerSource) {
+      if (Date.now() - startedAtMs > MANUAL_SYNC_TIME_BUDGET_MS) {
+        result.incomplete = true;
+        result.errors.push("time-budget");
+        break;
+      }
+      let pageRes: { conversations: any[]; nextAfter: string | null };
+      try {
+        pageRes = await metaClient.getConversationsPage(
+          page.pageId,
+          page.pageAccessToken,
+          Math.min(25, maxConversationsPerSource - scannedThisPage),
+          after
+        );
+      } catch (e: any) {
+        result.failed++;
+        result.incomplete = true;
+        result.errors.push(String(e?.message || e || "graph-error").slice(0, 200));
+        break;
+      }
+      const { conversations, nextAfter } = pageRes;
+      if (conversations.length === 0) break;
+      scannedThisPage += conversations.length;
+      result.scanned += conversations.length;
+      const alreadyMerged = await getAlreadyMergedRawConversations(prisma, page, conversations);
+      const changed = conversations.filter((raw) => !alreadyMerged.has(raw));
+      result.skippedUnchanged += conversations.length - changed.length;
+      // Merge song song co gioi han: pool Neon 5 ket noi, 4 luong la
+      // du nhanh ma khong doi het ket noi cua cac truy van khac.
+      let cursor = 0;
+      const workers = Array.from(
+        { length: Math.min(MANUAL_SYNC_CONCURRENCY, changed.length) },
+        async () => {
+          while (cursor < changed.length) {
+            if (Date.now() - startedAtMs > MANUAL_SYNC_TIME_BUDGET_MS) {
+              result.incomplete = true;
+              return;
+            }
+            const raw = changed[cursor++];
+            try {
+              await mergeRawConversation(prisma, page, raw);
+              result.merged++;
+            } catch (e: any) {
+              result.failed++;
+              result.incomplete = true;
+              result.errors.push(String(e?.message || e || "merge-error").slice(0, 200));
+              console.error("[manual-sync] merge hoi thoai loi:", e);
+            }
+          }
+        }
+      );
+      await Promise.all(workers);
+      if (result.incomplete && result.errors.includes("time-budget")) break;
+      if (!nextAfter) break;
+      after = nextAfter;
+    }
+  }
+
+  result.finishedAt = new Date().toISOString();
+  // Moc + bao cao luot dong bo tay gan nhat: kiem chung duoc so luong
+  // da quet/merge/bo qua/loi thay vi chi biet "thanh cong".
+  await prisma.appConfig.upsert({
+    where: { key: "fb_last_synced_at" },
+    create: { key: "fb_last_synced_at", value: result.finishedAt },
+    update: { value: result.finishedAt },
+  }).catch(() => {});
+  await setSyncState(prisma, "fb_manual_sync_last_report", JSON.stringify(result)).catch(() => {});
+  await setSyncState(
+    prisma,
+    "fb_sync_last_error",
+    result.incomplete ? result.errors.join(",").slice(0, 300) || "incomplete" : ""
+  ).catch(() => {});
+  if (!result.incomplete) {
+    await setSyncState(prisma, "fb_sync_last_success_at", result.finishedAt).catch(() => {});
+  }
+  return result;
+}
+
 export async function syncConversationsFromMeta(
-  maxConversationsPerSource = 60
+  maxConversationsPerSource = 100
 ): Promise<number> {
   if (manualFlight.isInFlight()) return manualFlight.current()!;
   const promise = (async () => {
-    const prisma = getPrisma();
-    const config = await getFbWebhookConfig();
-    const allPages = (config.connectedPages || []).filter(
-      (p) => p.isActive && p.pageAccessToken && p.pageId
-    );
-    const pagesToSync =
-      allPages.length > 0
-        ? allPages
-        : config.pageAccessToken && config.pageId
-          ? [
-              {
-                pageId: config.pageId,
-                pageName: config.pageName || "Fanpage Facebook",
-                pageAccessToken: config.pageAccessToken,
-                pageAvatar: config.pageAvatar || "",
-                isActive: true,
-              },
-            ]
-          : [];
-    if (pagesToSync.length === 0) return 0;
-
-    let merged = 0;
-    try {
-      const results = await Promise.allSettled(
-        pagesToSync.map(async (page) => {
-          const rawConversations = await metaClient.getConversations(
-            page.pageId,
-            page.pageAccessToken,
-            maxConversationsPerSource
-          );
-          return { page, rawConversations };
-        })
-      );
-      for (const res of results) {
-        if (res.status === "fulfilled" && res.value) {
-          const { page, rawConversations } = res.value;
-          for (const raw of rawConversations) {
-            await mergeRawConversation(prisma, page, raw);
-            merged++;
-          }
-        }
-      }
-      await prisma.appConfig.upsert({
-        where: { key: "fb_last_synced_at" },
-        create: { key: "fb_last_synced_at", value: new Date().toISOString() },
-        update: { value: new Date().toISOString() },
-      });
-    } catch (err) {
-      console.error("Lỗi đồng bộ hội thoại từ Facebook Graph API:", err);
-      throw err;
-    }
-    return merged;
+    const detailed = await syncConversationsFromMetaDetailed(maxConversationsPerSource);
+    return detailed.scanned;
   })().finally(() => {
     manualFlight.clear();
   });

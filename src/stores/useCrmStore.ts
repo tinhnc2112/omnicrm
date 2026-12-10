@@ -149,7 +149,7 @@ interface CrmStore {
   isSyncingFacebook: boolean;
   facebookConnectedPage: { id: string; name: string; avatar: string } | null;
   fetchRealFacebookConversations: (options?: { isBackgroundPoll?: boolean; forceFull?: boolean; manualSync?: boolean }) => Promise<void>;
-  syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string; spxRefreshed?: number; spxFailed?: number; spxSkipped?: boolean; commentCount?: number; newAdComments?: number; adPosts?: number; adsConfigured?: boolean; adsWarning?: string }>;
+  syncRealFacebookNow: () => Promise<{ success: boolean; count?: number; error?: string; syncComplete?: boolean; syncWarning?: string; spxRefreshed?: number; spxFailed?: number; spxSkipped?: boolean; commentCount?: number; newAdComments?: number; adPosts?: number; adsConfigured?: boolean; adsWarning?: string }>;
   // Tai them hoi thoai cu (cuon xuong cuoi danh sach).
   hasMoreConversations: boolean;
   isLoadingMoreConversations: boolean;
@@ -1185,6 +1185,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         return {
           success: true,
           count: data.count,
+          syncComplete: data.syncComplete,
+          syncWarning: Array.isArray(data.syncWarnings) ? data.syncWarnings[0] : undefined,
           spxRefreshed: data.spxTracking?.refresh?.refreshed,
           spxFailed: data.spxTracking?.refresh?.failed,
           spxSkipped: data.spxTracking?.skipped,

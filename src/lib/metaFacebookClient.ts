@@ -303,7 +303,7 @@ export class MetaFacebookClient {
 
     while (nextUrl && allConversations.length < maxConversations) {
       try {
-        const res: Response = await fetch(nextUrl);
+        const res: Response = await fetch(nextUrl, { signal: AbortSignal.timeout(20000) });
         const data: any = await res.json();
         if (!res.ok) {
           console.error("Lỗi lấy trang hội thoại từ Facebook:", data.error?.message);
@@ -342,7 +342,7 @@ export class MetaFacebookClient {
       "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}";
     let url = `${this.baseUrl}/${this.apiVersion}/${pageId}/conversations?fields=${fields}&limit=${limit}&access_token=${pageAccessToken}`;
     if (after) url += `&after=${encodeURIComponent(after)}`;
-    const res: Response = await fetch(url);
+    const res: Response = await fetch(url, { signal: AbortSignal.timeout(20000) });
     const data: any = await res.json();
     if (!res.ok) {
       throw new Error(data.error?.message || "Không đọc được hội thoại từ Facebook");

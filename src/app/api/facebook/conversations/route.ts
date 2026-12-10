@@ -7,7 +7,7 @@ import {
   getOlderConversations,
   searchConversations,
   syncCommentsFromMeta,
-  syncConversationsFromMeta,
+  syncConversationsFromMetaDetailed,
 } from "@/lib/realConversationsStore";
 import { getFbWebhookConfig, getAppConfigValues } from "@/lib/webhookConfig";
 import { RequestTiming } from "@/lib/timing";
@@ -20,37 +20,61 @@ export const maxDuration = 300;
 
 // Full manual synchronization used by the explicit "Đồng bộ" button and
 // by ?sync=true. This remains available while AUTO_SYNC_ENABLED is false.
-async function runManualSync(limit = 60) {
+async function runManualSync(limit = 100) {
+  const startedAt = Date.now();
   const workerPull = await pullWorkerMessages().catch((err) => {
     console.warn("[manual-sync] Worker pull failed:", err);
     return { pulled: 0, added: 0, skipped: true, error: "worker_pull_failed" };
   });
-  // Conversation sync failure must not block comment/ads sync.
-  const merged = await syncConversationsFromMeta(limit).catch((err) => {
+  // Hoi thoai la uu tien so 1 va co bao cao chi tiet: loi/chua du phai
+  // bao ro ra giao dien, khong am tham tra thanh cong (10/12: timeout
+  // 300s giua chung, tin chieu/toi khong ve ma van bao da dong bo).
+  const conversationSync = await syncConversationsFromMetaDetailed(limit).catch((err) => {
     console.warn("[manual-sync] conversation sync failed:", err);
-    return 0;
+    return {
+      scanned: 0,
+      merged: 0,
+      skippedUnchanged: 0,
+      failed: 1,
+      incomplete: true,
+      errors: [String(err?.message || err || "conversation-sync-failed").slice(0, 200)],
+      startedAt: new Date(startedAt).toISOString(),
+      finishedAt: new Date().toISOString(),
+    };
   });
-  const commentSync = await syncCommentsFromMeta(true);
+  const merged = conversationSync.scanned;
+  // Ngan sach tong ~240s (gioi han ham 300s): het ngan sach thi bo qua
+  // binh luan/SPX o luot nay va bao ro, thay vi timeout mat ca luot.
+  const elapsed = () => Date.now() - startedAt;
+  const commentSync = elapsed() < 180000
+    ? await syncCommentsFromMeta(true)
+    : { threads: 0, comments: 0, newAdComments: 0, adPosts: 0, ads: null, warnings: ["Bỏ qua bình luận ở lượt này để tránh quá thời gian; bấm Đồng bộ lại."], error: null, pages: [] } as any;
   const reconcile = await reconcileMissingAutoOrders().catch((err) => {
     console.warn("[manual-sync] reconcile failed:", err);
     return { created: 0, scanned: 0, scannedTruncated: false, error: "reconcile_failed" };
   });
-  // Manual sync also refreshes active SPX journeys/statuses because
-  // automatic SPX tracking is disabled. SPX failure is reported in the
-  // response but must not fail the whole message synchronization.
-  const spxTracking = await refreshSpxTrackingManual().catch((err) => {
-    console.warn("[manual-sync] SPX tracking refresh failed:", err);
-    return {
-      ok: false,
-      skipped: false,
-      reason: "error",
-      stale: true,
-      lastAttemptAt: null,
-      lastSuccessAt: null,
-      lastError: String(err?.message || err),
-    };
-  });
-  return { workerPull, merged, commentSync, reconcile, spxTracking };
+  const spxTracking = elapsed() < 210000
+    ? await refreshSpxTrackingManual().catch((err) => {
+        console.warn("[manual-sync] SPX tracking refresh failed:", err);
+        return {
+          ok: false,
+          skipped: false,
+          reason: "error",
+          stale: true,
+          lastAttemptAt: null,
+          lastSuccessAt: null,
+          lastError: String(err?.message || err),
+        };
+      })
+    : { ok: false, skipped: true, reason: "time-budget", stale: true, lastAttemptAt: null, lastSuccessAt: null, lastError: null } as any;
+  const syncWarnings: string[] = [];
+  if (conversationSync.incomplete) {
+    syncWarnings.push(
+      `Hội thoại chưa đồng bộ đủ (quét ${conversationSync.scanned}, cập nhật ${conversationSync.merged}, lỗi ${conversationSync.failed}). Bấm Đồng bộ lại.`
+    );
+  }
+  if ((commentSync as any).warnings?.length) syncWarnings.push(...(commentSync as any).warnings);
+  return { workerPull, merged, conversationSync, commentSync, reconcile, spxTracking, syncWarnings };
 }
 
 // GET /api/facebook/conversations
@@ -176,7 +200,7 @@ export async function GET(req: NextRequest) {
     if (canSync && (forceSync || (AUTO_SYNC_ENABLED && isStale))) {
       if (forceSync) {
         try {
-          await runManualSync(60);
+          await runManualSync(100);
         } catch (syncErr) {
           console.warn("Manual sync failed, using cached store:", syncErr);
         }
@@ -307,17 +331,21 @@ export async function POST(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const limit = Number(searchParams.get("limit")) || 60;
+    const limit = Number(searchParams.get("limit")) || 100;
     // Manual sync is intentionally complete even while automatic sync is
     // off: Worker/D1 pull, Graph conversations, comments, then reconcile
     // phone-number orders.
-    const { workerPull, merged, commentSync, reconcile, spxTracking } = await runManualSync(limit);
+    const { workerPull, merged, conversationSync, commentSync, reconcile, spxTracking, syncWarnings } = await runManualSync(limit);
     // Sau dong bo, tra initial load moi (frontend fetch lai bang since=0).
     const delta = await getInitialConversations(100);
 
     return NextResponse.json({
-      success: true,
+      success: !(conversationSync.scanned === 0 && conversationSync.failed > 0),
+      error: conversationSync.scanned === 0 && conversationSync.failed > 0 ? "Không đồng bộ được hội thoại từ Facebook. Bấm Đồng bộ lại." : undefined,
       count: merged,
+      conversationSync,
+      syncComplete: !conversationSync.incomplete,
+      syncWarnings,
       commentThreads: commentSync.threads,
       commentCount: commentSync.comments,
       newAdComments: commentSync.newAdComments,
