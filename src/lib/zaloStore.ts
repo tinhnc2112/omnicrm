@@ -12,6 +12,7 @@ import {
 } from "./vietnameseAddressParser";
 import { maybeCreateOrderFromPhone } from "./autoOrderFromPhone";
 import { getPrisma } from "./prisma";
+import { nextUnreadCount } from "./conversationUnreadLogic.js";
 
 export interface ZaloIncomingEvent {
   msgId: string;
@@ -126,6 +127,7 @@ export async function appendOwnZaloMessage(
         snippet: text,
         lastMessageAt: msgTime,
         unreadCount: 0,
+        staffReadAt: msgTime,
       },
     });
   } else {
@@ -165,6 +167,15 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
     ? `zalo_group_cust_${event.threadId}`
     : `zalo_cust_${event.threadId}`;
   const isSelf = event.isSelf === true;
+  if (event.msgId) {
+    const duplicate = await prisma.message.findUnique({
+      where: { id: event.msgId },
+      select: { id: true, conversationId: true },
+    });
+    if (duplicate) {
+      return { conversationId: duplicate.conversationId, customerId, messageId: duplicate.id, duplicate: true };
+    }
+  }
   const text = event.text || "";
   const displayText =
     text ||
@@ -264,7 +275,15 @@ export async function handleIncomingZaloMessage(event: ZaloIncomingEvent) {
       data: {
         snippet: displayText,
         lastMessageAt: msgTime,
-        unreadCount: isSelf ? 0 : (existingConv.unreadCount || 0) + 1,
+        unreadCount: isSelf
+          ? 0
+          : nextUnreadCount({
+              existingUnreadCount: existingConv.unreadCount,
+              staffReadAt: existingConv.staffReadAt,
+              previousLastMessageAt: existingConv.lastMessageAt,
+              insertedCustomerMessageTimes: [msgTime],
+            }),
+        ...(isSelf ? { staffReadAt: msgTime } : {}),
         hasPhone: Boolean(customer.phone),
       },
     });

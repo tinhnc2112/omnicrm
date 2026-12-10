@@ -49,6 +49,34 @@ export interface DraftOrderState {
 // hoac danh dau tat ca da doc. Chi ton tai trong bo nho (khong persist).
 const manuallyUnreadIds = new Set<string>();
 
+// Moc tin moi nhat nhan vien da doc trong phien nay (id -> ms). Dong bo
+// tra ve ban ghi cu chua kip ghi nhan da doc thi khong duoc lam hoi thoai
+// thanh chua doc lai; chi tin moi hon moc nay moi hien chua doc.
+const locallyReadThrough = new Map<string, number>();
+const pendingReadStatusPromises = new Set<Promise<unknown>>();
+
+function conversationReadThroughMs(conv: any): number {
+  const ms = new Date(conv?.lastMessageAt || conv?.updatedAt || 0).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function unreadAfterLocalRead(conv: any, serverUnread: number): number {
+  const through = locallyReadThrough.get(conv?.id);
+  if (!through || manuallyUnreadIds.has(conv?.id)) return serverUnread;
+  return conversationReadThroughMs(conv) <= through ? 0 : serverUnread;
+}
+
+function postReadStatus(body: Record<string, unknown>): Promise<unknown> {
+  const promise = fetch("/api/facebook/conversations/read-status", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+  pendingReadStatusPromises.add(promise);
+  void promise.finally(() => pendingReadStatusPromises.delete(promise));
+  return promise;
+}
+
 export const DEFAULT_TAGS: Tag[] = [
   { id: "tag-1", name: "Khách Mới", color: "#3b82f6", bgColor: "bg-blue-100", textColor: "text-blue-800" },
   { id: "tag-2", name: "Có SĐT", color: "#f59e0b", bgColor: "bg-amber-100", textColor: "text-amber-800" },
@@ -654,6 +682,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
 
   selectConversation: (id) => {
     manuallyUnreadIds.delete(id);
+    const readThroughAt = conversationReadThroughMs(
+      get().conversations.find((c) => c.id === id)
+    );
+    if (readThroughAt > 0) locallyReadThrough.set(id, readThroughAt);
     set((state) => ({
       selectedConversationId: id,
       conversations: state.conversations.map((c) =>
@@ -667,11 +699,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     void get().fetchConversationMessages(id);
 
     // Ghi nhận trạng thái đã đọc xuống server
-    fetch("/api/facebook/conversations/read-status", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId: id, isRead: true }),
-    }).catch(() => {});
+    void postReadStatus({ conversationId: id, isRead: true, readThroughAt });
 
     // Tự động phân giải UID & tải Avatar thật khi người dùng bấm xem cuộc hội thoại
     setTimeout(() => {
@@ -782,8 +810,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       const conv = state.conversations.find((c) => c.id === id);
       if (!conv) return state;
       isNowRead = typeof targetStatus === "boolean" ? targetStatus : conv.unreadCount > 0;
-      if (isNowRead) manuallyUnreadIds.delete(id);
-      else manuallyUnreadIds.add(id);
+      if (isNowRead) {
+        manuallyUnreadIds.delete(id);
+        const through = conversationReadThroughMs(conv);
+        if (through > 0) locallyReadThrough.set(id, through);
+      } else {
+        manuallyUnreadIds.add(id);
+        locallyReadThrough.delete(id);
+      }
       return {
         conversations: state.conversations.map((c) =>
           c.id === id ? { ...c, unreadCount: isNowRead ? 0 : 1 } : c
@@ -791,15 +825,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       };
     });
 
-    fetch("/api/facebook/conversations/read-status", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        conversationId: id,
-        isRead: isNowRead,
-        unreadCount: isNowRead ? 0 : 1,
-      }),
-    }).catch(() => {});
+    void postReadStatus({
+      conversationId: id,
+      isRead: isNowRead,
+      unreadCount: isNowRead ? 0 : 1,
+      readThroughAt: conversationReadThroughMs(
+        get().conversations.find((c) => c.id === id)
+      ),
+    });
   },
 
   markAllConversationsAsRead: async (channelId) => {
@@ -807,6 +840,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     else {
       for (const c of get().conversations) {
         if (c.channelId === channelId) manuallyUnreadIds.delete(c.id);
+      }
+    }
+    for (const c of get().conversations) {
+      if (!channelId || channelId === "ALL" || c.channelId === channelId) {
+        const through = conversationReadThroughMs(c);
+        if (through > 0) locallyReadThrough.set(c.id, through);
       }
     }
     set((state) => ({
@@ -993,7 +1032,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                 ...(prev && pendingConvIds.has(c.id)
                   ? { tagIds: prev.tagIds, isAiActive: prev.isAiActive }
                   : {}),
-                unreadCount: c.id === currentActiveId && !manuallyUnreadIds.has(c.id) ? 0 : (c.unreadCount ?? prev?.unreadCount ?? 0),
+                unreadCount:
+                  c.id === currentActiveId && !manuallyUnreadIds.has(c.id)
+                    ? 0
+                    : unreadAfterLocalRead(c, c.unreadCount ?? prev?.unreadCount ?? 0),
               });
             }
             for (const id of deletedIds) map.delete(id);
@@ -1014,9 +1056,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                 ...(prev && pendingConvIds.has(c.id)
                   ? { tagIds: prev.tagIds, isAiActive: prev.isAiActive }
                   : {}),
-                ...(c.id === currentActiveId && !manuallyUnreadIds.has(c.id)
-                  ? { unreadCount: 0 }
-                  : {}),
+                unreadCount:
+                  c.id === currentActiveId && !manuallyUnreadIds.has(c.id)
+                    ? 0
+                    : unreadAfterLocalRead(c, c.unreadCount ?? prev?.unreadCount ?? 0),
               };
             });
           }
@@ -1129,6 +1172,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   syncRealFacebookNow: async () => {
     set({ isSyncingFacebook: true });
     try {
+      // Ghi da doc phai xong truoc khi dong bo, tranh dong bo doc trang
+      // thai cu va lam hoi thoai vua doc thanh chua doc.
+      if (pendingReadStatusPromises.size > 0) {
+        await Promise.allSettled([...pendingReadStatusPromises]);
+      }
       const res = await fetch("/api/facebook/conversations", { method: "POST" });
       const data = await res.json();
       if (data.success) {
@@ -1243,7 +1291,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           const map = new Map<string, any>(state.conversations.map((c: any) => [c.id, c]));
           for (const c of convs) {
             const prev: any = map.get(c.id);
-            map.set(c.id, { ...(prev || {}), ...c });
+            map.set(c.id, {
+              ...(prev || {}),
+              ...c,
+              unreadCount: unreadAfterLocalRead(c, c.unreadCount ?? prev?.unreadCount ?? 0),
+            });
           }
           const merged = [...map.values()].sort((a: any, b: any) => {
             const ta = new Date(a.lastMessageAt || a.updatedAt || 0).getTime();
@@ -1253,7 +1305,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           });
           return {
             conversations: merged,
-            searchResults: convs,
+            searchResults: convs.map((c: any) => ({
+              ...c,
+              unreadCount: unreadAfterLocalRead(c, c.unreadCount ?? 0),
+            })),
             searchResultsQuery: query,
             isSearchingConversations: false,
             customers: { ...state.customers, ...custs },

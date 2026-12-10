@@ -28,6 +28,7 @@ import {
   saveAdsLastSyncStatus,
 } from "./facebookAdsConfig";
 import { publicAdsStatus } from "./facebookAdsLogic.js";
+import { nextUnreadCount } from "./conversationUnreadLogic.js";
 import {
   attachmentPlaceholder,
   graphAttachmentToMessageAttachment,
@@ -167,6 +168,9 @@ async function upsertConversationRow(prisma: any, conv: Conversation): Promise<v
     hasOrder: !!conv.hasOrder,
     isAiAgentActive: !!conv.isAiActive,
     lastReadAt: conv.lastReadAt ? new Date(conv.lastReadAt) : null,
+    staffReadAt: conv.staffReadAt
+      ? new Date(conv.staffReadAt)
+      : existing?.staffReadAt ?? null,
     lastAgentMessageAt: conv.lastAgentMessageAt ? new Date(conv.lastAgentMessageAt) : null,
     lastMessageSenderType: conv.lastMessageSenderType || null,
   };
@@ -648,12 +652,28 @@ export async function handleIncomingWebhookMessage(event: {
   // Lightweight lookup: only the fields used below, no joins.
   let existingConv = await prisma.conversation.findFirst({
     where: { OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }] },
-    select: { id: true, unreadCount: true },
+    select: { id: true, unreadCount: true, staffReadAt: true, lastMessageAt: true },
   });
   let conversationId = existingConv ? existingConv.id : pageConvId;
   if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
     conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
-    existingConv = { id: conversationId, unreadCount: existingConv.unreadCount };
+    existingConv = { ...existingConv, id: conversationId };
+  }
+  // Webhook Meta/Worker co the gui lai cung mot tin. Tin da co trong kho
+  // thi dung ngay: khong cong unread, khong ghi de snippet/lastMessageAt.
+  if (event.messageId) {
+    const duplicate = await prisma.message.findUnique({
+      where: { id: event.messageId },
+      select: { id: true, conversationId: true },
+    });
+    if (duplicate) {
+      return {
+        conversationId: duplicate.conversationId,
+        customerId,
+        messageId: duplicate.id,
+        duplicate: true,
+      };
+    }
   }
 
   // 1. Kiem tra / Khoi tao Customer
@@ -746,12 +766,25 @@ export async function handleIncomingWebhookMessage(event: {
   // 3. Cap nhat hoac tao moi Hoi thoai (giu tag/assignedTo/hasOrder/lastReadAt cu).
   const tagIds = ["tag-1"];
   if (phones.length > 0) tagIds.push("tag-2");
+  const isLatestMessage =
+    !existingConv?.lastMessageAt || msgTime.getTime() >= existingConv.lastMessageAt.getTime();
   const convData: any = {
-    snippet: defaultText,
-    lastMessageAt: msgTime,
-    unreadCount: (existingConv?.unreadCount || 0) + 1,
+    // Tin den muon (timestamp cu hon tin cuoi da biet) khong keo
+    // snippet/gio danh sach lui lai.
+    ...(isLatestMessage
+      ? {
+          snippet: defaultText,
+          lastMessageAt: msgTime,
+          lastMessageSenderType: "CUSTOMER",
+        }
+      : {}),
+    unreadCount: nextUnreadCount({
+      existingUnreadCount: existingConv?.unreadCount || 0,
+      staffReadAt: existingConv?.staffReadAt,
+      previousLastMessageAt: existingConv?.lastMessageAt,
+      insertedCustomerMessageTimes: [msgTime],
+    }),
     hasPhone: Boolean(customer.phone),
-    lastMessageSenderType: "CUSTOMER",
   };
   if (existingConv) {
     await prisma.conversation.update({ where: { id: conversationId }, data: convData });
@@ -876,7 +909,16 @@ export async function appendSentFacebookMessage(opts: {
     existingConv = { id: conversationId };
   }
 
-  const msgTime = new Date();
+  // Echo gui lai (webhook + Worker + dong bo Graph) khong duoc day
+  // snippet/lastMessageAt len lan nua va khong bao gio doi unread.
+  const duplicateEcho = await prisma.message.findUnique({
+    where: { id: opts.messageId },
+    select: { id: true, conversationId: true },
+  });
+  if (duplicateEcho) {
+    return { conversationId: duplicateEcho.conversationId, messageId: duplicateEcho.id };
+  }
+  const msgTime = new Date(opts.timestamp || Date.now());
   const normalizedAttachments = normalizeMessageAttachments(opts.attachments);
   const seq = await nextSeq(prisma, conversationId);
   const [saved] = await Promise.all([
@@ -1018,16 +1060,29 @@ async function mergeRawConversation(
   const pageConvId = `fb_conv_${page.pageId}_${customerPsid}`;
   const customerId = `fb_cust_${customerPsid}`;
 
-  // Lightweight lookup (id only): the send path does not need the
-  // customer/channel/tags join on every message.
+  // Phai doc trang thai da doc/chua doc that cua hoi thoai. Truoc day chi
+  // select id nen snippet/unreadCount/updatedAt deu undefined, phep so
+  // "tin moi" luon dung va unread bi ghi de bang raw.unread_count cua
+  // Facebook — doc trong OmniCRM khong danh dau da doc tren Facebook nen
+  // dong bo lai la hoi thoai thanh chua doc.
   let existingConv = await prisma.conversation.findFirst({
     where: { OR: [{ id: pageConvId }, { id: legacyConvId }, { customerId }] },
-    select: { id: true },
+    select: {
+      id: true,
+      snippet: true,
+      unreadCount: true,
+      staffReadAt: true,
+      lastMessageAt: true,
+      updatedAt: true,
+      hasPhone: true,
+      lastMessageSenderType: true,
+      lastAgentMessageAt: true,
+    },
   });
   let conversationId = existingConv ? existingConv.id : pageConvId;
   if (existingConv && existingConv.id === legacyConvId && legacyConvId !== pageConvId) {
     conversationId = await mergeLegacyConversation(prisma, existingConv, pageConvId);
-    existingConv = { id: conversationId };
+    existingConv = { ...existingConv, id: conversationId };
   }
 
   const customerName = customerPart?.name || "Khách Hàng Facebook";
@@ -1134,6 +1189,7 @@ async function mergeRawConversation(
   // Co chen tin moi that trong lan sync nay khong (de quyet dinh co can
   // cap nhat hoi thoai o cuoi ham hay khong).
   let insertedNewMessage = false;
+  const insertedCustomerMessageTimes: Date[] = [];
   for (const m of sortedMsgs) {
     const isFromPage = m.from?.id === page.pageId;
     const msgId = m.id;
@@ -1231,6 +1287,7 @@ async function mergeRawConversation(
     const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
     const addr = !isFromPage ? parseVietnameseAddress(msgText) : null;
     insertedNewMessage = true;
+    if (!isFromPage) insertedCustomerMessageTimes.push(createdAt);
     existingMessageById.set(msgId, { id: msgId, content: msgText, attachments });
     await prisma.message.upsert({
       where: { id: msgId },
@@ -1306,18 +1363,18 @@ async function mergeRawConversation(
   const rawTimeStr = raw.updated_time || new Date().toISOString();
   const dateObj = new Date(rawTimeStr);
 
-  let calculatedUnreadCount = raw.unread_count || 0;
-  if (existingConv) {
-    const isNewMessage =
-      existingConv.snippet !== (raw.snippet || "") &&
-      existingConv.updatedAt?.toISOString() !== dateObj.toISOString();
-    if (!isNewMessage) {
-      calculatedUnreadCount = existingConv.unreadCount;
-    } else {
-      calculatedUnreadCount =
-        raw.unread_count > 0 ? raw.unread_count : (existingConv.unreadCount || 0) + 1;
-    }
-  }
+  // Hoi thoai da co: giu nguyen unread cua OmniCRM, chi cong tin khach
+  // moi that chen trong lan dong bo nay va moi hon moc nhan vien da doc.
+  // raw.unread_count cua Facebook chi dung khi hoi thoai xuat hien lan dau.
+  const calculatedUnreadCount =
+    existingConv && !createdConvHere
+      ? nextUnreadCount({
+          existingUnreadCount: existingConv.unreadCount,
+          staffReadAt: existingConv.staffReadAt,
+          previousLastMessageAt: existingConv.lastMessageAt,
+          insertedCustomerMessageTimes,
+        })
+      : raw.unread_count || 0;
 
   const convData: any = {
     snippet:
@@ -2370,7 +2427,7 @@ async function mergePostComments(
   const existingById = new Map<string, any>(existingRows.map((m: any) => [m.id, m]));
   let insertedNew = 0;
   let changedExisting = 0;
-  let newCustomerCount = 0;
+  const insertedCustomerCommentTimes: Date[] = [];
   let latestCreated: Date | null = null;
   let latestContent = "";
   let firstPhone: string | null = null;
@@ -2440,7 +2497,7 @@ async function mergePostComments(
     }
     existingById.set(msgId, { id: msgId, content: msgText });
     insertedNew++;
-    if (!isFromPage) newCustomerCount++;
+    if (!isFromPage) insertedCustomerCommentTimes.push(createdAt);
     if (!isFromPage && phones.length > 0) {
       await hookPhoneOrder(page, conversationId, msgId, phones[0], createdAt);
     }
@@ -2476,7 +2533,17 @@ async function mergePostComments(
           ? {
               snippet: latestContent || existingConv.snippet,
               lastMessageAt: latestCreated || existingConv.lastMessageAt,
-              unreadCount: (existingConv.unreadCount || 0) + newCustomerCount,
+              // Binh luan cu moi duoc backfill khong lam hoi thoai da
+              // doc thanh chua doc; chi binh luan khach moi hon moc da
+              // doc / tin cuoi da biet moi cong.
+              unreadCount: createdConvHere
+                ? insertedCustomerCommentTimes.length
+                : nextUnreadCount({
+                    existingUnreadCount: existingConv.unreadCount,
+                    staffReadAt: existingConv.staffReadAt,
+                    previousLastMessageAt: existingConv.lastMessageAt,
+                    insertedCustomerMessageTimes: insertedCustomerCommentTimes,
+                  }),
               hasPhone: !!existingConv.hasPhone || !!firstPhone,
             }
           : {}),
@@ -3082,18 +3149,52 @@ export async function syncCommentsFromMeta(
 export async function setConversationReadStatus(
   conversationId: string,
   isRead: boolean,
-  unreadCount = 1
+  unreadCount = 1,
+  readThroughAt?: number
 ): Promise<{ success: boolean; conversation?: Conversation }> {
   const prisma = getPrisma();
-  const nextUnread = isRead ? 0 : Math.max(unreadCount, 1);
-  const res = await prisma.conversation.updateMany({
+  const conv = await prisma.conversation.findUnique({
     where: { id: conversationId },
-    data: { unreadCount: nextUnread },
+    select: { id: true, lastMessageAt: true, staffReadAt: true },
   });
-  if (res.count === 0) return { success: false };
+  if (!conv) return { success: false };
+  if (!isRead) {
+    const nextUnread = Math.max(unreadCount, 1);
+    await prisma.conversation.update({
+      where: { id: conversationId },
+      data: { unreadCount: nextUnread, staffReadAt: null },
+    });
+    return {
+      success: true,
+      conversation: { id: conversationId, unreadCount: nextUnread } as Conversation,
+    };
+  }
+  // Moc da doc = tin moi nhat nhan vien da thay. Tin khach den sau moc
+  // nay (ke ca den trong luc bam mo hoi thoai) van tinh chua doc dung so.
+  const throughMs =
+    typeof readThroughAt === "number" && Number.isFinite(readThroughAt) && readThroughAt > 0
+      ? readThroughAt
+      : conv.lastMessageAt.getTime();
+  const prevStaffReadMs = conv.staffReadAt ? conv.staffReadAt.getTime() : 0;
+  const staffReadMs = Math.max(prevStaffReadMs, throughMs);
+  const nextUnread = await prisma.message.count({
+    where: {
+      conversationId,
+      senderType: "CUSTOMER",
+      createdAt: { gt: new Date(staffReadMs) },
+    },
+  });
+  await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { unreadCount: nextUnread, staffReadAt: new Date(staffReadMs) },
+  });
   return {
     success: true,
-    conversation: { id: conversationId, unreadCount: nextUnread } as Conversation,
+    conversation: {
+      id: conversationId,
+      unreadCount: nextUnread,
+      staffReadAt: staffReadMs,
+    } as Conversation,
   };
 }
 
@@ -3105,12 +3206,17 @@ export async function markAllConversationsAsRead(channelId?: string): Promise<{
   count: number;
 }> {
   const prisma = getPrisma();
-  const where: any = { unreadCount: { gt: 0 } };
-  if (channelId && channelId !== "ALL") where.channelId = channelId;
-  const res = await prisma.conversation.updateMany({
-    where,
-    data: { unreadCount: 0 },
-  });
-  return { success: true, count: res.count };
+  const channelFilter =
+    channelId && channelId !== "ALL"
+      ? Prisma.sql`AND "channelId" = ${channelId}`
+      : Prisma.empty;
+  const count = await prisma.$executeRaw(Prisma.sql`
+    UPDATE "conversations"
+    SET "unreadCount" = 0,
+        "staffReadAt" = GREATEST(COALESCE("staffReadAt", "lastMessageAt"), "lastMessageAt"),
+        "updatedAt" = NOW()
+    WHERE "unreadCount" > 0 ${channelFilter}
+  `);
+  return { success: true, count };
 }
 

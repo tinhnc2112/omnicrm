@@ -126,6 +126,8 @@ export interface Conversation {
   // (watermark tu event messaging_reads), lastAgentMessageAt = moc ms cua
   // tin Trang gui moi nhat, lastMessageSenderType = ben gui tin cuoi.
   lastReadAt?: number;
+  // Moc nhan vien da doc trong OmniCRM (ms), khac lastReadAt cua khach.
+  staffReadAt?: number;
   lastAgentMessageAt?: number;
   lastMessageSenderType?: "CUSTOMER" | "AGENT";
   hasPhone: boolean;

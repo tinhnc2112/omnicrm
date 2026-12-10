@@ -292,6 +292,10 @@ model Conversation {
   // (lastReadAt), mốc ms tin Trang gửi mới nhất (lastAgentMessageAt),
   // bên gửi tin cuối (lastMessageSenderType).
   lastReadAt      DateTime?
+  // Moc nhan vien da doc trong OmniCRM (watermark tin khach da xem).
+  // Khac lastReadAt (khach da xem tin Trang). Dong bo khong duoc dung
+  // unread_count cua Facebook ghi de trang thai nay.
+  staffReadAt     DateTime?
   lastAgentMessageAt DateTime?
   lastMessageSenderType SenderType?
   tags            ConversationTag[]

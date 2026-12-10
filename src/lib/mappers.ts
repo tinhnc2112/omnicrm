@@ -130,6 +130,7 @@ export function toConversation(row: any): Conversation {
     updatedAt: iso(row.updatedAt),
     unreadCount: row.unreadCount ?? 0,
     lastReadAt: ms(row.lastReadAt),
+    staffReadAt: ms(row.staffReadAt),
     lastAgentMessageAt: ms(row.lastAgentMessageAt),
     lastMessageSenderType: row.lastMessageSenderType || undefined,
     hasPhone: !!row.hasPhone,
