@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Scale, CheckCircle2, Clock3, Truck, Ban } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
@@ -8,7 +8,7 @@ import type { Order } from "@/types";
 import {
   isCodCollectable,
   orderStatusLabel,
-  reconciliationSummary,
+  type ReconciliationSummary,
 } from "@/lib/reportMetrics";
 
 const formatVND = (n?: number) => `${(n ?? 0).toLocaleString("vi-VN")}đ`;
@@ -35,55 +35,68 @@ const RANGE_OPTIONS: { key: RangeKey; label: string }[] = [
   { key: "MONTH", label: "Tháng này" },
 ];
 
-function inRange(iso: string, range: RangeKey): boolean {
-  if (range === "ALL") return true;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return false;
+function rangeStartDate(range: RangeKey): string | undefined {
+  if (range === "ALL") return undefined;
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (range === "TODAY") return d >= startOfToday;
-  if (range === "7D") return d >= new Date(startOfToday.getTime() - 6 * 86400000);
-  if (range === "30D") return d >= new Date(startOfToday.getTime() - 29 * 86400000);
-  if (range === "MONTH") return d >= new Date(now.getFullYear(), now.getMonth(), 1);
-  return true;
+  const start =
+    range === "TODAY"
+      ? startOfToday
+      : range === "7D"
+        ? new Date(startOfToday.getTime() - 6 * 86400000)
+        : range === "30D"
+          ? new Date(startOfToday.getTime() - 29 * 86400000)
+          : new Date(now.getFullYear(), now.getMonth(), 1);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
 }
 
+const EMPTY_SUMMARY: ReconciliationSummary = {
+  codPending: 0, codDone: 0, pendingCount: 0, doneCount: 0,
+  shipFeePending: 0, shipFeeTotal: 0, expectedNetPending: 0,
+};
+
 export default function ReportsPage() {
-  const { orders, updateOrderInfo, fetchOrders } = useCrmStore(
-    useShallow((s) => ({ orders: s.orders, updateOrderInfo: s.updateOrderInfo, fetchOrders: s.fetchOrders }))
+  const { updateOrderInfo, fetchOrdersSummary } = useCrmStore(
+    useShallow((s) => ({ updateOrderInfo: s.updateOrderInfo, fetchOrdersSummary: s.fetchOrdersSummary }))
   );
-  useEffect(() => { void fetchOrders(); }, [fetchOrders]);
   const [range, setRange] = useState<RangeKey>("ALL");
   const [tab, setTab] = useState<"ALL" | "PENDING" | "DONE">("ALL");
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  // Danh sach phan trang phia server (toi da 200 don moi nhat khop loc);
+  // so tong hop doi soat lay tu /api/orders/summary theo khoang ngay,
+  // khong tai toan bo don ve client nua.
+  const [filtered, setFiltered] = useState<Order[]>([]);
+  const [listTotal, setListTotal] = useState(0);
+  const [summary, setSummary] = useState<ReconciliationSummary>(EMPTY_SUMMARY);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return orders
-      .filter((o) => inRange(o.createdAt, range))
-      .filter((o) => {
-        if (tab === "PENDING") return !o.reconciled && isCodCollectable(o);
-        if (tab === "DONE") return !!o.reconciled && isCodCollectable(o);
-        return true;
-      })
-      .filter((o) => {
-        if (!q) return true;
-        return [o.orderCode, o.code, o.customerName, o.customerPhone, o.carrierTrackingCode]
-          .filter(Boolean)
-          .some((v) => String(v).toLowerCase().includes(q));
-      })
-      .slice()
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [orders, range, tab, query]);
+  const reload = useCallback(async () => {
+    const dateFrom = rangeStartDate(range);
+    const params = new URLSearchParams({ page: "1", pageSize: "200" });
+    if (dateFrom) params.set("dateFrom", dateFrom);
+    if (query.trim()) params.set("q", query.trim());
+    if (tab !== "ALL") {
+      params.set("status", "DELIVERED,PAID");
+      params.set("paymentMethod", "COD");
+      params.set("reconciled", tab === "DONE" ? "true" : "false");
+    }
+    const [listRes, summaryData] = await Promise.all([
+      fetch(`/api/orders?${params.toString()}`).then((r) => r.json()).catch(() => null),
+      fetchOrdersSummary({ dateFrom, recentLimit: 0 }),
+    ]);
+    if (listRes?.success && Array.isArray(listRes.data)) {
+      setFiltered(listRes.data as Order[]);
+      setListTotal(typeof listRes.meta?.total === "number" ? listRes.meta.total : listRes.data.length);
+    }
+    if (summaryData) setSummary(summaryData.reconciliation);
+  }, [range, tab, query, fetchOrdersSummary]);
 
-  const summary = useMemo(() => {
-    const scoped = orders.filter((o) => inRange(o.createdAt, range));
-    // Mọi thẻ dùng cùng phạm vi COD đã giao/đã thanh toán; phí ship của
-    // nhóm chờ đối soát tách riêng để chênh lệch không lệch phạm vi.
-    return reconciliationSummary(scoped);
-  }, [orders, range]);
+  useEffect(() => {
+    const timer = setTimeout(() => { void reload(); }, query ? 300 : 0);
+    return () => clearTimeout(timer);
+  }, [reload, query]);
 
   const toggleReconciled = async (order: Order) => {
     setBusyId(order.id);
@@ -96,6 +109,7 @@ export default function ReportsPage() {
           reconciledAt: new Date().toISOString(),
         });
       }
+      await reload();
     } finally {
       setBusyId(null);
     }
@@ -112,6 +126,7 @@ export default function ReportsPage() {
           reconciledAt: new Date().toISOString(),
         });
       }
+      await reload();
     } finally {
       setBulkBusy(false);
     }
@@ -226,6 +241,11 @@ export default function ReportsPage() {
           />
         </div>
 
+        {listTotal > filtered.length && (
+          <div className="text-xs text-amber-700">
+            Đang hiển thị {filtered.length}/{listTotal} đơn mới nhất khớp bộ lọc. Thu hẹp khoảng thời gian hoặc tìm kiếm để xem phần còn lại; số tổng hợp ở trên vẫn tính đủ toàn bộ.
+          </div>
+        )}
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-sm text-[#6E6E73]">
             Không có đơn nào khớp bộ lọc.

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getOrders, getOrdersPage } from "@/lib/dataStorage";
+import { getOrdersPage } from "@/lib/dataStorage";
 import { getPrisma } from "@/lib/prisma";
 import { toOrder } from "@/lib/mappers";
 import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
@@ -63,6 +63,8 @@ const ALLOWED_UPDATE_FIELDS = new Set([
   "isFreeShipping",
   "transferAmount",
   "surcharge",
+  "reconciled",
+  "reconciledAt",
 ]);
 
 const CANCELLED_OR_RETURNED = new Set(["CANCELLED", "RETURNED"]);
@@ -210,63 +212,18 @@ function badRequest(error: string) {
 
 /**
  * GET /api/orders
- * - Khong tham so: tuong thich nguoc — tra toan bo don nhu cu (data la
- *   mang don day du) kem meta { total, countsByStatus, summary }.
- * - Co tham so (page/pageSize/cursor/q/status/dateFrom/dateTo/
- *   channelId/warehouseId/customerId/carrierProvider): phan trang +
- *   loc + tim kiem phia server. data la trang don (shape don giu
- *   nguyen), meta { total, page, pageSize, totalPages, nextCursor,
- *   countsByStatus (loc khong kem status, cho tab trang thai),
- *   summary (tong hop theo loc: so don, tien hang, phi ship, giam
- *   gia, phu thu, chuyen khoan, tong, COD, tong so luong mon) }.
- *   Sap xep createdAt desc, id desc. cursor (tu nextCursor) thay cho
- *   page de cuon on dinh khi co don moi chen vao.
+ * Luon phan trang (mac dinh page=1, pageSize=50, tran 200) ke ca khi
+ * khong co tham so — khong tai toan bo don nua. Tong hop dashboard/
+ * bao cao dung GET /api/orders/summary. Tham so loc: page/pageSize/
+ * cursor/q/status/dateFrom/dateTo/channelId/warehouseId/customerId/
+ * carrierProvider/paymentMethod/reconciled. data la trang don,
+ * meta { total, page, pageSize, totalPages, nextCursor,
+ * countsByStatus (loc khong kem status), summary (theo loc) }.
+ * Sap xep createdAt desc, id desc.
  */
 export async function GET(req: NextRequest) {
   const query = parseOrdersQuery(req.nextUrl.searchParams);
   if (query.error) return badRequest(query.error);
-  if (!query.paginated) {
-    const orders = await getOrders();
-    const countsByStatus: Record<string, number> = {};
-    const summary = {
-      orderCount: orders.length,
-      subtotal: 0,
-      shippingFee: 0,
-      discount: 0,
-      surcharge: 0,
-      transferAmount: 0,
-      totalAmount: 0,
-      codAmount: 0,
-      itemQuantity: 0,
-    };
-    for (const o of orders) {
-      countsByStatus[o.status] = (countsByStatus[o.status] || 0) + 1;
-      summary.subtotal += o.subtotal || 0;
-      summary.shippingFee += o.shippingFee || 0;
-      summary.discount += o.discount || 0;
-      summary.surcharge += o.surcharge || 0;
-      summary.transferAmount += o.transferAmount || 0;
-      summary.totalAmount += o.totalAmount || 0;
-      summary.codAmount += o.codAmount || 0;
-      summary.itemQuantity += (o.items || []).reduce(
-        (sum: number, it: any) => sum + (Number(it.quantity) || 0),
-        0
-      );
-    }
-    return NextResponse.json({
-      success: true,
-      data: orders,
-      meta: {
-        total: orders.length,
-        page: 1,
-        pageSize: orders.length,
-        totalPages: 1,
-        nextCursor: null,
-        countsByStatus,
-        summary,
-      },
-    });
-  }
   const result = await getOrdersPage(query);
   return NextResponse.json({
     success: true,
@@ -750,6 +707,18 @@ export async function PATCH(req: NextRequest) {
       if (parsed === null) return badRequest(`Giá trị ${key} không hợp lệ.`);
       moneyPatch[key] = parsed;
     }
+    if (patch.reconciled !== undefined && typeof patch.reconciled !== "boolean") {
+      return badRequest("Giá trị reconciled không hợp lệ.");
+    }
+    if (
+      patch.reconciledAt !== undefined &&
+      patch.reconciledAt !== null &&
+      patch.reconciledAt !== "" &&
+      (typeof patch.reconciledAt !== "string" ||
+        Number.isNaN(new Date(patch.reconciledAt).getTime()))
+    ) {
+      return badRequest("Giá trị reconciledAt không hợp lệ.");
+    }
     if (patch.isFreeShipping !== undefined && typeof patch.isFreeShipping !== "boolean") {
       return badRequest("Giá trị isFreeShipping không hợp lệ.");
     }
@@ -970,6 +939,10 @@ export async function PATCH(req: NextRequest) {
           if (inferredSource && !o.creationSource) data.creationSource = inferredSource;
         }
         if (patch.paymentMethod !== undefined) data.paymentMethod = patch.paymentMethod;
+        if (patch.reconciled !== undefined) data.reconciled = patch.reconciled;
+        if (patch.reconciledAt !== undefined) {
+          data.reconciledAt = patch.reconciledAt ? new Date(patch.reconciledAt) : null;
+        }
         if (patch.assignedSale !== undefined) data.assignedSaleName = patch.assignedSale;
         if (patch.warehouseId !== undefined) data.warehouseId = patch.warehouseId;
 

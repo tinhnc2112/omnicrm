@@ -413,7 +413,7 @@ export function normalizeAddressPatch(
 // GET /api/orders: phan trang / tim kiem / loc phia server.
 // ---------------------------------------------------------------------------
 export interface OrdersQuery {
-  /** true khi co bat ky tham so loc/phan trang nao (khong thi tra toan bo nhu cu). */
+  /** Luon true: khong tham so cung phan trang mac dinh (khong tai toan bo). */
   paginated: boolean;
   page: number;
   pageSize: number;
@@ -459,22 +459,10 @@ function parseDateBound(raw: string, endExclusive: boolean): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-const QUERY_KEYS = [
-  "page",
-  "pageSize",
-  "cursor",
-  "q",
-  "status",
-  "dateFrom",
-  "dateTo",
-  "channelId",
-  "warehouseId",
-  "customerId",
-  "carrierProvider",
-] as const;
-
 export function parseOrdersQuery(params: URLSearchParams): OrdersQuery {
-  const paginated = QUERY_KEYS.some((k) => params.has(k));
+  // Khong tham so: van phan trang mac dinh page=1/pageSize=50 thay vi
+  // tai toan bo don. Tong hop dung GET /api/orders/summary.
+  const paginated = true;
   const where: Record<string, unknown> = {};
 
   const q = (params.get("q") || "").trim().slice(0, 200);
@@ -555,6 +543,27 @@ export function parseOrdersQuery(params: URLSearchParams): OrdersQuery {
       };
     }
     where.carrierProvider = carrier;
+  }
+
+  const paymentMethod = (params.get("paymentMethod") || "").trim().toUpperCase();
+  if (paymentMethod) {
+    if (!(PAYMENT_METHODS as readonly string[]).includes(paymentMethod)) {
+      return {
+        paginated, page: 1, pageSize: ORDERS_PAGE_SIZE_DEFAULT, cursor: null,
+        where, whereWithoutStatus: where, error: "paymentMethod không hợp lệ.",
+      };
+    }
+    where.paymentMethod = paymentMethod;
+  }
+  const reconciledRaw = (params.get("reconciled") || "").trim().toLowerCase();
+  if (reconciledRaw) {
+    if (reconciledRaw !== "true" && reconciledRaw !== "false") {
+      return {
+        paginated, page: 1, pageSize: ORDERS_PAGE_SIZE_DEFAULT, cursor: null,
+        where, whereWithoutStatus: where, error: "reconciled không hợp lệ.",
+      };
+    }
+    where.reconciled = reconciledRaw === "true";
   }
 
   const whereWithoutStatus = { ...where };

@@ -23,6 +23,8 @@ import type { BatchProgress } from "@/lib/extensionBridge";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 import { sanitizeInternalNote } from "@/lib/orderPayment";
 import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
+import { resolvePartialSend } from "@/lib/messageSendPartialLogic";
+import type { DashboardMetrics, ReconciliationSummary } from "@/lib/reportMetrics";
 
 export interface DraftOrderState {
   warehouseId: string;
@@ -165,6 +167,27 @@ export interface OrdersPageParams {
   dateTo?: string;
   channelId?: string;
   warehouseId?: string;
+}
+
+export interface OrdersSummaryData {
+  total: number;
+  countsByStatus: Record<string, number>;
+  summary: Record<string, number>;
+  dashboard: DashboardMetrics;
+  reconciliation: ReconciliationSummary;
+  recentOrders: Array<{
+    id: string;
+    code: string;
+    orderCode: string;
+    customerId: string;
+    customerName: string;
+    customerPhone: string;
+    customerAvatar: string;
+    status: string;
+    codAmount: number;
+    totalAmount: number;
+    createdAt: string;
+  }>;
 }
 
 export interface OrdersPageMeta {
@@ -326,6 +349,13 @@ interface CrmStore {
   // Orders Management
   orders: Order[];
   fetchOrders: () => Promise<void>;
+  // Tong hop server (dashboard/bao cao): khong tai toan bo don.
+  ordersSummary: OrdersSummaryData | null;
+  fetchOrdersSummary: (params?: {
+    dateFrom?: string;
+    dateTo?: string;
+    recentLimit?: number;
+  }) => Promise<OrdersSummaryData | null>;
   // Trang don hang dung pagination server (worker B): ordersPageItems la
   // trang dang xem, ordersById la cache moi don da tai (giu don da chon
   // xuyen trang/loc de day/in). `orders` giu nguyen nghia danh sach day
@@ -723,25 +753,17 @@ async function deliverMessage(
       // duoc (server nuot loi tep khi text thanh cong). Khong danh dau
       // sent sach; tach tep loi thanh tin partial rieng de thu lai chi
       // gui tep do, khong gui lai noi dung.
-      const attachmentResultCount = Array.isArray(data?.attachmentResults)
-        ? data.attachmentResults.length
-        : null;
-      const failedAttachments: MessageAttachment[] = Array.isArray(data?.failedAttachments)
-        ? data.failedAttachments
-        : Array.isArray(data?.failedAttachmentIndexes)
-          ? data.failedAttachmentIndexes
-              .map((i) => sentAttachments[i])
-              .filter(Boolean)
-          : attachmentResultCount !== null && attachmentResultCount < sentAttachments.length
-            ? sentAttachments.slice(attachmentResultCount)
-            : [];
-      const textMissing =
-        !retryAttachmentsOnly &&
-        !!msg.content.trim() &&
-        data?.textResult !== undefined &&
-        !data.textResult?.message_id &&
-        !serverMessage;
-      if (data?.partial || failedAttachments.length > 0 || textMissing) {
+      const partialResolution = resolvePartialSend({
+        status: res.status,
+        data,
+        sentAttachments,
+        retryAttachmentsOnly: Boolean(retryAttachmentsOnly),
+        hasText: Boolean(msg.content.trim()),
+        hasServerMessage: Boolean(serverMessage),
+      });
+      const failedAttachments = partialResolution.failedAttachments;
+      const textMissing = partialResolution.textMissing;
+      if (partialResolution.isPartial) {
         if (textMissing && failedAttachments.length === 0) {
           markFailed("Máy chủ chưa xác nhận đã gửi nội dung tin nhắn. Chưa đánh dấu đã gửi.");
           return;
@@ -2360,6 +2382,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   warehouses: [],
   products: [],
   orders: [],
+  ordersSummary: null,
   ordersPageItems: [],
   ordersPageMeta: {
     page: 1,
@@ -2487,28 +2510,62 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     }
   },
 
-  // Danh sach day du: chi trang that su can (dashboard/bao cao/khach
-  // hang) moi goi. Bootstrap va trang don hang khong dung ham nay nua.
+  // Danh sach day du (chi trang that su can tung don, vd khach hang):
+  // doc theo trang 200 don/trang cho den het, vi GET /api/orders
+  // khong tham so nay chi tra trang mac dinh. Dashboard/bao cao dung
+  // fetchOrdersSummary, khong dung ham nay.
   fetchOrders: () =>
     dedupeInflight("orders-all", async () => {
       try {
-        const res = await fetch("/api/orders");
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
-          const list = json.data as Order[];
-          set((state) => ({
-            orders: list,
-            ordersById: upsertOrdersIntoCache(state.ordersById, list),
-            // Dong bo ban sao trong trang dang xem, khong thay trang.
-            ordersPageItems: state.ordersPageItems.map(
-              (o) => list.find((x) => x.id === o.id) || o
-            ),
-          }));
+        const list: Order[] = [];
+        let page = 1;
+        let total = Number.POSITIVE_INFINITY;
+        while (list.length < total && page <= 1000) {
+          const res = await fetch(`/api/orders?page=${page}&pageSize=200`);
+          const json = await res.json().catch(() => null);
+          if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+            throw new Error(json?.error || "Không tải được đơn hàng");
+          }
+          list.push(...(json.data as Order[]));
+          total =
+            typeof json.meta?.total === "number" ? json.meta.total : list.length;
+          if (json.data.length === 0) break;
+          page += 1;
         }
+        set((state) => ({
+          orders: list,
+          ordersById: upsertOrdersIntoCache(state.ordersById, list),
+          ordersPageItems: state.ordersPageItems.map(
+            (o) => list.find((x) => x.id === o.id) || o
+          ),
+        }));
       } catch (e) {
         console.error("Lỗi tải đơn hàng:", e);
       }
     }),
+
+  fetchOrdersSummary: async (params = {}) => {
+    try {
+      const query = new URLSearchParams();
+      if (params.dateFrom) query.set("dateFrom", params.dateFrom);
+      if (params.dateTo) query.set("dateTo", params.dateTo);
+      if (params.recentLimit !== undefined) {
+        query.set("recentLimit", String(params.recentLimit));
+      }
+      const suffix = query.toString() ? `?${query.toString()}` : "";
+      const res = await fetch(`/api/orders/summary${suffix}`);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json.data) {
+        throw new Error(json?.error || "Không tải được tổng hợp đơn hàng");
+      }
+      const data = json.data as OrdersSummaryData;
+      set({ ordersSummary: data });
+      return data;
+    } catch (e) {
+      console.error("Lỗi tải tổng hợp đơn hàng:", e);
+      return null;
+    }
+  },
 
   // Pagination/search/filter phia server (hop dong worker B). Tuong
   // thich nguoc: backend cu chua co metadata thi data la toan bo danh
@@ -2692,7 +2749,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   // Bootstrap theo pham vi trang: master data (kenh/kho/san pham/the/
   // mau tra loi nhanh) + hoi thoai chi khi trang can. KHONG tai toan bo
   // don hang o day nua (trang don dung fetchOrdersPage, dashboard/bao
-  // cao tu goi fetchOrders). Chong goi trung khi navbar + trang cung
+  // cao dung fetchOrdersSummary). Chong goi trung khi navbar + trang cung
   // mount, gioi han 3 request song song de khong tranh pool DB, cache
   // 60s cho master data. Chua co endpoint bootstrap rieng o backend
   // Master data lay bang 1 request /api/bootstrap.

@@ -106,6 +106,72 @@ export function dashboardMetrics(orders: MetricOrder[]): DashboardMetrics {
   };
 }
 
+export interface StatusGroupRow {
+  status: string;
+  count: number;
+  /** Sum of totalAmount; null/undefined falls back to codAmount sum. */
+  totalAmount?: number | null;
+  codAmount?: number | null;
+}
+
+/**
+ * Same definitions as dashboardMetrics, but from Prisma groupBy(status)
+ * rows so the summary endpoint never loads every order. Note the
+ * per-order fallback `totalAmount ?? codAmount` becomes a group-level
+ * fallback; totalAmount is non-nullable in the schema, so in practice
+ * the group sum is always present.
+ */
+export function dashboardMetricsFromStatusGroups(
+  groups: StatusGroupRow[]
+): DashboardMetrics {
+  let totalOrders = 0;
+  let recognisedRevenue = 0;
+  let revenueOrderCount = 0;
+  let pipelineValue = 0;
+  let deliveredOrders = 0;
+  let returnedOrders = 0;
+  let cancelledOrders = 0;
+  let shippingOrders = 0;
+  let newOrders = 0;
+  let finalCount = 0;
+  let shippedOutcomeCount = 0;
+  for (const group of groups) {
+    const count = amount(group.count);
+    const value = amount(group.totalAmount ?? group.codAmount);
+    totalOrders += count;
+    if (REVENUE_STATUSES.has(group.status)) {
+      recognisedRevenue += value;
+      revenueOrderCount += count;
+      deliveredOrders += count;
+    } else if (IN_FLIGHT_STATUSES.has(group.status)) {
+      pipelineValue += value;
+    }
+    if (group.status === "RETURNED") returnedOrders += count;
+    if (group.status === "CANCELLED") cancelledOrders += count;
+    if (group.status === "SHIPPED" || group.status === "WAITING_SHIPPER") {
+      shippingOrders += count;
+    }
+    if (group.status === "NEW") newOrders += count;
+    if (FINAL_STATUSES.has(group.status)) finalCount += count;
+    if (SHIPPED_OUTCOME_STATUSES.has(group.status)) shippedOutcomeCount += count;
+  }
+  const pct = (num: number, den: number): number | null =>
+    den > 0 ? Math.round((num / den) * 1000) / 10 : null;
+  return {
+    totalOrders,
+    recognisedRevenue,
+    revenueOrderCount,
+    pipelineValue,
+    deliveredOrders,
+    returnedOrders,
+    cancelledOrders,
+    shippingOrders,
+    newOrders,
+    successRate: pct(deliveredOrders, finalCount),
+    returnRate: pct(returnedOrders, shippedOutcomeCount),
+  };
+}
+
 export const ORDER_STATUS_LABEL: Record<string, string> = {
   NEW: "Mới",
   PENDING_STOCK: "Chờ nhập kho",
@@ -180,6 +246,51 @@ export function reconciliationSummary(orders: MetricOrder[]): ReconciliationSumm
     }
   }
 
+  return {
+    codPending,
+    codDone,
+    pendingCount,
+    doneCount,
+    shipFeePending,
+    shipFeeTotal,
+    expectedNetPending: codPending - shipFeePending,
+  };
+}
+
+export interface ReconciliationAggregateRow {
+  reconciled: boolean;
+  count: number;
+  codAmount?: number | null;
+  /**
+   * Fee already resolved per order (carrierFee ?? shippingFee). The
+   * server queries carrierFee-present and carrierFee-null rows as
+   * separate aggregates so this fallback stays exact.
+   */
+  fee?: number | null;
+}
+
+/** Same scope/formulas as reconciliationSummary, from DB aggregates. */
+export function reconciliationFromAggregates(
+  rows: ReconciliationAggregateRow[]
+): ReconciliationSummary {
+  let codPending = 0;
+  let codDone = 0;
+  let pendingCount = 0;
+  let doneCount = 0;
+  let shipFeePending = 0;
+  let shipFeeTotal = 0;
+  for (const row of rows) {
+    const fee = amount(row.fee);
+    shipFeeTotal += fee;
+    if (row.reconciled) {
+      codDone += amount(row.codAmount);
+      doneCount += amount(row.count);
+    } else {
+      codPending += amount(row.codAmount);
+      pendingCount += amount(row.count);
+      shipFeePending += fee;
+    }
+  }
   return {
     codPending,
     codDone,

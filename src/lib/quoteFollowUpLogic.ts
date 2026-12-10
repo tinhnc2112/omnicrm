@@ -47,7 +47,7 @@ function countMoneyAmounts(normalized: string): number {
     // 45.000, 45,000, 1.250.000 (optional currency suffix)
     /\b\d{1,3}(?:[.,]\d{3})+(?:\s*(?:d|vnd|vnđ))?\b/g,
     // 45000đ / 45000 vnd
-    /\b\d{4,7}\s*(?:d|vnd|vnđ)\b/g,
+    /\b\d{3,7}\s*(?:d|vnd|vnđ)\b/g,
     // 45k, 45 nghìn, 1,2 triệu
     /\b\d+(?:[.,]\d+)?\s*(?:k|nghin|ngan|trieu)\b/g,
   ];
@@ -322,4 +322,64 @@ export function paginateQuoteCandidates<T>(
     offset: safeOffset,
     hasMore: safeOffset + page.length < items.length,
   };
+}
+
+/**
+ * DB pre-filter hints for quote messages. This must be a SUPERSET of
+ * classifyQuoteMessage: every message it calls a quote contains at
+ * least one hint (explicit phrase, or a money amount which always
+ * carries "000", a currency marker, a magnitude word, or a trailing
+ * "k"). Filtering agent messages by these hints in the database
+ * avoids scanning up to 50,000 arbitrary agent messages; the exact
+ * classification still runs in JS on the narrowed set.
+ */
+export const QUOTE_DB_CONTAINS_HINTS: string[] = [
+  // Explicit quote phrases, accented and unaccented.
+  "báo giá", "bao gia",
+  "bảng giá", "bang gia", "bang giá", "bảng gia",
+  "menu giá", "menu gia",
+  "giá bán", "gia ban",
+  "giá sản phẩm", "gia san pham",
+  "giá các loại", "gia cac loai",
+  "giá từng loại", "gia tung loai",
+  "gửi giá", "gui gia",
+  "giá như sau", "gia nhu sau",
+  "giá bên em", "gia ben em",
+  "giá nhà em", "gia nha em",
+  // Money amounts: 45.000 / 45,000 / 45000 all contain "000";
+  // separator amounts without currency (45.500) contain ".<digit>"
+  // or ",<digit>".
+  "000",
+  ".0", ".1", ".2", ".3", ".4", ".5", ".6", ".7", ".8", ".9",
+  ",0", ",1", ",2", ",3", ",4", ",5", ",6", ",7", ",8", ",9",
+  // Currency markers: 500đ, 45000 vnd/vnđ.
+  "đ", "vnd", "vnđ",
+  // Magnitude words: 45 nghìn/ngàn, 1,2 triệu.
+  "nghìn", "nghin", "ngàn", "ngan", "triệu", "trieu",
+  // "45k" followed by a non-word character (end-of-string is covered
+  // by the endsWith hint below).
+  "k ", "k,", "k.", "k)", "k]", "k!", "k?", "k:", "k;", "k\n", "k\r", "k/",
+];
+
+/** Prisma `content` filter (OR of contains/endsWith, insensitive). */
+export function quoteMessageDbContentFilter(): {
+  OR: Array<Record<string, unknown>>;
+} {
+  return {
+    OR: [
+      ...QUOTE_DB_CONTAINS_HINTS.map((hint) => ({
+        content: { contains: hint, mode: "insensitive" },
+      })),
+      { content: { endsWith: "k", mode: "insensitive" } },
+    ],
+  };
+}
+
+/** JS mirror of the DB hint filter, for tests. */
+export function messageMatchesQuoteDbHints(content: string): boolean {
+  const text = (content || "").toLowerCase();
+  return (
+    QUOTE_DB_CONTAINS_HINTS.some((hint) => text.includes(hint)) ||
+    text.endsWith("k")
+  );
 }

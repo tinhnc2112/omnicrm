@@ -461,15 +461,6 @@ export const ORDER_SELECT = {
   warehouse: { select: { name: true } },
 } as const;
 
-export async function getOrders(): Promise<Order[]> {
-  const prisma = getPrisma();
-  const rows = await prisma.order.findMany({
-    select: ORDER_SELECT,
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-  });
-  return rows.map((o: any) => toOrder(o));
-}
-
 export interface OrdersPageResult {
   orders: Order[];
   total: number;
@@ -506,8 +497,8 @@ function decimalToNumber(v: unknown): number {
  * /api/orders co tham so). 4 query song song, khong N+1: trang don
  * (select hep, lay thua 1 dong de biet nextCursor), dem tong theo loc,
  * dem theo trang thai (loc khong kem status, cho tab), tong hop tien
- * + so luong mon theo loc. Khong tham so loc thi route van dung
- * getOrders() toan bo nhu cu de UI hien tai khong vo.
+ * + so luong mon theo loc. Khong tham so cung phan trang mac dinh;
+ * tong hop dung getOrdersSummary (ordersSummary.ts).
  */
 export async function getOrdersPage(query: OrdersQuery): Promise<OrdersPageResult> {
   const prisma = getPrisma();

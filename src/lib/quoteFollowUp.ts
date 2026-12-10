@@ -15,6 +15,7 @@ import {
   isPurchaseOrderStatus,
   markDuplicateQuoteCandidates,
   paginateQuoteCandidates,
+  quoteMessageDbContentFilter,
   psidSnapshotStillCurrent,
   QUOTE_FOLLOW_UP_COOLDOWN_DAYS,
   type QuoteCandidateStatus,
@@ -94,9 +95,14 @@ export async function getQuoteFollowUpPreview(
     };
   }
 
+  // DB pre-filter by quote hints (superset of classifyQuoteMessage)
+  // so we only scan agent messages that can possibly be quotes,
+  // instead of the newest 50,000 agent messages of any kind.
+  // scannedTruncated now means >50,000 hint-matching messages.
   const agentMessages = await prisma.message.findMany({
     where: {
       senderType: { in: ["AGENT", "BOT"] },
+      ...quoteMessageDbContentFilter(),
       conversation: {
         channelId: { in: channelIds },
         NOT: { id: { startsWith: "fb_comment_" } },

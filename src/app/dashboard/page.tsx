@@ -14,21 +14,26 @@ import { useCrmStore } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
 import { CustomerAvatar } from "@/components/conversations/CustomerAvatar";
 import {
-  dashboardMetrics,
   orderStatusLabel,
   orderStatusTone,
 } from "@/lib/reportMetrics";
 
 export default function DashboardPage() {
-  const { orders, products, conversations, channels, fetchOrders } = useCrmStore(
-    useShallow((s) => ({ orders: s.orders, products: s.products, conversations: s.conversations, channels: s.channels, fetchOrders: s.fetchOrders }))
+  const { ordersSummary, products, conversations, channels, fetchOrdersSummary } = useCrmStore(
+    useShallow((s) => ({ ordersSummary: s.ordersSummary, products: s.products, conversations: s.conversations, channels: s.channels, fetchOrdersSummary: s.fetchOrdersSummary }))
   );
-  // Dashboard can tong hop toan bo don: tu tai, bootstrap khong tai nua.
-  useEffect(() => { void fetchOrders(); }, [fetchOrders]);
+  // Tong hop phia server (aggregate/groupBy), khong tai toan bo don.
+  useEffect(() => { void fetchOrdersSummary({ recentLimit: 8 }); }, [fetchOrdersSummary]);
 
   // Doanh thu ghi nhận chỉ gồm đơn đã giao/đã thanh toán; đơn hủy/hoàn/
   // đang xử lý không tính vào doanh thu (xem reportMetrics).
-  const metrics = dashboardMetrics(orders);
+  const metrics = ordersSummary?.dashboard ?? {
+    totalOrders: 0, recognisedRevenue: 0, revenueOrderCount: 0,
+    pipelineValue: 0, deliveredOrders: 0, returnedOrders: 0,
+    cancelledOrders: 0, shippingOrders: 0, newOrders: 0,
+    successRate: null, returnRate: null,
+  };
+  const recentOrders = ordersSummary?.recentOrders ?? [];
   const totalRevenue = metrics.recognisedRevenue;
   const deliveredOrders = metrics.deliveredOrders;
   const returnedOrders = metrics.returnedOrders;
@@ -120,7 +125,7 @@ export default function DashboardPage() {
             </div>
           </div>
           <p className="text-2xl font-medium text-[#1D1D1F] tracking-tight tabular-nums">
-            {orders.length}
+            {metrics.totalOrders}
           </p>
           <div className="flex items-center space-x-2 text-xs text-[#6E6E73]">
             <span className="text-emerald-600 font-medium">{deliveredOrders} đã giao</span>
@@ -184,7 +189,7 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          {orders.length === 0 ? (
+          {recentOrders.length === 0 ? (
             <div className="p-8 text-center text-xs text-[#86868B]">
               Chưa có phát sinh đơn hàng nào
             </div>
@@ -201,7 +206,7 @@ export default function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {orders.slice(0, 8).map((o) => (
+                  {recentOrders.map((o) => (
                     <tr key={o.id} className="hover:bg-white/70 transition-colors">
                       <td className="py-3 px-3.5 font-mono font-medium text-[#424245] whitespace-nowrap">
                         {o.code || (o as any).orderCode || `#DH-${o.id.slice(-4)}`}

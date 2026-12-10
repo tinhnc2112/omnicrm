@@ -145,9 +145,20 @@ test("normalizeAddressPatch: chuoi tho khong tach duoc thi xoa cau truc cu", () 
 });
 
 // ------------------------------------------------------------ pagination
-test("parseOrdersQuery: khong tham so = legacy toan bo", () => {
+test("parseOrdersQuery: khong tham so = phan trang mac dinh, khong tai toan bo", () => {
   const q = parseOrdersQuery(new URLSearchParams());
-  assert.equal(q.paginated, false);
+  assert.equal(q.paginated, true);
+  assert.equal(q.page, 1);
+  assert.equal(q.pageSize, 50);
+  const capped = parseOrdersQuery(new URLSearchParams("pageSize=99999"));
+  assert.equal(capped.pageSize, 200);
+  const recon = parseOrdersQuery(
+    new URLSearchParams("status=DELIVERED,PAID&paymentMethod=COD&reconciled=false")
+  );
+  assert.equal(recon.where.paymentMethod, "COD");
+  assert.equal(recon.where.reconciled, false);
+  assert.ok(parseOrdersQuery(new URLSearchParams("paymentMethod=SAI")).error);
+  assert.ok(parseOrdersQuery(new URLSearchParams("reconciled=maybe")).error);
 });
 
 test("parseOrdersQuery: loc/tim kiem/phan trang + counts khong kem status", () => {

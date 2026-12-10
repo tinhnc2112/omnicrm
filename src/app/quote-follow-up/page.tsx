@@ -428,7 +428,7 @@ export default function QuoteFollowUpPage() {
       </section>
       {data?.summary.scannedTruncated && (
         <p className="mb-4 text-[12px] text-amber-700">
-          Dữ liệu tin Trang gửi vượt giới hạn quét một lần; hãy lọc theo khoảng thời gian ngắn hơn để đủ danh sách.
+          Danh sách có thể chưa đủ: số tin Trang gửi có dấu hiệu báo giá vượt giới hạn quét một lần (50.000 tin). Hãy lọc theo khoảng thời gian ngắn hơn để đủ danh sách.
         </p>
       )}
 
