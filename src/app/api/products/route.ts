@@ -40,6 +40,12 @@ function validateVariants(variants: unknown): string | null {
     }
     if (ids.has(variant.id)) return "Phiên bản sản phẩm bị trùng mã.";
     ids.add(variant.id);
+    if (
+      variant.availableStock !== undefined &&
+      (!Number.isInteger(Number(variant.availableStock)) || Number(variant.availableStock) < 0)
+    ) {
+      return "Tồn có thể bán của phiên bản phải là số nguyên không âm.";
+    }
     if (nonNegativeNumber(variant.price, 0) === null) {
       return "Giá phiên bản không hợp lệ.";
     }
@@ -236,7 +242,12 @@ export async function PUT(req: NextRequest) {
       basePrice: finalPrice,
       costPrice: finalCostPrice,
       availableStock: finalStock,
-      physicalStock: finalStock,
+      // stock gui len la ton co the ban; giu phan reserved
+      // (physical - available) thay vi reset physical = available.
+      physicalStock: Math.max(
+        finalStock,
+        (prod.physicalStock ?? prod.availableStock) + (finalStock - prod.availableStock)
+      ),
       weightGrams: weightGrams !== undefined ? Number(weightGrams) : prod.weightGrams,
       image: image !== undefined ? image : prod.image,
       variants: Array.isArray(variants) ? variants : prod.variants,

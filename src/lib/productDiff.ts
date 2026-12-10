@@ -200,13 +200,20 @@ export function planProductWrite(
   const desiredVariants = desired.variants || [];
   const desiredVariantIds = new Set(desiredVariants.map((v) => v.id));
 
+  // stock/stockByWarehouse cua client la ton CO THE BAN (available).
+  // Phan da giu cho don chua gui (reserved = physical - available) phai
+  // duoc giu nguyen khi luu variant: physical moi = available moi +
+  // reserved cu, khong reset physical = available lam mat reserved.
+  const reservedOf = (inv: ExistingInventoryRow | undefined) =>
+    inv ? Math.max(0, inv.physicalStock - inv.availableStock) : 0;
   const planInventory = (
     warehouseId: string,
     variantId: string | null,
-    physicalStock: number,
-    availableStock: number
+    availableStock: number,
+    extraReserved = 0
   ) => {
     const current = inventoryByKey.get(inventoryKey(warehouseId, variantId));
+    const physicalStock = availableStock + reservedOf(current) + extraReserved;
     if (
       current &&
       current.physicalStock === physicalStock &&
@@ -252,13 +259,19 @@ export function planProductWrite(
         : null;
     if (explicitByWarehouse) {
       const keptWarehouseIds = new Set<string>();
-      for (const [wantedId, qty] of Object.entries(explicitByWarehouse)) {
-        const warehouseId = resolveWarehouseId(wantedId);
-        if (!warehouseId) continue;
-        keptWarehouseIds.add(warehouseId);
-        const stock = Math.trunc(Number(qty) || 0);
-        planInventory(warehouseId, v.id, stock, stock);
-      }
+      const entries = Object.entries(explicitByWarehouse)
+        .map(([wantedId, qty]) => ({ warehouseId: resolveWarehouseId(wantedId), qty }))
+        .filter((e): e is { warehouseId: string; qty: number } => !!e.warehouseId);
+      for (const e of entries) keptWarehouseIds.add(e.warehouseId);
+      // Reserved cua cac dong kho bi rut (chuyen kho) chuyen theo sang
+      // dong kho dich dau tien, khong bi xoa cung dong cu.
+      const removedReserved = existingInventories
+        .filter((inv) => inv.variantId === v.id && !keptWarehouseIds.has(inv.warehouseId))
+        .reduce((sum, inv) => sum + reservedOf(inv), 0);
+      entries.forEach((e, idx) => {
+        const stock = Math.trunc(Number(e.qty) || 0);
+        planInventory(e.warehouseId, v.id, stock, idx === 0 ? removedReserved : 0);
+      });
       // Kho da rut khoi stockByWarehouse: xoa dong ton kho cu de tong
       // ton khop dung phan bo moi (chuyen kho khong de lai ton ao).
       for (const inv of existingInventories) {
@@ -268,7 +281,7 @@ export function planProductWrite(
       }
     } else if (productWarehouseId) {
       const stock = Math.trunc(Number(v.stock) || 0);
-      planInventory(productWarehouseId, v.id, stock, stock);
+      planInventory(productWarehouseId, v.id, stock);
     }
   }
 
@@ -279,12 +292,15 @@ export function planProductWrite(
   }
 
   if (desiredVariants.length === 0 && productWarehouseId) {
-    planInventory(
-      productWarehouseId,
-      null,
-      Math.trunc(desired.physicalStock ?? 0),
-      Math.trunc(desired.availableStock ?? 0)
-    );
+    const available = Math.trunc(desired.availableStock ?? 0);
+    const physical = Math.trunc(desired.physicalStock ?? 0);
+    const current = inventoryByKey.get(inventoryKey(productWarehouseId, null));
+    // Client thuong gui physical = available (chi sua ton co the ban):
+    // giu reserved cu. Chi khi physical > available ro rang moi coi do
+    // la reserved mong muon moi.
+    const extraReserved =
+      physical > available ? Math.max(0, physical - available - reservedOf(current)) : 0;
+    planInventory(productWarehouseId, null, available, extraReserved);
   }
 
   return plan;

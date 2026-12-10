@@ -20,6 +20,12 @@ import {
   normalizeAddressPatch,
   normalizeOrderItems,
   parseMoneyField,
+  ORDER_PUSHABLE_STATUSES,
+  ORDER_DELETABLE_STATUSES,
+  orderStatusTransitionError,
+  hasActiveSpxWaybill,
+  groupInventoryItems,
+  planInventoryDeduction,
   parseOrdersQuery,
   type NormalizedOrderItem,
 } from "@/lib/orderApi";
@@ -69,6 +75,9 @@ const CANCELLED_OR_RETURNED = new Set(["CANCELLED", "RETURNED"]);
 const ORDER_TX_OPTS = { maxWait: 15000, timeout: 60000 };
 
 function orderErrorResponse(action: string, error: unknown) {
+  if (error instanceof OrderConflictError) {
+    return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+  }
   console.error(`[orders] ${action} failed:`, error);
   return NextResponse.json(
     {
@@ -79,101 +88,98 @@ function orderErrorResponse(action: string, error: unknown) {
   );
 }
 
-/** Gom cac dong cung san pham + bien the (don co the co 2 dong trung ten
-    nhu don 0008): tru kho 1 lan theo tong so luong, ket qua giong he
-    xu ly tung dong. */
-function groupOrderItems(orderItems: any[]) {
-  const groups = new Map<string, { productId: string; variantId: string | null; quantity: number }>();
-  for (const item of orderItems || []) {
-    const productId = item?.productId;
-    if (!productId) continue;
-    const variantId = item.variantId || null;
-    const key = `${productId}__${variantId ?? ""}`;
-    const qty = Math.max(1, Number(item.quantity) || 1);
-    const g = groups.get(key);
-    if (g) g.quantity += qty;
-    else groups.set(key, { productId, variantId, quantity: qty });
+/** Loi nghiep vu tra thang cho client (409), khong phai loi 500 chung. */
+class OrderConflictError extends Error { status = 409; }
+
+/** Khoa tu van theo dong ton kho de 2 transaction cung tru/hoan 1 SKU
+    o 1 kho khong chen nhau; khoa theo thu tu sap xep de tranh deadlock. */
+async function lockInventoryGroupsTx(tx: any, groups: ReturnType<typeof groupInventoryItems>, warehouseId: string) {
+  const keys = groups
+    .map((g) => `omnicrm:inventory:${warehouseId}:${g.productId}:${g.variantId ?? ""}`)
+    .sort();
+  for (const key of keys) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
   }
-  return [...groups.values()];
 }
 
-/** Chon dung dong ton kho nhu logic cu: uu tien dung (productId,
-    variantId, kho), neu khong co thi dong dau tien cua san pham do
-    theo warehouseId. `rows` da sap theo warehouseId asc. */
-function pickInventoryRow(rows: any[], productId: string, variantId: string | null, warehouseId: string) {
-  return (
-    rows.find(
-      (r: any) =>
-        r.productId === productId && (r.variantId ?? null) === (variantId ?? null) && r.warehouseId === warehouseId
-    ) ||
-    rows.find((r: any) => r.productId === productId) ||
-    null
-  );
-}
-
-/** Tru ton kho trong 1 transaction: tru availableStock, cong shippingStock.
-    Doc gom 1 lan (1 findMany ton kho + 1 findMany san pham) thay cho
-    3 query doc/dong — don 5 mon giam tu ~25 query xuong ~13 query
-    trong transaction, khoi vuot timeout. */
+/** Tru ton kho atomic trong 1 transaction: chi dung dong khop tuyet doi
+    (warehouseId, productId, variantId), khong lay dong kho/bien the khac.
+    Thieu dong/thieu ton (khong cho am) -> nem loi ro, transaction
+    rollback toan bo (don khong tao/sua nua chung, khong clamp ve 0).
+    Update co dieu kien availableStock >= so luong nen race khong tru am. */
 async function deductInventoryTx(tx: any, orderItems: any[], warehouseId: string) {
-  const groups = groupOrderItems(orderItems);
+  const groups = groupInventoryItems(orderItems);
   if (groups.length === 0) return;
+  await lockInventoryGroupsTx(tx, groups, warehouseId);
   const prodIds = [...new Set(groups.map((g) => g.productId))];
   const rows = await tx.productInventory.findMany({
-    where: { productId: { in: prodIds } },
-    orderBy: { warehouseId: "asc" },
+    where: { warehouseId, productId: { in: prodIds } },
   });
   const prods = await tx.product.findMany({
     where: { id: { in: prodIds } },
     select: { id: true, allowNegativeStock: true },
   });
-  const allowNeg = new Map(prods.map((p: any) => [p.id, !!p.allowNegativeStock]));
-  for (const g of groups) {
-    const target = pickInventoryRow(rows, g.productId, g.variantId, warehouseId);
-    if (!target) continue;
-    const nextAvailable = (target.availableStock ?? 0) - g.quantity;
-    // Cap nhat ban sao trong bo nho de dong sau cung nham dong ton kho
-    // nay doc dung so ton moi (giong xu ly tuan tu truoc day).
-    const clamped = nextAvailable < 0 && !allowNeg.get(g.productId) ? 0 : nextAvailable;
-    target.availableStock = clamped;
-    await tx.productInventory.update({
-      where: { id: target.id },
-      data: { availableStock: clamped },
+  const allowNeg = new Map<string, boolean>(prods.map((p: any) => [p.id, !!p.allowNegativeStock]));
+  const plan = planInventoryDeduction(groups, rows, warehouseId, allowNeg);
+  if (!plan.ok) throw new OrderConflictError(plan.error);
+  for (const op of plan.ops) {
+    const updated = await tx.productInventory.updateMany({
+      where: op.allowNegative
+        ? { id: op.rowId }
+        : { id: op.rowId, availableStock: { gte: op.quantity } },
+      data: { availableStock: { decrement: op.quantity } },
     });
+    if (updated.count !== 1) {
+      throw new OrderConflictError("Tồn kho vừa thay đổi, không đủ để trừ cho đơn này. Vui lòng kiểm tra lại tồn kho.");
+    }
     await tx.product.update({
-      where: { id: g.productId },
-      data: { shippingStock: { increment: g.quantity } },
+      where: { id: op.productId },
+      data: { shippingStock: { increment: op.quantity } },
     });
   }
 }
 
-/** Hoan ton kho trong 1 transaction: cong availableStock, tru shippingStock.
-    Doc gom 1 lan nhu deductInventoryTx; cac phep cong/tru dung increment/
-    decrement nen khong bi doc cu khi 2 dong cung nham 1 dong ton kho. */
+/** Hoan ton kho atomic: cong availableStock dung dong khop tuyet doi.
+    Dong ton kho da bi xoa thi tao lai dung (kho, san pham, bien the) do
+    thay vi cong vao dong khac. shippingStock tru co dieu kien, khong am. */
 async function restoreInventoryTx(tx: any, orderItems: any[], warehouseId: string) {
-  const groups = groupOrderItems(orderItems);
+  const groups = groupInventoryItems(orderItems);
   if (groups.length === 0) return;
+  await lockInventoryGroupsTx(tx, groups, warehouseId);
   const prodIds = [...new Set(groups.map((g) => g.productId))];
   const rows = await tx.productInventory.findMany({
-    where: { productId: { in: prodIds } },
-    orderBy: { warehouseId: "asc" },
+    where: { warehouseId, productId: { in: prodIds } },
   });
   for (const g of groups) {
-    const target = pickInventoryRow(rows, g.productId, g.variantId, warehouseId);
-    if (!target) continue;
-    await tx.productInventory.update({
-      where: { id: target.id },
-      data: { availableStock: { increment: g.quantity } },
-    });
-    await tx.product.update({
-      where: { id: g.productId },
+    const target = rows.find(
+      (r: any) => r.productId === g.productId && (r.variantId ?? null) === g.variantId
+    );
+    if (target) {
+      await tx.productInventory.update({
+        where: { id: target.id },
+        data: { availableStock: { increment: g.quantity } },
+      });
+    } else {
+      await tx.productInventory.create({
+        data: {
+          warehouseId,
+          productId: g.productId,
+          variantId: g.variantId,
+          physicalStock: g.quantity,
+          availableStock: g.quantity,
+        },
+      });
+    }
+    const decremented = await tx.product.updateMany({
+      where: { id: g.productId, shippingStock: { gte: g.quantity } },
       data: { shippingStock: { decrement: g.quantity } },
     });
-    // shippingStock khong am.
-    await tx.product.updateMany({
-      where: { id: g.productId, shippingStock: { lt: 0 } },
-      data: { shippingStock: 0 },
-    });
+    if (decremented.count !== 1) {
+      await tx.product.updateMany({
+        where: { id: g.productId, shippingStock: { lt: g.quantity } },
+        data: { shippingStock: 0 },
+      });
+    }
   }
 }
 
@@ -800,6 +806,43 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    // May trang thai phia server: chan doi trang thai sai, day don da
+    // huy/hoan/da giao, huy local khi van don SPX con song, sua mon cua
+    // don da huy/hoan. Day hang loat thi don sai vao danh sach blocked
+    // (don khac van day duoc); sua thuong thi chan ca request 409.
+    const desiredStatus = (isPush
+      ? patch.status ?? "WAITING_SHIPPER"
+      : patch.status) as OrderStatus | undefined;
+    for (const o of currentOrders) {
+      let stateError: string | null = null;
+      if (isPush && desiredStatus !== "WAITING_SHIPPER") {
+        stateError = "Đẩy đơn vị vận chuyển chỉ chuyển đơn sang Chờ chuyển hàng.";
+      } else if (isPush && !(ORDER_PUSHABLE_STATUSES as readonly string[]).includes(o.status)) {
+        stateError = "Đơn đã hủy/hoàn/đã giao hoặc đang vận chuyển nên không đẩy đơn vị vận chuyển được.";
+      } else if (desiredStatus) {
+        stateError = orderStatusTransitionError(o.status, desiredStatus);
+      }
+      if (!stateError && desiredStatus === "CANCELLED" && hasActiveSpxWaybill(o as any)) {
+        stateError =
+          "Vận đơn SPX chưa được SPX xác nhận hủy nên chưa hủy đơn được. Hãy hủy vận đơn SPX trước, hoặc chờ SPX xác nhận.";
+      }
+      if (!stateError && normalizedItems && CANCELLED_OR_RETURNED.has(o.status)) {
+        stateError = "Đơn đã hủy/hoàn nên không sửa sản phẩm được nữa.";
+      }
+      if (stateError) {
+        if (isPush) {
+          blocked.push({
+            orderId: o.id,
+            code: orderCodeOf(o),
+            missing: ["status"],
+            missingLabels: [stateError],
+          });
+        } else {
+          return NextResponse.json({ success: false, error: stateError }, { status: 409 });
+        }
+      }
+    }
+
     // Day don sang DVVC: chi day don du SDT + dia chi + san pham (theo
     // du lieu sau patch neu patch co sua cac truong do).
     if (isPush) {
@@ -849,6 +892,39 @@ export async function PATCH(req: NextRequest) {
 
     // Cap nhat tung don trong 1 transaction chung (doi trang thai + hoan/tru kho).
     await prisma.$transaction(async (tx: any) => {
+      // Khoa theo don + doc lai trong transaction: 2 request dong thoi
+      // (vd huy 2 lan) khong cung hoan/tru kho 2 lan. Trang thai/mon/kho
+      // da doi so voi luc doc ngoai thi bao xung dot, khong ghi de mu.
+      for (const id of [...toUpdate.map((o) => o.id)].sort()) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`omnicrm:order:${id}`}))`;
+      }
+      if (toUpdate.length > 0) {
+        const freshRows = await tx.order.findMany({
+          where: { id: { in: toUpdate.map((o) => o.id) } },
+          include: { items: true },
+        });
+        const itemSig = (items: any[]) =>
+          JSON.stringify(
+            (items || [])
+              .map((it: any) => [it.productId, it.variantId || null, it.quantity])
+              .sort()
+          );
+        for (const o of toUpdate) {
+          const fresh = freshRows.find((r: any) => r.id === o.id);
+          if (
+            !fresh ||
+            fresh.status !== o.status ||
+            fresh.warehouseId !== o.warehouseId ||
+            (fresh.carrierTrackingCode || null) !== (o.carrierTrackingCode || null) ||
+            (fresh.spxStatus ?? null) !== (o.spxStatus ?? null) ||
+            itemSig(fresh.items) !== itemSig(o.items)
+          ) {
+            throw new OrderConflictError(
+              `Đơn ${orderCodeOf(o)} vừa được cập nhật ở nơi khác, vui lòng tải lại rồi thử lại.`
+            );
+          }
+        }
+      }
       for (const o of toUpdate) {
         const oldStatus = o.status;
         const newStatus = patch.status as OrderStatus | undefined;
@@ -896,6 +972,21 @@ export async function PATCH(req: NextRequest) {
         if (patch.paymentMethod !== undefined) data.paymentMethod = patch.paymentMethod;
         if (patch.assignedSale !== undefined) data.assignedSaleName = patch.assignedSale;
         if (patch.warehouseId !== undefined) data.warehouseId = patch.warehouseId;
+
+        // Doi kho ma khong sua mon: chuyen ton kho theo don (hoan kho
+        // cu, tru kho moi) thay vi de ton kho lech kho. Don huy/hoan
+        // khong giu ton nen khong chuyen.
+        if (
+          !normalizedItems &&
+          patch.warehouseId &&
+          patch.warehouseId !== o.warehouseId &&
+          !CANCELLED_OR_RETURNED.has(newStatus || oldStatus) &&
+          !CANCELLED_OR_RETURNED.has(oldStatus) &&
+          o.items.length > 0
+        ) {
+          await restoreInventoryTx(tx, o.items, o.warehouseId);
+          await deductInventoryTx(tx, o.items, patch.warehouseId);
+        }
 
         // items: thay toan bo chi tiet don (chi khi body gui items, da
         // validate + doi chieu danh muc o tren).
@@ -1046,16 +1137,30 @@ export async function DELETE(req: NextRequest) {
     }
 
     const prisma = getPrisma();
-    const target = await prisma.order.findUnique({
-      where: { id },
-      include: { items: true },
-    });
-    if (!target) {
-      return NextResponse.json({ error: "Không tìm thấy đơn hàng" }, { status: 404 });
-    }
-
-    // Xoa don + hoan kho (neu don chua huy/hoan) trong 1 transaction.
+    // Khoa theo don + doc lai trong transaction nhu PATCH: khong xoa
+    // don dang van chuyen/da giao/da hoan, khong xoa khi van don SPX
+    // con song, khong hoan kho 2 lan khi xoa/huy dong thoi.
     await prisma.$transaction(async (tx: any) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`omnicrm:order:${id}`}))`;
+      const target = await tx.order.findUnique({
+        where: { id },
+        include: { items: true },
+      });
+      if (!target) {
+        const notFound = new OrderConflictError("Không tìm thấy đơn hàng");
+        notFound.status = 404;
+        throw notFound;
+      }
+      if (hasActiveSpxWaybill(target)) {
+        throw new OrderConflictError(
+          "Đơn còn vận đơn SPX chưa hủy nên không xóa được. Hãy hủy vận đơn SPX trước."
+        );
+      }
+      if (!(ORDER_DELETABLE_STATUSES as readonly string[]).includes(target.status)) {
+        throw new OrderConflictError(
+          "Đơn ở trạng thái này không xóa được (chỉ xóa đơn mới/chưa giao cho đơn vị vận chuyển hoặc đã hủy)."
+        );
+      }
       if (!CANCELLED_OR_RETURNED.has(target.status)) {
         await restoreInventoryTx(
           tx,
@@ -1063,6 +1168,7 @@ export async function DELETE(req: NextRequest) {
             productId: it.productId,
             variantId: it.variantId,
             quantity: it.quantity,
+            productName: it.productName,
           })),
           target.warehouseId
         );

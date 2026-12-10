@@ -510,6 +510,17 @@ export default function ProductsPage() {
     );
   });
 
+  // Sua mau ma theo id, khong theo index cua danh sach da loc
+  // (displayedVariants) — index lech khi dang tim kiem se sua nham mau khac.
+  const updateVariantById = (id: string, patch: Partial<ProductVariant>) => {
+    setForm((prev) => ({
+      ...prev,
+      variants: prev.variants.map((item) =>
+        item.id === id ? { ...item, ...patch } : item
+      ),
+    }));
+  };
+
   // ==========================================
   // VIEW MODE: CREATE / EDIT PRODUCT (CHUẨN PANCAKE / POSCAKE)
   // ==========================================
@@ -946,7 +957,7 @@ export default function ProductsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 bg-white">
-                {displayedVariants.map((v, idx) => {
+                {displayedVariants.map((v) => {
                   return (
                     <tr key={v.id} className="hover:bg-[#F5F5F7]/70 transition-colors">
                       {/* 0. Chọn để chuyển kho */}
@@ -970,9 +981,9 @@ export default function ProductsPage() {
                       <td className="py-2 px-3 text-center">
                         <div
                           onClick={() => {
-                            const updated = [...form.variants];
-                            updated[idx].active = updated[idx].active === undefined ? false : !updated[idx].active;
-                            setForm({ ...form, variants: updated });
+                            updateVariantById(v.id, {
+                              active: v.active === undefined ? false : !v.active,
+                            });
                           }}
                           className={`w-7 h-4 flex items-center rounded-full p-0.5 cursor-pointer mx-auto transition-colors ${
                             v.active !== false ? "bg-[#0071E3] justify-end" : "bg-zinc-300 justify-start"
@@ -995,10 +1006,10 @@ export default function ProductsPage() {
                           type="text"
                           value={v.sku}
                           onChange={(e) => {
-                            const updated = [...form.variants];
-                            updated[idx].sku = e.target.value.toUpperCase();
-                            updated[idx].name = e.target.value.toUpperCase();
-                            setForm({ ...form, variants: updated });
+                            updateVariantById(v.id, {
+                              sku: e.target.value.toUpperCase(),
+                              name: e.target.value.toUpperCase(),
+                            });
                           }}
                           className="w-16 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs font-medium text-[#1D1D1F] bg-transparent focus:bg-white"
                         />
@@ -1010,9 +1021,7 @@ export default function ProductsPage() {
                           type="text"
                           value={v.barcode || ""}
                           onChange={(e) => {
-                            const updated = [...form.variants];
-                            updated[idx].barcode = e.target.value;
-                            setForm({ ...form, variants: updated });
+                            updateVariantById(v.id, { barcode: e.target.value });
                           }}
                           className="w-16 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs text-[#424245] bg-transparent focus:bg-white"
                         />
@@ -1025,9 +1034,7 @@ export default function ProductsPage() {
                           value={Number(v.costPrice || 0).toLocaleString("vi-VN") + " đ"}
                           onChange={(e) => {
                             const num = Number(e.target.value.replace(/\D/g, "")) || 0;
-                            const updated = [...form.variants];
-                            updated[idx].costPrice = num;
-                            setForm({ ...form, variants: updated });
+                            updateVariantById(v.id, { costPrice: num });
                           }}
                           className="w-24 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs text-right text-[#1D1D1F] bg-transparent focus:bg-white tabular-nums"
                         />
@@ -1040,9 +1047,7 @@ export default function ProductsPage() {
                           value={Number(v.price || 0).toLocaleString("vi-VN") + " đ"}
                           onChange={(e) => {
                             const num = Number(e.target.value.replace(/\D/g, "")) || 0;
-                            const updated = [...form.variants];
-                            updated[idx].price = num;
-                            setForm({ ...form, variants: updated });
+                            updateVariantById(v.id, { price: num });
                           }}
                           className="w-24 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs text-right font-medium text-[#1D1D1F] bg-transparent focus:bg-white tabular-nums"
                         />
@@ -1059,9 +1064,9 @@ export default function ProductsPage() {
                           type="number"
                           value={v.weightGrams || 100}
                           onChange={(e) => {
-                            const updated = [...form.variants];
-                            updated[idx].weightGrams = Number(e.target.value) || 0;
-                            setForm({ ...form, variants: updated });
+                            updateVariantById(v.id, {
+                              weightGrams: Number(e.target.value) || 0,
+                            });
                           }}
                           className="w-16 p-1 border border-transparent hover:border-zinc-300 focus:border-blue-500 rounded text-xs text-right text-[#1D1D1F] bg-transparent focus:bg-white tabular-nums"
                         />
@@ -1081,10 +1086,16 @@ export default function ProductsPage() {
                               const val = prompt("Nhập số lượng có thể bán:", String(v.availableStock ?? v.stock ?? 0));
                               if (val !== null) {
                                 const num = Number(val) || 0;
-                                const updated = [...form.variants];
-                                updated[idx].availableStock = num;
-                                updated[idx].stock = num;
-                                setForm({ ...form, variants: updated });
+                                const whEntries = Object.entries(v.stockByWarehouse || {});
+                                updateVariantById(v.id, {
+                                  availableStock: num,
+                                  stock: num,
+                                  // Chi 1 kho thi dong bo luon ton theo kho,
+                                  // khong de stockByWarehouse cu ghi de khi luu.
+                                  ...(whEntries.length === 1
+                                    ? { stockByWarehouse: { [whEntries[0][0]]: num } }
+                                    : {}),
+                                });
                               }
                             }}
                             className="w-3 h-3 text-[#6E6E73] hover:text-[#1D1D1F] cursor-pointer"

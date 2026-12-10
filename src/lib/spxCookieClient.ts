@@ -1502,6 +1502,21 @@ export async function spxCookieGetSortCode(trackingNo: string): Promise<string> 
   }
 }
 
+// Danh sach don gan nhat cua shop (list_all_order) — interface toi thieu
+// cho route doi chieu sau mot lan tao van don ket qua chua ro, tranh tao
+// trung. Tra nguyen mang item cua portal; route tu khop va khong tra raw
+// ve frontend.
+export async function spxCookieListRecentOrders(limit = 100): Promise<any[]> {
+  const cfg = getSpxCookieConfig();
+  if (!cfg) throw new SpxCookieNotConfiguredError();
+  const data = await spxWebFetch(getSpxWebEndpoint("list"), {
+    method: "POST",
+    body: { offset: 0, page_size: Math.min(Math.max(limit, 1), 100), date_range_list: [] },
+    cookie: cfg.cookie,
+  });
+  return Array.isArray((data as any)?.list) ? (data as any).list : [];
+}
+
 // ---------- Hủy đơn ----------
 // POST /shipment/order/logistic/order/batch_cancel_order, body {list:[order_sn]}
 // — list là mảng CHUỖI order_sn (đã xác minh trong JS bundle: portal gọi

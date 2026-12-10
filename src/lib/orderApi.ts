@@ -74,7 +74,8 @@ function textField(v: unknown, maxLen: number): string {
 /**
  * Chuan hoa + validate danh sach mon tu client. Khong con kieu "sai thi
  * tu sua thanh 1": so luong phai la so nguyen >= 1, don gia >= 0 huu
- * han. totalPrice luon tinh lai = unitPrice * quantity (bo qua gia tri
+ * han. totalPrice luon tinh lai = unitPrice * quantity - discount dong
+ * (bo qua gia tri
  * client gui). Kiem tra productId/variantId co that va bien the thuoc
  * dung san pham nam o route (can DB) — xem validateItemsAgainstCatalog.
  */
@@ -136,7 +137,7 @@ export function normalizeOrderItems(raw: unknown): NormalizeItemsResult {
       quantity,
       unitPrice,
       discount,
-      totalPrice: unitPrice * quantity,
+      totalPrice: unitPrice * quantity - discount,
       weightGrams: Math.round(weight),
     });
   }
@@ -208,7 +209,7 @@ export function computeOrderFinancials(input: {
   isFreeShipping: boolean;
 }): OrderFinancials {
   const subtotal = input.items
-    ? input.items.reduce((sum, it) => sum + it.unitPrice * it.quantity, 0)
+    ? input.items.reduce((sum, it) => sum + it.unitPrice * it.quantity - (it.discount || 0), 0)
     : Math.max(0, Math.round(input.currentSubtotal || 0));
   const shippingFee = input.isFreeShipping ? 0 : Math.max(0, Math.round(input.shippingFee || 0));
   const discount = Math.max(0, Math.round(input.discount || 0));
@@ -632,4 +633,251 @@ export function duplicateOrderWhere(
   }
   if (or.length === 0) return null;
   return { OR: or };
+}
+
+// ---------------------------------------------------------------------------
+// May trang thai don (server la nguon su that; menu UI chi phan anh).
+// - Cung trang thai = no-op hop le (idempotent, khong tru/hoan kho lai).
+// - CANCELLED / RETURNED la trang thai cuoi: khong hoi sinh ve bat ky
+//   trang thai nao (ke WAITING_SHIPPER khi day DVVC).
+// - DELIVERED / PAID khong quay ve truoc giao, khong huy.
+// - SHIPPED khong quay ve truoc giao, khong huy.
+// - Huy chi khi chua giao cho DVVC (NEW..WAITING_SHIPPER).
+// - Day DVVC chi tu trang thai truoc giao.
+// ---------------------------------------------------------------------------
+export const ORDER_TERMINAL_STATUSES: readonly OrderStatusValue[] = ["CANCELLED", "RETURNED"];
+export const ORDER_PUSHABLE_STATUSES: readonly OrderStatusValue[] = [
+  "NEW", "PENDING_STOCK", "CONFIRMED", "PACKING", "WAITING_SHIPPER",
+];
+export const ORDER_CANCELLABLE_STATUSES: readonly OrderStatusValue[] = [
+  "NEW", "PENDING_STOCK", "CONFIRMED", "PACKING", "WAITING_SHIPPER",
+];
+export const ORDER_DELETABLE_STATUSES: readonly OrderStatusValue[] = [
+  "NEW", "PENDING_STOCK", "CONFIRMED", "PACKING", "CANCELLED",
+];
+
+const PRE_SHIP: OrderStatusValue[] = ["NEW", "PENDING_STOCK", "CONFIRMED", "PACKING", "WAITING_SHIPPER"];
+export const ORDER_STATUS_TRANSITIONS: Record<OrderStatusValue, readonly OrderStatusValue[]> = {
+  NEW: [...PRE_SHIP, "CANCELLED"],
+  PENDING_STOCK: [...PRE_SHIP, "CANCELLED"],
+  CONFIRMED: [...PRE_SHIP, "CANCELLED"],
+  PACKING: [...PRE_SHIP, "CANCELLED"],
+  WAITING_SHIPPER: [...PRE_SHIP, "SHIPPED", "RETURNING", "RETURNED", "CANCELLED"],
+  SHIPPED: ["SHIPPED", "DELIVERED", "PAID", "RETURNING", "EXCHANGING", "PARTIAL_RETURN", "RETURNED"],
+  DELIVERED: ["DELIVERED", "PAID", "RETURNING", "EXCHANGING", "PARTIAL_RETURN", "RETURNED"],
+  PAID: ["PAID", "DELIVERED", "RETURNING", "EXCHANGING", "PARTIAL_RETURN", "RETURNED"],
+  RETURNING: ["RETURNING", "PARTIAL_RETURN", "RETURNED", "EXCHANGING"],
+  EXCHANGING: ["EXCHANGING", "SHIPPED", "DELIVERED", "PARTIAL_RETURN", "RETURNED"],
+  PARTIAL_RETURN: ["PARTIAL_RETURN", "RETURNING", "RETURNED", "DELIVERED", "PAID"],
+  RETURNED: ["RETURNED"],
+  CANCELLED: ["CANCELLED"],
+};
+
+export function canTransitionOrderStatus(from: string, to: string): boolean {
+  const allowed = ORDER_STATUS_TRANSITIONS[from as OrderStatusValue];
+  return !!allowed && (allowed as readonly string[]).includes(to);
+}
+
+export function orderStatusTransitionError(from: string, to: string): string | null {
+  if (from === to) return null;
+  if (canTransitionOrderStatus(from, to)) return null;
+  if ((ORDER_TERMINAL_STATUSES as readonly string[]).includes(from)) {
+    return `Đơn đã ${from === "CANCELLED" ? "hủy" : "hoàn"} nên không đổi trạng thái được nữa.`;
+  }
+  if (to === "CANCELLED") {
+    return "Đơn đã giao cho đơn vị vận chuyển / đã giao nên không hủy được.";
+  }
+  return `Không đổi trạng thái đơn từ ${from} sang ${to} được.`;
+}
+
+/** Don co van don SPX dang song (chua xac nhan huy) thi khong huy/xoa local. */
+export function hasActiveSpxWaybill(order: {
+  carrierProvider?: string | null;
+  carrierTrackingCode?: string | null;
+  spxStatus?: number | null;
+}): boolean {
+  return (
+    order.carrierProvider === "SPX" &&
+    !!(order.carrierTrackingCode || "").trim() &&
+    order.spxStatus !== 8
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Ton kho: chi dung dong (warehouseId, productId, variantId) khop tuyet
+// doi — khong lay dong kho/bien the khac. Thieu dong hoac thieu ton (va
+// san pham khong cho am) la loi ro rang de route rollback, khong clamp
+// am tham ve 0 nhu truoc.
+// ---------------------------------------------------------------------------
+export interface InventoryGroup {
+  productId: string;
+  variantId: string | null;
+  quantity: number;
+  productName?: string;
+}
+export interface InventoryRowRef {
+  id: string;
+  warehouseId: string;
+  productId: string;
+  variantId: string | null;
+  availableStock: number;
+}
+export type InventoryPlan =
+  | { ok: true; ops: { rowId: string; productId: string; quantity: number; allowNegative: boolean }[] }
+  | { ok: false; error: string };
+
+export function groupInventoryItems(
+  items: { productId?: string; variantId?: string | null; quantity?: number; productName?: string }[]
+): InventoryGroup[] {
+  const groups = new Map<string, InventoryGroup>();
+  for (const item of items || []) {
+    if (!item?.productId) continue;
+    const variantId = item.variantId || null;
+    const key = `${item.productId}__${variantId ?? ""}`;
+    const qty = Math.max(1, Math.trunc(Number(item.quantity) || 1));
+    const g = groups.get(key);
+    if (g) g.quantity += qty;
+    else groups.set(key, { productId: item.productId, variantId, quantity: qty, productName: item.productName });
+  }
+  return [...groups.values()];
+}
+
+export function planInventoryDeduction(
+  groups: InventoryGroup[],
+  rows: InventoryRowRef[],
+  warehouseId: string,
+  allowNegativeByProduct: Map<string, boolean>
+): InventoryPlan {
+  const ops: { rowId: string; productId: string; quantity: number; allowNegative: boolean }[] = [];
+  for (const g of groups) {
+    const row = rows.find(
+      (r) => r.warehouseId === warehouseId && r.productId === g.productId && (r.variantId ?? null) === g.variantId
+    );
+    const label = g.productName || g.productId;
+    if (!row) {
+      return { ok: false, error: `Sản phẩm "${label}" chưa có tồn kho ở kho của đơn, không trừ kho được.` };
+    }
+    const allowNegative = !!allowNegativeByProduct.get(g.productId);
+    if (!allowNegative && (row.availableStock ?? 0) < g.quantity) {
+      return {
+        ok: false,
+        error: `Sản phẩm "${label}" không đủ tồn kho ở kho của đơn (còn ${row.availableStock ?? 0}, cần ${g.quantity}).`,
+      };
+    }
+    ops.push({ rowId: row.id, productId: g.productId, quantity: g.quantity, allowNegative });
+  }
+  return { ok: true, ops };
+}
+
+// ---------------------------------------------------------------------------
+// Khoa tao van don SPX theo don (idempotency) dung cot carrierStatus san
+// co, khong can migration:
+//   SPX_CREATE_CLAIMED:<token>:<epochMs>   dang goi SPX
+//   SPX_CREATE_UNCERTAIN:<token>:<epochMs> ket qua chua ro (loi mang /
+//     SPX khong tra ma / ghi DB sau khi tao loi) — phai doi chieu danh
+//     sach don SPX truoc khi tao lai.
+// Claim cu hon SPX_CREATE_CLAIM_STALE_MS coi nhu tien trinh chet giua
+// chung: cung phai doi chieu danh sach truoc khi tao lai.
+// ---------------------------------------------------------------------------
+export const SPX_CREATE_CLAIM_STALE_MS = 10 * 60 * 1000;
+export type SpxCreateClaimState = "claimed" | "uncertain";
+export interface SpxCreateClaim { state: SpxCreateClaimState; token: string; at: number }
+
+export function formatSpxCreateClaim(state: SpxCreateClaimState, token: string, at: number): string {
+  return `SPX_CREATE_${state === "claimed" ? "CLAIMED" : "UNCERTAIN"}:${token}:${at}`;
+}
+export function parseSpxCreateClaim(carrierStatus: string | null | undefined): SpxCreateClaim | null {
+  const m = /^SPX_CREATE_(CLAIMED|UNCERTAIN):([^:]+):(\d+)$/.exec((carrierStatus || "").trim());
+  if (!m) return null;
+  return { state: m[1] === "CLAIMED" ? "claimed" : "uncertain", token: m[2], at: Number(m[3]) };
+}
+
+export type SpxCreateDecision =
+  | { action: "create" }
+  | { action: "reconcile"; claim: SpxCreateClaim }
+  | { action: "in-progress"; claim: SpxCreateClaim }
+  | { action: "blocked"; error: string };
+
+export function decideSpxCreate(order: {
+  status: string;
+  carrierTrackingCode?: string | null;
+  carrierStatus?: string | null;
+}, now: number): SpxCreateDecision {
+  if ((order.carrierTrackingCode || "").trim()) {
+    return { action: "blocked", error: `Đơn đã có mã vận đơn ${order.carrierTrackingCode}, không tạo lại.` };
+  }
+  if (!(ORDER_PUSHABLE_STATUSES as readonly string[]).includes(order.status)) {
+    return { action: "blocked", error: "Đơn ở trạng thái này không tạo vận đơn SPX được (đơn đã hủy/hoàn/đã giao hoặc đang vận chuyển)." };
+  }
+  const claim = parseSpxCreateClaim(order.carrierStatus);
+  if (!claim) return { action: "create" };
+  if (claim.state === "claimed" && now - claim.at < SPX_CREATE_CLAIM_STALE_MS) {
+    return { action: "in-progress", claim };
+  }
+  return { action: "reconcile", claim };
+}
+
+/** trackingNo client gui phai khop ma van don cua dung don; lech = chan. */
+export function spxTrackingMismatchError(
+  orderTrackingCode: string | null | undefined,
+  bodyTrackingNo: unknown
+): string | null {
+  if (bodyTrackingNo === undefined || bodyTrackingNo === null || bodyTrackingNo === "") return null;
+  if (typeof bodyTrackingNo !== "string") return "Mã vận đơn không hợp lệ.";
+  const stored = (orderTrackingCode || "").trim();
+  if (!stored) return "Đơn chưa có mã vận đơn SPX, không thao tác theo mã gửi lên được.";
+  if (bodyTrackingNo.trim() !== stored) {
+    return "Mã vận đơn gửi lên không khớp mã vận đơn của đơn này, đã chặn để tránh thao tác nhầm đơn khác.";
+  }
+  return null;
+}
+
+function digitsOnly(v: unknown): string {
+  return typeof v === "string" || typeof v === "number" ? String(v).replace(/\D/g, "") : "";
+}
+function phoneTail(v: unknown): string {
+  const d = digitsOnly(v);
+  return d.length >= 9 ? d.slice(-9) : "";
+}
+
+/**
+ * Doi chieu danh sach don SPX (list_all_order) sau mot lan tao chua ro.
+ * Uu tien khop ma don (customer_tracking_no / order_id / ...) neu SPX co
+ * luu; khong co thi khop SDT nguoi nhan + COD + moc tao gan claim. Chi
+ * nhan khi duy nhat 1 ung vien va ma do chua gan cho don local nao khac
+ * (route kiem tra them) — mo ho thi tra null de khong gan nham.
+ */
+export function findSpxListMatch(
+  list: unknown[],
+  target: { orderCode: string; phone: string; codAmount: number; claimAt: number }
+): { trackingNo: string; orderSn?: string } | null {
+  const entries = (Array.isArray(list) ? list : []).map((it: any) => {
+    const oi = it?.order_info || it || {};
+    const di = it?.deliver_info || oi.deliver_info || {};
+    const fi = it?.fulfillment_info || oi.fulfillment_info || {};
+    const pi = it?.parcel_info || oi.parcel_info || {};
+    return {
+      trackingNo: String(oi.spx_tn || oi.tracking_no || it?.spx_tn || it?.tracking_no || ""),
+      orderSn: oi.order_sn || it?.order_sn || undefined,
+      codes: [pi.customer_tracking_no, oi.customer_tracking_no, oi.order_id, oi.client_order_id, oi.partner_order_id, it?.order_id]
+        .map((v: unknown) => (typeof v === "string" ? v.trim() : ""))
+        .filter(Boolean),
+      phone: di.deliver_phone || oi.deliver_phone || oi.receiver_phone || "",
+      cod: Number(fi.cod_amount ?? oi.cod_amount ?? NaN),
+      createdAtMs: Number(oi.ctime || oi.create_time || it?.ctime || 0) * (Number(oi.ctime || oi.create_time || it?.ctime || 0) > 1e12 ? 1 : 1000),
+      cancelled: !!(it?.tracking_info?.canceled_time || oi.canceled_time),
+    };
+  }).filter((e) => e.trackingNo && !e.cancelled);
+
+  const byCode = entries.filter((e) => target.orderCode && e.codes.includes(target.orderCode));
+  const pool = byCode.length > 0 ? byCode : entries.filter((e) => {
+    if (!phoneTail(target.phone) || phoneTail(e.phone) !== phoneTail(target.phone)) return false;
+    if (Number.isFinite(e.cod) && Math.round(e.cod) !== Math.round(target.codAmount)) return false;
+    // Chi nhan don SPX tao quanh moc claim (truoc 5 phut den sau 2 gio);
+    // thieu moc tao thi khong du can cu khop theo SDT/COD.
+    if (!e.createdAtMs) return false;
+    return e.createdAtMs >= target.claimAt - 5 * 60 * 1000 && e.createdAtMs <= target.claimAt + 2 * 60 * 60 * 1000;
+  });
+  if (pool.length !== 1) return null;
+  return { trackingNo: pool[0].trackingNo, orderSn: pool[0].orderSn };
 }

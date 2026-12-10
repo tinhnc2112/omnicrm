@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { saveOrder, getProductsForOrderItems, ORDER_SELECT } from "@/lib/dataStorage";
+import { getProductsForOrderItems, ORDER_SELECT } from "@/lib/dataStorage";
 import { getPrisma } from "@/lib/prisma";
 import { toOrder } from "@/lib/mappers";
 import { getSpxConfig, saveSpxConfig, publicSpxConfig } from "@/lib/spxConfig";
@@ -27,11 +27,21 @@ import {
   spxCookieTrackOrder,
   spxCookieCancelOrder,
   spxCookieCheckSession,
+  spxCookieListRecentOrders,
+  isUnsupportedCodDeliverAddressError,
   SpxCookieSessionExpiredError,
   SpxCookieNotConfiguredError,
   SpxCookieNotFoundError,
 } from "@/lib/spxCookieClient";
 import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
+import {
+  ORDER_PUSHABLE_STATUSES,
+  decideSpxCreate,
+  findSpxListMatch,
+  formatSpxCreateClaim,
+  parseSpxCreateClaim,
+  spxTrackingMismatchError,
+} from "@/lib/orderApi";
 import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
 
 // Các thao tác SPX trên đơn FB CRM. Mọi key đều nằm phía server, route này
@@ -125,9 +135,141 @@ async function getSingleOrder(orderId: string) {
   const prisma = getPrisma();
   const row = await prisma.order.findUnique({
     where: { id: orderId },
-    select: ORDER_SELECT,
+    select: { ...ORDER_SELECT, carrierStatus: true },
   });
-  return row ? toOrder(row) : null;
+  if (!row) return null;
+  const order: any = toOrder(row);
+  // carrierStatus chua claim tao van don (orderApi) — ORDER_SELECT/
+  // mapper khong mang truong nay nen gan rieng cho route dung.
+  order.carrierStatus = (row as any).carrierStatus ?? null;
+  return order;
+}
+
+// ---------- Khoa / idempotency tao van don theo don ----------
+// Claim ghi vao carrierStatus bang updateMany co dieu kien (CAS) TRUOC
+// khi goi SPX: 2 request dong thoi chi 1 thang. Ket qua chua ro thi ghi
+// UNCERTAIN va lan sau phai doi chieu danh sach SPX truoc khi tao lai.
+function spxConflict(error: string) {
+  return NextResponse.json({ success: false, error }, { status: 409 });
+}
+
+async function claimSpxCreate(order: any): Promise<{ token: string; claimValue: string } | NextResponse> {
+  const decision = decideSpxCreate(order, Date.now());
+  if (decision.action === "blocked") return spxConflict(decision.error);
+  if (decision.action === "in-progress") {
+    return spxConflict("Đơn đang được tạo vận đơn SPX ở một yêu cầu khác, vui lòng chờ rồi tải lại.");
+  }
+  // decision "reconcile" da duoc xu ly truoc khi vao day (doi chieu danh
+  // sach xong, khong thay van don) — claim CAS tu gia tri claim cu.
+  const token = Math.random().toString(36).slice(2, 10);
+  const claimValue = formatSpxCreateClaim("claimed", token, Date.now());
+  const claimed = await getPrisma().order.updateMany({
+    where: {
+      id: order.id,
+      carrierTrackingCode: null,
+      status: { in: [...ORDER_PUSHABLE_STATUSES] },
+      carrierStatus: order.carrierStatus ?? null,
+    },
+    data: { carrierStatus: claimValue, carrierProvider: "SPX" },
+  });
+  if (claimed.count !== 1) {
+    return spxConflict("Đơn vừa thay đổi hoặc đang được tạo vận đơn ở nơi khác, vui lòng tải lại rồi thử lại.");
+  }
+  order.carrierStatus = claimValue;
+  return { token, claimValue };
+}
+
+async function finalizeSpxCreate(order: any, claimValue: string, data: Record<string, unknown>) {
+  const updated = await getPrisma().order.updateMany({
+    where: {
+      id: order.id,
+      carrierStatus: claimValue,
+      carrierTrackingCode: null,
+      status: { in: [...ORDER_PUSHABLE_STATUSES] },
+    },
+    data: { ...data, carrierStatus: null, syncedToCarrierAt: new Date() } as any,
+  });
+  return updated.count === 1;
+}
+
+async function failSpxCreate(order: any, claimValue: string, definite: boolean) {
+  const token = parseSpxCreateClaim(claimValue)?.token || "unknown";
+  await getPrisma().order.updateMany({
+    where: { id: order.id, carrierStatus: claimValue, carrierTrackingCode: null },
+    data: {
+      carrierStatus: definite ? null : formatSpxCreateClaim("uncertain", token, Date.now()),
+    },
+  }).catch((e: unknown) => console.error("[spx create] ghi trang thai claim loi:", e));
+}
+
+/** Doi chieu danh sach SPX khi claim cu/uncertain. Tra ve response neu
+ *  da nhan van don tim thay / mo ho; null neu danh sach khong co van don
+ *  cua don nay (duoc tao lai). */
+async function reconcileSpxCreate(
+  order: any,
+  list: unknown[]
+): Promise<NextResponse | null> {
+  const claim = parseSpxCreateClaim(order.carrierStatus);
+  if (!claim) return null;
+  const match = findSpxListMatch(list, {
+    orderCode: order.orderCode || order.code || order.id,
+    phone: resolveCarrierPhone(order),
+    codAmount: Number(order.codAmount || 0),
+    claimAt: claim.at,
+  });
+  if (!match) return null;
+  const attached = await getPrisma().order.findFirst({
+    where: { carrierTrackingCode: match.trackingNo, id: { not: order.id } },
+    select: { id: true, code: true },
+  });
+  if (attached) {
+    return spxConflict(
+      `Vận đơn SPX khớp với đơn này đang gắn cho đơn ${attached.code} khác, cần kiểm tra tay trên SPX trước khi tạo lại.`
+    );
+  }
+  const adopted = await getPrisma().order.updateMany({
+    where: {
+      id: order.id,
+      carrierStatus: order.carrierStatus,
+      carrierTrackingCode: null,
+      status: { in: [...ORDER_PUSHABLE_STATUSES] },
+    },
+    data: {
+      carrierProvider: "SPX",
+      carrierTrackingCode: match.trackingNo,
+      carrierStatus: null,
+      spxStatus: 3,
+      spxStatusText: SPX_ORDER_STATUS_TEXT[3],
+      syncedToCarrierAt: new Date(),
+    },
+  });
+  if (adopted.count !== 1) {
+    return spxConflict("Đơn vừa thay đổi khi đối chiếu vận đơn SPX, vui lòng tải lại.");
+  }
+  return NextResponse.json({
+    success: true,
+    reconciled: true,
+    data: { trackingNo: match.trackingNo, tracking_no: match.trackingNo, order_sn: match.orderSn },
+  });
+}
+
+/** Ghi trang thai cho huy ro rang khi SPX chua xac nhan huy: don local
+ *  giu nguyen trang thai, carrierStatus danh dau SPX_CANCEL_PENDING. */
+async function markSpxCancelPending(order: any) {
+  await getPrisma().order.updateMany({
+    where: { id: order.id, carrierTrackingCode: order.carrierTrackingCode },
+    data: { carrierStatus: `SPX_CANCEL_PENDING:${Date.now()}` },
+  }).catch((e: unknown) => console.error("[spx cancel] ghi cho huy loi:", e));
+}
+async function markSpxCancelled(order: any) {
+  await getPrisma().order.updateMany({
+    where: { id: order.id, carrierTrackingCode: order.carrierTrackingCode },
+    data: {
+      spxStatus: 8,
+      spxStatusText: SPX_ORDER_STATUS_TEXT[8],
+      carrierStatus: null,
+    },
+  });
 }
 
 // ---------- ĐƯỜNG COOKIE TẠM THỜI (xem src/lib/spxCookieClient.ts) ----------
@@ -162,6 +304,10 @@ async function handleSpxCookieAction(
   if (!order) {
     return NextResponse.json({ success: false, error: "Không tìm thấy đơn hàng" }, { status: 404 });
   }
+  // trackingNo gui len phai khop ma cua dung don: khong tra/huy/sua
+  // nham van don cua don khac.
+  const mismatch = spxTrackingMismatchError(order.carrierTrackingCode, body.trackingNo);
+  if (mismatch) return spxConflict(mismatch);
 
   if (action === "fee") {
     // Ước tính phí qua portal (đường cookie) — CHẠY ĐÚNG luồng check có mã
@@ -210,11 +356,16 @@ async function handleSpxCookieAction(
   }
 
   if (action === "create") {
-    if (order.carrierTrackingCode) {
-      return NextResponse.json(
-        { success: false, error: `Đơn đã có mã vận đơn ${order.carrierTrackingCode}, không tạo lại.` },
-        { status: 400 }
-      );
+    const decision = decideSpxCreate(order, Date.now());
+    if (decision.action === "blocked") return spxConflict(decision.error);
+    if (decision.action === "in-progress") {
+      return spxConflict("Đơn đang được tạo vận đơn SPX ở một yêu cầu khác, vui lòng chờ rồi tải lại.");
+    }
+    if (decision.action === "reconcile") {
+      // Lan tao truoc ket qua chua ro: doi chieu danh sach don SPX
+      // truoc, chi tao lai khi danh sach khong co van don cua don nay.
+      const reconciled = await reconcileSpxCreate(order, await spxCookieListRecentOrders(100));
+      if (reconciled) return reconciled;
     }
     const check = validateOrderForCarrier(order, { strictAddress: true });
     if (!check.ok) {
@@ -234,40 +385,53 @@ async function handleSpxCookieAction(
     const pickupTime = nextPickupTimestamp();
     const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
     const items = await resolveOrderItemsWithWeight(order, products);
-    const created = await spxCookieCreateOrder(
-      {
-        orderCode: order.orderCode || order.code || order.id,
-        customerName: order.customerName || "Khách Facebook",
-        customerPhone: resolveCarrierPhone(order),
-        deliverState: d.state,
-        deliverCity: d.city,
-        deliverDistrict: d.district,
-        deliverDetail: d.detail,
-        deliverInstruction: order.printNote || order.internalNote || undefined,
-        items,
-        totalWeightGrams: grams,
-        codAmount: Number(order.codAmount || 0),
-        isCod,
-      },
-      s,
-      pickupTime
-    );
-    (order as any).carrierProvider = "SPX";
-    (order as any).carrierTrackingCode = created.trackingNo;
-    (order as any).spxOrderSn = created.orderSn || undefined;
-    (order as any).spxPickupTime = pickupTime;
-    (order as any).carrierFee = created.fee ?? 0;
-    (order as any).spxTrackingLink = created.trackingLink || "";
-    (order as any).spxStatus = 3;
-    (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[3];
-    (order as any).updatedAt = new Date().toISOString();
-    await saveOrder(order);
+    // Claim truoc khi goi SPX (moi validate xong het o tren).
+    const claim = await claimSpxCreate(order);
+    if (claim instanceof NextResponse) return claim;
+    let created: Awaited<ReturnType<typeof spxCookieCreateOrder>>;
+    try {
+      created = await spxCookieCreateOrder(
+        {
+          orderCode: order.orderCode || order.code || order.id,
+          customerName: order.customerName || "Khách Facebook",
+          customerPhone: resolveCarrierPhone(order),
+          deliverState: d.state,
+          deliverCity: d.city,
+          deliverDistrict: d.district,
+          deliverDetail: d.detail,
+          deliverInstruction: order.printNote || order.internalNote || undefined,
+          items,
+          totalWeightGrams: grams,
+          codAmount: Number(order.codAmount || 0),
+          isCod,
+        },
+        s,
+        pickupTime
+      );
+    } catch (e) {
+      const definite =
+        e instanceof SpxCookieSessionExpiredError ||
+        e instanceof SpxCookieNotConfiguredError ||
+        isUnsupportedCodDeliverAddressError(e);
+      await failSpxCreate(order, claim.claimValue, definite);
+      throw e;
+    }
+    const saved = await finalizeSpxCreate(order, claim.claimValue, {
+      carrierProvider: "SPX",
+      carrierTrackingCode: created.trackingNo,
+      carrierFee: created.fee ?? 0,
+      spxTrackingLink: created.trackingLink || "",
+      spxStatus: 3,
+      spxStatusText: SPX_ORDER_STATUS_TEXT[3],
+    });
+    if (!saved) {
+      await failSpxCreate(order, claim.claimValue, false);
+      return spxConflict(
+        `SPX đã tạo vận đơn ${created.trackingNo} nhưng chưa lưu được vào đơn, vui lòng tải lại để đối chiếu trước khi tạo lại.`
+      );
+    }
     // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend.
     const { raw: _rawCreated, ...createdPublic } = created as any;
-    // Trả cả 2 kiểu tên trường (trackingNo/tracking_no, fee/
-    // estimated_shipping_fee...) để modal chi tiết đơn (đọc kiểu API chính
-    // thức) và bulkPushToCarrier (đọc trackingNo) đều nhận đúng mã + phí
-    // SAU mã giảm. carrierFee lưu DB ở trên đã là phí sau giảm.
     return NextResponse.json({
       success: true,
       via: "cookie",
@@ -289,7 +453,7 @@ async function handleSpxCookieAction(
   }
 
   if (action === "track") {
-    const trackingNo = body.trackingNo || order.carrierTrackingCode;
+    const trackingNo = order.carrierTrackingCode;
     if (!trackingNo) {
       return NextResponse.json({ success: false, error: "Đơn chưa có mã vận đơn SPX" }, { status: 400 });
     }
@@ -350,38 +514,35 @@ async function handleSpxCookieAction(
   }
 
   if (action === "cancel") {
-    const trackingNo = body.trackingNo || order.carrierTrackingCode;
+    const trackingNo = order.carrierTrackingCode;
     if (!trackingNo) {
       return NextResponse.json({ success: false, error: "Đơn chưa có mã vận đơn SPX" }, { status: 400 });
     }
-    // Ưu tiên order_sn đã lưu lúc tạo đơn (portal hủy theo order_sn);
-    // chưa có thì hàm cancel tự tra order_sn từ mã vận đơn.
-    const result = await spxCookieCancelOrder(
-      (order as any).spxOrderSn || trackingNo,
-      Number(body.reason) || 2
-    );
-    // SPX hủy thất bại (nằm trong fail_list) thì KHÔNG được ghi
-    // spxStatus = 8 — trả lỗi thật để app không hiện "Đã hủy" trong khi
-    // vận đơn vẫn sống (store hủy đơn local nhưng giữ nguyên spxStatus
-    // và báo lỗi SPX cho người dùng).
-    // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend — raw cua
-    // cancel la list_all_order (chua SDT/dia chi cua nhieu don).
+    if (order.spxStatus === 8) {
+      return NextResponse.json({ success: true, via: "cookie", alreadyCancelled: true, data: {} });
+    }
+    let result: Awaited<ReturnType<typeof spxCookieCancelOrder>>;
+    try {
+      result = await spxCookieCancelOrder(trackingNo, Number(body.reason) || 2);
+    } catch (e) {
+      await markSpxCancelPending(order);
+      throw e;
+    }
     const { raw: _rawCancel, ...cancelPublic } = result as any;
     if (result.failed && result.failed.length > 0) {
+      await markSpxCancelPending(order);
       return NextResponse.json(
         {
           success: false,
           via: "cookie",
-          error: `Hủy vận đơn SPX thất bại${result.raw?.message ? `: ${result.raw.message}` : ""}. Mã vận đơn vẫn còn hiệu lực.`,
+          cancelPending: true,
+          error: `Hủy vận đơn SPX thất bại${result.raw?.message ? `: ${result.raw.message}` : ""}. Mã vận đơn vẫn còn hiệu lực, đơn chưa hủy.`,
           data: cancelPublic,
         },
         { status: 502 }
       );
     }
-    (order as any).spxStatus = 8;
-    (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[8];
-    (order as any).updatedAt = new Date().toISOString();
-    await saveOrder(order);
+    await markSpxCancelled(order);
     return NextResponse.json({ success: true, via: "cookie", data: cancelPublic });
   }
 
@@ -494,6 +655,8 @@ export async function POST(req: NextRequest) {
     if (!order) {
       return NextResponse.json({ success: false, error: "Không tìm thấy đơn hàng" }, { status: 404 });
     }
+    const mismatch = spxTrackingMismatchError(order.carrierTrackingCode, body.trackingNo);
+    if (mismatch) return spxConflict(mismatch);
 
     if (action === "fee") {
       const s = await senderOrThrow();
@@ -515,16 +678,40 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "create") {
-      if (order.carrierTrackingCode) {
-        return NextResponse.json(
-          { success: false, error: `Đơn đã có mã vận đơn ${order.carrierTrackingCode}, không tạo lại.` },
-          { status: 400 }
-        );
+      const decision = decideSpxCreate(order, Date.now());
+      if (decision.action === "blocked") return spxConflict(decision.error);
+      if (decision.action === "in-progress") {
+        return spxConflict("Đơn đang được tạo vận đơn SPX ở một yêu cầu khác, vui lòng chờ rồi tải lại.");
       }
-      // Gate: don phai co du SDT + dia chi + san pham moi cho tao van don.
-      // Dia chi o day can tach duoc day du (tinh/quan/phuong + so nha)
-      // vi API SPX can du 4 phan; day don hang loat chi can dia chi
-      // "nhan ra duoc" (xem validateOrderForCarrier).
+      if (decision.action === "reconcile") {
+        // API chinh thuc khong co danh sach don trong client hien tai:
+        // doi chieu bang tra phi theo order_id (ma don da gui luc tao).
+        // Co tracking_no thi nhan; SPX bao loi (khong co don) thi tao
+        // lai; tra thanh cong ma khong co ma thi mo ho, khong tao lai.
+        try {
+          const feeInfo: any = await spxGetOrderFee({
+            orderId: order.orderCode || order.code || order.id,
+          });
+          const foundTracking = feeInfo?.tracking_no || feeInfo?.trackingNo || "";
+          if (foundTracking) {
+            const reconciled = await reconcileSpxCreate(order, [
+              {
+                order_info: {
+                  spx_tn: foundTracking,
+                  order_id: order.orderCode || order.code || order.id,
+                },
+              },
+            ]);
+            if (reconciled) return reconciled;
+          }
+          return spxConflict(
+            "Lần tạo vận đơn trước kết quả chưa rõ và SPX chưa xác nhận được mã vận đơn, cần kiểm tra trên SPX trước khi tạo lại để tránh trùng vận đơn."
+          );
+        } catch (e) {
+          if (!(e instanceof SpxApiError)) throw e;
+          // SPX xac nhan khong co don theo order_id: duoc tao lai.
+        }
+      }
       const check = validateOrderForCarrier(order, { strictAddress: true });
       if (!check.ok) {
         return NextResponse.json(
@@ -543,35 +730,51 @@ export async function POST(req: NextRequest) {
       const pickupTime = nextPickupTimestamp();
       const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
       const items = await resolveOrderItemsWithWeight(order, products);
-      const created = await spxCreateOrder({
-        orderCode: order.orderCode || order.code || order.id,
-        customerName: order.customerName || "Khách Facebook",
-        customerPhone: resolveCarrierPhone(order),
-        deliverState: d.state,
-        deliverCity: d.city,
-        deliverDistrict: d.district,
-        deliverDetail: d.detail,
-        deliverInstruction: order.printNote || order.internalNote || undefined,
-        items,
-        totalWeightGrams: grams,
-        codAmount: Number(order.codAmount || 0),
-        isCod,
-      }, pickupTime);
-      (order as any).carrierProvider = "SPX";
-      (order as any).carrierTrackingCode = created.tracking_no;
-      (order as any).spxPickupTime = pickupTime;
-      (order as any).carrierFee =
-        created.estimated_shipping_fee ?? created.total_shipping_fee ?? created.basic_shipping_fee ?? 0;
-      (order as any).spxTrackingLink = created.tracking_link || "";
-      (order as any).spxStatus = 3;
-      (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[3];
-      (order as any).updatedAt = new Date().toISOString();
-      await saveOrder(order);
+      const claim = await claimSpxCreate(order);
+      if (claim instanceof NextResponse) return claim;
+      let created: Awaited<ReturnType<typeof spxCreateOrder>>;
+      try {
+        created = await spxCreateOrder({
+          orderCode: order.orderCode || order.code || order.id,
+          customerName: order.customerName || "Khách Facebook",
+          customerPhone: resolveCarrierPhone(order),
+          deliverState: d.state,
+          deliverCity: d.city,
+          deliverDistrict: d.district,
+          deliverDetail: d.detail,
+          deliverInstruction: order.printNote || order.internalNote || undefined,
+          items,
+          totalWeightGrams: grams,
+          codAmount: Number(order.codAmount || 0),
+          isCod,
+        }, pickupTime);
+      } catch (e) {
+        // SpxApiError = SPX da tra loi tu choi ro rang (fail_list) nen
+        // chac chan chua tao; loi khac (mang/timeout/khong co ma) la
+        // chua ro, giu UNCERTAIN de doi chieu truoc khi tao lai.
+        await failSpxCreate(order, claim.claimValue, e instanceof SpxApiError);
+        throw e;
+      }
+      const saved = await finalizeSpxCreate(order, claim.claimValue, {
+        carrierProvider: "SPX",
+        carrierTrackingCode: created.tracking_no,
+        carrierFee:
+          created.estimated_shipping_fee ?? created.total_shipping_fee ?? created.basic_shipping_fee ?? 0,
+        spxTrackingLink: created.tracking_link || "",
+        spxStatus: 3,
+        spxStatusText: SPX_ORDER_STATUS_TEXT[3],
+      });
+      if (!saved) {
+        await failSpxCreate(order, claim.claimValue, false);
+        return spxConflict(
+          `SPX đã tạo vận đơn ${created.tracking_no} nhưng chưa lưu được vào đơn, vui lòng tải lại để đối chiếu trước khi tạo lại.`
+        );
+      }
       return NextResponse.json({ success: true, data: created });
     }
 
     if (action === "track") {
-      const trackingNo = body.trackingNo || order.carrierTrackingCode;
+      const trackingNo = order.carrierTrackingCode;
       if (!trackingNo) {
         return NextResponse.json({ success: false, error: "Đơn chưa có mã vận đơn SPX" }, { status: 400 });
       }
@@ -601,20 +804,26 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "cancel") {
-      const trackingNo = body.trackingNo || order.carrierTrackingCode;
+      const trackingNo = order.carrierTrackingCode;
       if (!trackingNo) {
         return NextResponse.json({ success: false, error: "Đơn chưa có mã vận đơn SPX" }, { status: 400 });
       }
-      const result = await spxCancelOrder(trackingNo, Number(body.reason) || 2);
-      (order as any).spxStatus = 8;
-      (order as any).spxStatusText = SPX_ORDER_STATUS_TEXT[8];
-      (order as any).updatedAt = new Date().toISOString();
-      await saveOrder(order);
+      if (order.spxStatus === 8) {
+        return NextResponse.json({ success: true, alreadyCancelled: true, data: {} });
+      }
+      let result: Awaited<ReturnType<typeof spxCancelOrder>>;
+      try {
+        result = await spxCancelOrder(trackingNo, Number(body.reason) || 2);
+      } catch (e) {
+        await markSpxCancelPending(order);
+        throw e;
+      }
+      await markSpxCancelled(order);
       return NextResponse.json({ success: true, data: result });
     }
 
     if (action === "waybill") {
-      const trackingNo = body.trackingNo || order.carrierTrackingCode;
+      const trackingNo = order.carrierTrackingCode;
       if (!trackingNo) {
         return NextResponse.json({ success: false, error: "Đơn chưa có mã vận đơn SPX" }, { status: 400 });
       }
@@ -634,9 +843,12 @@ export async function POST(req: NextRequest) {
       // Sửa đơn qua Update V2: phải gửi đủ toàn bộ thông tin đơn (trường nào thiếu
       // sẽ bị ghi đè thành 0), nên xây lại payload từ đơn FB CRM rồi áp thay đổi.
       // Sau khi sửa, vận đơn cần in lại (needReprintAwb).
-      const trackingNo = body.trackingNo || order.carrierTrackingCode;
+      const trackingNo = order.carrierTrackingCode;
       if (!trackingNo) {
         return NextResponse.json({ success: false, error: "Đơn chưa có mã vận đơn SPX" }, { status: 400 });
+      }
+      if (!["WAITING_SHIPPER", "SHIPPED"].includes(order.status) || order.spxStatus === 8) {
+        return spxConflict("Đơn ở trạng thái này không sửa vận đơn SPX được nữa.");
       }
       const config = await getSpxConfig();
       const s = await senderOrThrow();
@@ -672,9 +884,10 @@ export async function POST(req: NextRequest) {
           typeof order.spxPickupTime === "number" ? order.spxPickupTime : nextPickupTimestamp(),
       });
       if (body.codAmount !== undefined) {
-        (order as any).codAmount = newCod;
-        (order as any).updatedAt = new Date().toISOString();
-        await saveOrder(order);
+        await getPrisma().order.updateMany({
+          where: { id: order.id, carrierTrackingCode: trackingNo },
+          data: { codAmount: newCod },
+        });
       }
       return NextResponse.json({ success: true, data: result, needReprintAwb: true });
     }

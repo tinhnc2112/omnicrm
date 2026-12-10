@@ -134,6 +134,29 @@ const ORDER_STATUS_ORDER: OrderStatus[] = [
   "CANCELLED",
 ];
 
+// Chuyen trang thai server cho phep (phan anh ORDER_STATUS_TRANSITIONS
+// o src/lib/orderApi.ts — server van la nguon su that va chan lai).
+const PRE_SHIP_STATUSES: OrderStatus[] = ["NEW", "PENDING_STOCK", "CONFIRMED", "PACKING", "WAITING_SHIPPER"];
+const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  NEW: [...PRE_SHIP_STATUSES, "CANCELLED"],
+  PENDING_STOCK: [...PRE_SHIP_STATUSES, "CANCELLED"],
+  CONFIRMED: [...PRE_SHIP_STATUSES, "CANCELLED"],
+  PACKING: [...PRE_SHIP_STATUSES, "CANCELLED"],
+  WAITING_SHIPPER: [...PRE_SHIP_STATUSES, "SHIPPED", "RETURNING", "RETURNED", "CANCELLED"],
+  SHIPPED: ["SHIPPED", "DELIVERED", "PAID", "RETURNING", "EXCHANGING", "PARTIAL_RETURN", "RETURNED"],
+  DELIVERED: ["DELIVERED", "PAID", "RETURNING", "EXCHANGING", "PARTIAL_RETURN", "RETURNED"],
+  PAID: ["PAID", "DELIVERED", "RETURNING", "EXCHANGING", "PARTIAL_RETURN", "RETURNED"],
+  RETURNING: ["RETURNING", "PARTIAL_RETURN", "RETURNED", "EXCHANGING"],
+  EXCHANGING: ["EXCHANGING", "SHIPPED", "DELIVERED", "PARTIAL_RETURN", "RETURNED"],
+  PARTIAL_RETURN: ["PARTIAL_RETURN", "RETURNING", "RETURNED", "DELIVERED", "PAID"],
+  RETURNED: ["RETURNED"],
+  CANCELLED: ["CANCELLED"],
+};
+const DELETABLE_STATUSES: OrderStatus[] = ["NEW", "PENDING_STOCK", "CONFIRMED", "PACKING", "CANCELLED"];
+const canDeleteOrder = (o: Order) =>
+  DELETABLE_STATUSES.includes(o.status) &&
+  !(o.carrierProvider === "SPX" && o.carrierTrackingCode && o.spxStatus !== 8);
+
 // Badge variant trang thai (shadcn, dang NHAT) — mau ngu nghia dinh nghia
 // 1 lan duy nhat o tailwind.config (colors.status: soft = nen, fg = chu).
 const STATUS_BADGE_VARIANT: Record<
@@ -1646,7 +1669,7 @@ export default function OrdersPage() {
     <>
       {o.status !== "CANCELLED" && (
         <>
-          {ORDER_STATUS_ORDER.map((key) => (
+          {ORDER_STATUS_ORDER.filter((key) => ALLOWED_STATUS_TRANSITIONS[o.status]?.includes(key)).map((key) => (
             <DropdownMenuItem
               key={key}
               onSelect={() => updateOrderStatus(o.id, key)}
@@ -1668,6 +1691,7 @@ export default function OrdersPage() {
           <span>Hủy đơn</span>
         </DropdownMenuItem>
       )}
+      {canDeleteOrder(o) && (
       <DropdownMenuItem
         onSelect={() => setOrderToDelete(o)}
         className="cursor-pointer text-destructive focus:bg-destructive/10 focus:text-destructive"
@@ -1675,6 +1699,7 @@ export default function OrdersPage() {
         <Trash2 />
         <span>Xóa đơn</span>
       </DropdownMenuItem>
+      )}
       {o.status !== "CANCELLED" &&
         o.status !== "RETURNED" &&
         (o.carrierTrackingCode || "")
@@ -2024,11 +2049,18 @@ export default function OrdersPage() {
                   showToast("Vui lòng chọn ít nhất 1 đơn hàng");
                   return;
                 }
+                const confirmable = selectedOrders.filter((o) =>
+                  ALLOWED_STATUS_TRANSITIONS[o.status]?.includes("CONFIRMED")
+                );
+                if (confirmable.length === 0) {
+                  showToast("Các đơn đã chọn không xác nhận được ở trạng thái hiện tại");
+                  return;
+                }
                 bulkUpdateOrdersStatus(
-                  selectedOrders.map((o) => o.id),
+                  confirmable.map((o) => o.id),
                   "CONFIRMED"
                 );
-                showToast(`Đã xác nhận ${selectedCount} đơn hàng`);
+                showToast(`Đã xác nhận ${confirmable.length} đơn hàng`);
                 setSelectedOrderIds([]);
               }}
             >
@@ -2621,7 +2653,7 @@ export default function OrdersPage() {
                       >
                         {o.status !== "CANCELLED" && (
                           <>
-                            {ORDER_STATUS_ORDER.map((key) => (
+                            {ORDER_STATUS_ORDER.filter((key) => ALLOWED_STATUS_TRANSITIONS[o.status]?.includes(key)).map((key) => (
                               <DropdownMenuItem
                                 key={key}
                                 onSelect={() => updateOrderStatus(o.id, key)}
@@ -2645,6 +2677,7 @@ export default function OrdersPage() {
                             <span>Hủy đơn</span>
                           </DropdownMenuItem>
                         )}
+                        {canDeleteOrder(o) && (
                         <DropdownMenuItem
                           onSelect={() => setOrderToDelete(o)}
                           className="cursor-pointer text-destructive focus:bg-destructive/10 focus:text-destructive"
@@ -2652,6 +2685,7 @@ export default function OrdersPage() {
                           <Trash2 />
                           <span>Xóa đơn</span>
                         </DropdownMenuItem>
+                        )}
                         {o.status !== "CANCELLED" &&
                           o.status !== "RETURNED" &&
                           (o.carrierTrackingCode || "")
