@@ -69,11 +69,11 @@ const ConversationRow = React.memo(function ConversationRow({
         density === "compact" ? "max-md:py-1.5 max-md:px-3 md:p-3" : "p-3"
       } ${
         isSelected && isUnread
-          ? "bg-[#D6EBFF] border-l-[#0071E3] shadow-[inset_0_0_0_1px_#A9D3F7]"
+          ? "bg-[#A9D6FF] border-l-[#0057B8] shadow-[inset_0_0_0_2px_#0071E3]"
           : isSelected
-          ? "bg-[#ECECF0] border-l-[#86868B] shadow-[inset_0_0_0_1px_#D2D2D7]"
+          ? "bg-[#E3E3E8] border-l-[#6E6E73] shadow-[inset_0_0_0_1px_#C7C7CC]"
           : isUnread
-          ? "bg-[#E8F4FD] hover:bg-[#DCEFFF] border-l-[#0071E3]"
+          ? "bg-[#CFE8FF] hover:bg-[#BFDEFF] border-l-[#0057B8] shadow-[inset_0_-1px_0_#A9D3F7]"
           : "bg-white hover:bg-[#F5F5F7] border-l-transparent"
       }`}
     >
@@ -99,7 +99,7 @@ const ConversationRow = React.memo(function ConversationRow({
             />
             {isUnread && (
               <span
-                className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-[#0071E3] rounded-full ring-2 ring-white shrink-0 max-md:hidden"
+                className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 bg-[#FF3B30] rounded-full ring-2 ring-white shrink-0 max-md:hidden"
                 title="Tin nhắn mới chưa đọc"
               />
             )}
@@ -109,7 +109,7 @@ const ConversationRow = React.memo(function ConversationRow({
             <h4
               className={`text-sm max-md:text-base truncate flex items-center gap-1.5 ${
                 isUnread
-                  ? "font-semibold max-md:font-bold text-[#1D1D1F]"
+                  ? "font-bold text-[#1D1D1F]"
                   : "font-medium max-md:font-bold text-[#515154]"
               }`}
             >
@@ -123,7 +123,7 @@ const ConversationRow = React.memo(function ConversationRow({
             </h4>
             <p
               className={`text-xs truncate mt-0.5 max-md:flex max-md:items-center max-md:gap-1.5 max-md:text-[13px] ${
-                isUnread ? "font-medium text-[#1D1D1F]" : "text-[#6E6E73] font-normal"
+                isUnread ? "font-semibold text-[#1D1D1F]" : "text-[#6E6E73] font-normal"
               }`}
             >
               <Reply className="w-3.5 h-3.5 shrink-0 text-[#86868B] md:hidden" />
@@ -136,7 +136,7 @@ const ConversationRow = React.memo(function ConversationRow({
         <div className="flex flex-col items-end shrink-0 pt-0.5 space-y-1">
           <span
             className={`text-xs tabular-nums ${
-              isUnread ? "font-semibold text-[#0071E3]" : "font-normal text-[#86868B]"
+              isUnread ? "font-bold text-[#0057B8]" : "font-normal text-[#86868B]"
             }`}
             title={formatMessageTooltip(conv.lastMessageAt || conv.updatedAt) || undefined}
           >
@@ -152,7 +152,7 @@ const ConversationRow = React.memo(function ConversationRow({
               neu co SDT (bam goi tel: that). */}
           <div className="md:hidden flex flex-col items-end gap-1">
             {isUnread && (
-              <span className="min-w-6 h-6 px-1.5 rounded-full bg-[#FF3B30] text-white text-xs font-semibold flex items-center justify-center">
+              <span className="min-w-6 h-6 px-1.5 rounded-full bg-[#D70015] text-white text-xs font-bold shadow-sm flex items-center justify-center">
                 {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
               </span>
             )}
@@ -177,7 +177,7 @@ const ConversationRow = React.memo(function ConversationRow({
           <div className="flex items-center space-x-1 min-h-[20px] max-md:hidden">
             {isUnread && (
               <span
-                className="min-w-5 h-5 px-1 rounded-full bg-[#0071E3] text-white text-[11px] font-semibold tabular-nums flex items-center justify-center shrink-0"
+                className="min-w-6 h-6 px-1.5 rounded-full bg-[#0057B8] text-white text-xs font-bold tabular-nums shadow-sm flex items-center justify-center shrink-0"
                 title={`${conv.unreadCount} tin chưa đọc`}
               >
                 {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
