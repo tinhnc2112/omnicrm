@@ -1,4 +1,4 @@
-// Unread conversations need a clear background on desktop and mobile,
+// Unread conversations need a strong background on desktop and mobile,
 // while the selected row remains distinguishable from merely unread.
 // Run: node --test scripts/unread-conversation-highlight.test.mjs
 import test from "node:test";
@@ -7,24 +7,27 @@ import fs from "node:fs";
 
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
-test("unread row has a clear blue-tinted background", () => {
+test("unread row has a strong blue background and left border", () => {
   const src = read("src/components/conversations/ConversationListColumn.tsx");
-  assert.match(src, /bg-\[#E8F4FD\] hover:bg-\[#DCEFFF\] border-l-\[#0071E3\]/);
-  assert.doesNotMatch(src, /md:bg-\[#F5F5F7\]\/25/);
+  assert.match(src, /bg-\[#CFE8FF\] hover:bg-\[#BFDEFF\] border-l-\[#0057B8\]/);
+  assert.match(src, /shadow-\[inset_0_-1px_0_#A9D3F7\]/);
+  assert.doesNotMatch(src, /bg-\[#E8F4FD\]/);
 });
 
-test("selected unread row is darker with an inset outline", () => {
+test("selected unread row is darker with a stronger inset outline", () => {
   const src = read("src/components/conversations/ConversationListColumn.tsx");
   assert.match(src, /isSelected && isUnread/);
-  assert.match(src, /bg-\[#D6EBFF\]/);
-  assert.match(src, /shadow-\[inset_0_0_0_1px_#A9D3F7\]/);
-  assert.match(src, /bg-\[#ECECF0\]/);
+  assert.match(src, /bg-\[#A9D6FF\] border-l-\[#0057B8\]/);
+  assert.match(src, /shadow-\[inset_0_0_0_2px_#0071E3\]/);
+  assert.match(src, /bg-\[#E3E3E8\] border-l-\[#6E6E73\]/);
 });
 
-test("unread name, snippet, time and count are emphasized", () => {
+test("unread name, snippet, time and count are strongly emphasized", () => {
   const src = read("src/components/conversations/ConversationListColumn.tsx");
-  assert.match(src, /font-semibold max-md:font-bold text-\[#1D1D1F\]/);
-  assert.match(src, /font-medium text-\[#1D1D1F\]/);
-  assert.match(src, /font-semibold text-\[#0071E3\]/);
-  assert.match(src, /bg-\[#0071E3\] text-white text-\[11px\] font-semibold/);
+  assert.match(src, /font-bold text-\[#1D1D1F\]/);
+  assert.match(src, /font-semibold text-\[#1D1D1F\]/);
+  assert.match(src, /font-bold text-\[#0057B8\]/);
+  assert.match(src, /bg-\[#0057B8\] text-white text-xs font-bold/);
+  assert.match(src, /bg-\[#D70015\] text-white text-xs font-bold/);
+  assert.match(src, /w-3\.5 h-3\.5 bg-\[#FF3B30\]/);
 });
