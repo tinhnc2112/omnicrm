@@ -22,3 +22,19 @@ test("manual sync has a time budget and reports incomplete instead of silent suc
 test("graph conversation fetches cannot hang the whole sync", () => {
   assert.match(meta, /AbortSignal\.timeout\(20000\)/);
 });
+
+test("manual sync is chunked, resumable and persists progress", () => {
+  assert.match(store, /MANUAL_SYNC_CHUNK_BUDGET_MS = 40 \* 1000/);
+  assert.match(store, /fb_manual_sync_progress/);
+  assert.match(store, /syncManualConversationsChunk/);
+  assert.match(store, /saveManualSyncProgress\(prisma, progress\)/);
+  assert.match(route, /phase === "conversations"/);
+  assert.match(route, /phase === "comments"/);
+  assert.match(route, /phase === "spx"/);
+});
+
+test("frontend loops sync chunks in one button press", () => {
+  const frontend = fs.readFileSync(new URL("../src/stores/useCrmStore.ts", import.meta.url), "utf8");
+  assert.match(frontend, /postPhase\("conversations"/);
+  assert.match(frontend, /chunk < 60/);
+});
