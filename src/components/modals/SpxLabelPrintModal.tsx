@@ -214,29 +214,6 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
         {error && <p className="text-sm text-red-600 py-4">{error}</p>}
         {!loading && !error && html && (
           <div className="space-y-3">
-            {metas.length > 0 && (
-              <div className="text-xs text-muted-foreground space-y-0.5">
-                {metas.map((m) => (
-                  <p key={m.orderId}>
-                    Đơn {m.code} — Mã vận đơn:{" "}
-                    <span className="font-mono font-medium text-foreground">
-                      {m.trackingCode}
-                    </span>
-                    {m.sortCode ? (
-                      <>
-                        {" "}
-                        — Mã phân loại:{" "}
-                        <span className="font-mono font-medium text-foreground">
-                          {m.sortCode}
-                        </span>
-                      </>
-                    ) : null}
-                    {". "}
-                    Đây sẽ là lần in thứ {m.printCount} của đơn này.
-                  </p>
-                ))}
-              </div>
-            )}
             {warning && (
               <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">
                 {warning}

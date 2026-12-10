@@ -438,14 +438,14 @@ export default function OrdersPage() {
   const [carrierNote, setCarrierNote] = useState("Đơn vị vận chuyển lấy hàng trong chiều nay");
   // Ket qua day don lan gan nhat: don nao day duoc, don nao bi chan + ly do.
   const [pushResult, setPushResult] = useState<{
-    pushed: Array<{ orderId: string; code: string }>;
+    pushed: Array<{ orderId: string; code: string; trackingCode?: string }>;
     blocked: Array<{ orderId: string; code: string; missing: string[]; missingLabels: string[] }>;
   } | null>(null);
   // Hop thong bao ket qua day don (so don thanh cong / that bai).
   const [isPushResultOpen, setIsPushResultOpen] = useState(false);
-  // Don day thanh cong dang cho mo modal in nhan sau khi dong hop ket qua
-  // (day xong la in luon, khong can bam them nut In don).
-  const pendingLabelPrintIdsRef = useRef<string[] | null>(null);
+  // Don day thanh cong dang cho in nhan khi co loi mot phan. Thanh cong
+  // toan bo thi mo thang modal in, khong qua hop ket qua.
+  const pendingLabelPrintOrdersRef = useRef<Order[] | null>(null);
 
   // Modal chỉnh sửa toàn diện thông tin đơn hàng chuẩn Pancake
   const [selectedOrderToEdit, setSelectedOrderToEdit] = useState<Order | null>(null);
@@ -907,49 +907,96 @@ export default function OrdersPage() {
   }));
   const pushableCount = pushChecks.filter(({ check }) => check.ok).length;
 
-  // Xử lý gửi đơn hàng sang ĐVVC: day xong thi dong modal day don va mo
-  // hop thong bao ket qua (so don thanh cong / that bai; chi don that bai
-  // moi hien loi chi tiet). Don day duoc thi bo chon; don that bai giu
-  // lai de sua roi day lai.
+  // Lay dung cac don vua day de in nhan. Trang don hang dung phan trang
+  // server nen state.orders (danh sach day du) co the rong/cu; phai lay tu
+  // cache ordersById + trang dang xem + ban chup truoc khi day, dong thoi
+  // gan ma van don bulkPushToCarrier vua tao/tra ve.
+  const getPushedLabelPrintTargets = (
+    pushed: Array<{ orderId: string; code: string; trackingCode?: string }>,
+    ordersBeforePush: Order[]
+  ): Order[] => {
+    if (selectedCarrier !== "SPX") return [];
+    const state = useCrmStore.getState();
+    const byId = new Map<string, Order>();
+    for (const o of [
+      ...ordersBeforePush,
+      ...state.orders,
+      ...state.ordersPageItems,
+      ...Object.values(state.ordersById),
+    ]) {
+      byId.set(o.id, o);
+    }
+    return pushed
+      .map((p) => {
+        const base = byId.get(p.orderId);
+        if (!base) return null;
+        return {
+          ...base,
+          status: "WAITING_SHIPPER" as Order["status"],
+          carrierProvider: "SPX" as Order["carrierProvider"],
+          carrierTrackingCode: p.trackingCode || base.carrierTrackingCode,
+        };
+      })
+      .filter(
+        (o): o is Order =>
+          !!o &&
+          (o.carrierTrackingCode || "").trim().toUpperCase().startsWith("SPX") &&
+          o.status !== "CANCELLED" &&
+          o.status !== "RETURNED"
+      );
+  };
+
+  const openPushedLabelPrint = (targets: Order[]) => {
+    if (targets.length === 0) {
+      showToast("Chưa lấy được nhãn của đơn vừa đẩy. Bấm In đơn để thử lại.");
+      return;
+    }
+    // Cho dialog truoc dong han roi moi mo modal in (tranh 2 dialog chong
+    // nhau giu focus). Van la tu dong chuyen thang sang in.
+    window.setTimeout(() => setLabelPrintOrders(targets), 100);
+  };
+
+  // Xu ly gui don hang sang DVVC. Thanh cong toan bo: chuyen thang sang
+  // modal in nhan SPX, khong hien hop ket qua bat bam Dong. Co loi mot
+  // phan: hien loi ro rang, dong thoi co nut in ngay cac don thanh cong.
   const handleConfirmPushToCarrier = async () => {
     if (selectedCount === 0) return;
-
+    const ordersBeforePush = selectedOrders;
     const result = await bulkPushToCarrier(
-      selectedOrders.map((o) => o.id),
+      ordersBeforePush.map((o) => o.id),
       selectedCarrier,
       { carrierNote }
     );
     setPushResult(result);
     setSelectedOrderIds(result.blocked.map((b) => b.orderId));
     setIsCarrierModalOpen(false);
-    // Co don day thanh cong thi sau khi dong hop ket qua se tu mo modal in
-    // nhan SPX cho cac don do; day that bai het thi khong mo (khong co gi in).
-    pendingLabelPrintIdsRef.current =
-      result.pushed.length > 0 ? result.pushed.map((p) => p.orderId) : null;
+    const targets = getPushedLabelPrintTargets(result.pushed, ordersBeforePush);
+    pendingLabelPrintOrdersRef.current = targets.length > 0 ? targets : null;
+    if (result.pushed.length > 0 && result.blocked.length === 0 && targets.length > 0) {
+      pendingLabelPrintOrdersRef.current = null;
+      openPushedLabelPrint(targets);
+      return;
+    }
     setIsPushResultOpen(true);
   };
 
-  // Dong hop ket qua day don: neu co don day thanh cong thi mo ngay modal
-  // in nhan SPX cho cac don do (lay don moi nhat tu store — da co ma van
-  // don sau khi day). Don that bai da hien trong hop ket qua truoc khi dong.
+  const handlePrintPushedLabels = () => {
+    const targets =
+      pendingLabelPrintOrdersRef.current ||
+      (pushResult ? getPushedLabelPrintTargets(pushResult.pushed, []) : []);
+    pendingLabelPrintOrdersRef.current = null;
+    setIsPushResultOpen(false);
+    openPushedLabelPrint(targets);
+  };
+
+  // Dong hop ket qua (loi mot phan/toan bo): neu co don thanh cong thi
+  // van chuyen sang in cac don do, khong lam mat danh sach.
   const handlePushResultOpenChange = (open: boolean) => {
     setIsPushResultOpen(open);
     if (open) return;
-    const ids = pendingLabelPrintIdsRef.current;
-    pendingLabelPrintIdsRef.current = null;
-    if (!ids || ids.length === 0) return;
-    const fresh = useCrmStore.getState().orders as Order[];
-    const targets = fresh.filter(
-      (o) =>
-        ids.includes(o.id) &&
-        (o.carrierTrackingCode || "").trim().toUpperCase().startsWith("SPX") &&
-        o.status !== "CANCELLED" &&
-        o.status !== "RETURNED"
-    );
-    if (targets.length === 0) return;
-    // Cho hop ket qua dong han roi moi mo modal in (tranh 2 dialog chong
-    // nhau giu focus).
-    window.setTimeout(() => setLabelPrintOrders(targets), 100);
+    const targets = pendingLabelPrintOrdersRef.current;
+    pendingLabelPrintOrdersRef.current = null;
+    if (targets && targets.length > 0) openPushedLabelPrint(targets);
   };
 
   // Bấm mã đơn thì sao chép mã (như Poscake), bấm tên khách mới mở chi tiết.
@@ -3081,7 +3128,21 @@ export default function OrdersPage() {
               )}
             </div>
             <DialogFooter className="border-t border-border pt-3">
-              <Button onClick={() => handlePushResultOpenChange(false)}>Đóng</Button>
+              <Button
+                variant={
+                  pushResult.pushed.length > 0 && selectedCarrier === "SPX"
+                    ? "outline"
+                    : "default"
+                }
+                onClick={() => handlePushResultOpenChange(false)}
+              >
+                Đóng
+              </Button>
+              {pushResult.pushed.length > 0 && selectedCarrier === "SPX" && (
+                <Button onClick={handlePrintPushedLabels}>
+                  In nhãn {pushResult.pushed.length} đơn thành công
+                </Button>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>

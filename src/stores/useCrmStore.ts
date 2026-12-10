@@ -239,7 +239,7 @@ interface CrmStore {
     carrier: CarrierProvider,
     opts?: { carrierNote?: string }
   ) => Promise<{
-    pushed: Array<{ orderId: string; code: string }>;
+    pushed: Array<{ orderId: string; code: string; trackingCode?: string }>;
     blocked: Array<{
       orderId: string;
       code: string;
@@ -2822,7 +2822,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         missingLabels: check.missingLabels,
       }));
     const pushableIds = orderIds.filter((id) => !blocked.some((b) => b.orderId === id));
-    let pushed: Array<{ orderId: string; code: string }> = [];
+    let pushed: Array<{ orderId: string; code: string; trackingCode?: string }> = [];
+    const trackingByOrderId = new Map<string, string>();
     let serverBlocked: Array<{
       orderId: string;
       code: string;
@@ -2849,6 +2850,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         const code = o?.code || o?.orderCode || id;
         // Don da co ma van don thi khoi tao lai (route cung chan tao lai).
         if ((o?.carrierTrackingCode || "").trim()) {
+          trackingByOrderId.set(id, o.carrierTrackingCode.trim());
           idsToMark.push(id);
           continue;
         }
@@ -2861,6 +2863,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           const j = await res.json().catch(() => null);
           const trackingNo = j?.data?.trackingNo || j?.data?.tracking_no || "";
           if (res.ok && j?.success && trackingNo) {
+            trackingByOrderId.set(id, trackingNo);
             idsToMark.push(id);
             // Route /api/spx da luu ma van don + spxStatusText vao DB;
             // cap nhat state cuc bo de cot Hanh trinh hien ma ngay.
@@ -2906,7 +2909,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           }),
         });
         const j = await res.json();
-        pushed = Array.isArray(j.pushed) ? j.pushed : [];
+        pushed = (Array.isArray(j.pushed) ? j.pushed : []).map((p: any) => ({
+          ...p,
+          trackingCode:
+            p.trackingCode ||
+            trackingByOrderId.get(p.orderId) ||
+            findOrder(p.orderId)?.carrierTrackingCode ||
+            "",
+        }));
         serverBlocked = [...serverBlocked, ...(Array.isArray(j.blocked) ? j.blocked : [])];
         // PATCH loi 500 (vd giao dich Prisma chet) ma khong co blocked thi
         // phai hien loi that — truoc day loi nay bi nuot im, don khong day
@@ -2933,6 +2943,9 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               ...patchOrderEverywhere(next, p.orderId, {
                 status: "WAITING_SHIPPER",
                 carrierProvider: carrier,
+                ...(p.trackingCode
+                  ? { carrierTrackingCode: p.trackingCode }
+                  : {}),
               }),
             };
           }
