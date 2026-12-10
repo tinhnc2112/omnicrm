@@ -8,6 +8,7 @@ import {
   searchConversations,
   syncCommentsFromMeta,
   syncConversationsFromMetaDetailed,
+  syncManualConversationsChunk,
 } from "@/lib/realConversationsStore";
 import { getFbWebhookConfig, getAppConfigValues } from "@/lib/webhookConfig";
 import { RequestTiming } from "@/lib/timing";
@@ -200,7 +201,7 @@ export async function GET(req: NextRequest) {
     if (canSync && (forceSync || (AUTO_SYNC_ENABLED && isStale))) {
       if (forceSync) {
         try {
-          await runManualSync(100);
+          await syncManualConversationsChunk(true);
         } catch (syncErr) {
           console.warn("Manual sync failed, using cached store:", syncErr);
         }
@@ -332,6 +333,65 @@ export async function POST(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const limit = Number(searchParams.get("limit")) || 100;
+    // Dong bo chia lo (10/12 toi): moi request chi lam 1 lo ngan
+    // (hoi thoai 40 giay / binh luan / reconcile / SPX rieng tung
+    // request), giao dien tu goi lo tiep theo trong cung 1 lan bam.
+    // Vercel cat 1 request cung khong mat tien trinh da luu trong DB.
+    const phase = searchParams.get("phase") || "";
+    if (phase) {
+      if (phase === "worker") {
+        const workerPull = await pullWorkerMessages().catch((err) => {
+          console.warn("[manual-sync] Worker pull failed:", err);
+          return { pulled: 0, added: 0, skipped: true, error: "worker_pull_failed" };
+        });
+        return NextResponse.json({ success: true, phase, done: true, workerPull });
+      }
+      if (phase === "conversations") {
+        const conversationSync = await syncManualConversationsChunk(
+          searchParams.get("reset") === "1"
+        );
+        return NextResponse.json({
+          success: true,
+          phase,
+          done: conversationSync.done,
+          busy: Boolean(conversationSync.busy),
+          conversationSync,
+          syncComplete: conversationSync.done && !conversationSync.incomplete,
+          syncWarnings: conversationSync.done && conversationSync.incomplete
+            ? [`Hội thoại chưa đồng bộ đủ (quét ${conversationSync.scanned}, cập nhật ${conversationSync.merged}, lỗi ${conversationSync.failed}). Bấm Đồng bộ lại.`]
+            : [],
+        });
+      }
+      if (phase === "comments") {
+        const commentSync = await syncCommentsFromMeta(true);
+        return NextResponse.json({
+          success: true, phase, done: true,
+          commentThreads: commentSync.threads,
+          commentCount: commentSync.comments,
+          newAdComments: commentSync.newAdComments,
+          adPosts: commentSync.adPosts,
+          ads: commentSync.ads,
+          commentWarnings: commentSync.warnings,
+          commentError: commentSync.error || null,
+          commentPages: commentSync.pages,
+        });
+      }
+      if (phase === "reconcile") {
+        const reconcile = await reconcileMissingAutoOrders().catch((err) => {
+          console.warn("[manual-sync] reconcile failed:", err);
+          return { created: 0, scanned: 0, scannedTruncated: false, error: "reconcile_failed" };
+        });
+        return NextResponse.json({ success: true, phase, done: true, reconcile });
+      }
+      if (phase === "spx") {
+        const spxTracking = await refreshSpxTrackingManual().catch((err) => {
+          console.warn("[manual-sync] SPX tracking refresh failed:", err);
+          return { ok: false, skipped: false, reason: "error", stale: true, lastAttemptAt: null, lastSuccessAt: null, lastError: String(err?.message || err) };
+        });
+        return NextResponse.json({ success: true, phase, done: true, spxTracking });
+      }
+      return NextResponse.json({ success: false, error: "phase không hợp lệ" }, { status: 400 });
+    }
     // Manual sync is intentionally complete even while automatic sync is
     // off: Worker/D1 pull, Graph conversations, comments, then reconcile
     // phone-number orders.
