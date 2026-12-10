@@ -10,6 +10,7 @@ import {
   normalizeMessageAttachments,
 } from "@/lib/messageAttachments";
 import type { MessageAttachment } from "@/types";
+import { fetchWithAllowedRedirects } from "@/lib/audioProxyFetch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,22 +30,16 @@ function safeFilename(name?: string): string {
 }
 
 async function fetchAudio(url: string, req: NextRequest, method: "GET" | "HEAD") {
-  if (!isAllowedFacebookCdnUrl(url)) return null;
   const range = req.headers.get("range");
   const headers: Record<string, string> = { Accept: "audio/*,*/*;q=0.8" };
   if (range && /^bytes=\d*-\d*$/.test(range.trim())) headers.Range = range.trim();
-  const upstream = await fetch(url, {
+  // Manual redirects: every hop is allowlist-checked BEFORE fetching,
+  // so a CDN URL cannot bounce the server into an internal address.
+  return fetchWithAllowedRedirects(url, {
     method,
     headers,
-    redirect: "follow",
-    cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
+    isAllowedUrl: isAllowedFacebookCdnUrl,
   });
-  if (upstream.url && !isAllowedFacebookCdnUrl(upstream.url)) {
-    await upstream.body?.cancel().catch(() => {});
-    return null;
-  }
-  return upstream;
 }
 
 function isUsableAudioResponse(res: Response | null): boolean {

@@ -9,7 +9,16 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const campaign = await getQuoteFollowUpCampaign(id);
+  let campaign;
+  try {
+    campaign = await getQuoteFollowUpCampaign(id);
+  } catch (error) {
+    console.error("Lỗi tải chiến dịch chăm sóc báo giá:", error);
+    return NextResponse.json(
+      { success: false, error: "Không tải được chiến dịch." },
+      { status: 500 }
+    );
+  }
   if (!campaign) {
     return NextResponse.json(
       { success: false, error: "Không tìm thấy chiến dịch." },

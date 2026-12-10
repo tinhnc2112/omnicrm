@@ -81,6 +81,10 @@ const EXPLICIT_QUOTE_PHRASES = [
   "gia nha em",
 ];
 
+// Product/price context only. Shipping phrases ("phi ship", "mien ship")
+// are deliberately absent: "phi ship 30k, tong 75k" is an order notice,
+// not a quote. Matching is word-boundary based so "gia" inside
+// "gia dinh"/"tham gia" and "hu" inside "thuong" do not count.
 const PRICE_CONTEXT = [
   "gia",
   "combo",
@@ -90,10 +94,13 @@ const PRICE_CONTEXT = [
   "1kg",
   "hu",
   "goi",
-  "bot ",
-  "mien ship",
-  "phi ship",
+  "bot",
 ];
+
+function hasPhrase(normalized: string, phrase: string): boolean {
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(normalized);
+}
 
 const ORDER_OR_SHIPPING_ONLY = [
   "ma van don",
@@ -115,14 +122,20 @@ const ORDER_OR_SHIPPING_ONLY = [
  * product/price context. Order totals and shipping notices are excluded
  * unless the message explicitly says it is a price list.
  */
-export function classifyQuoteMessage(content: string): QuoteEvidence {
-  const text = normalizeVietnameseText(content || "");
-  const amountCount = countMoneyAmounts(text);
-  const explicit = EXPLICIT_QUOTE_PHRASES.some((phrase) => text.includes(phrase));
-  const hasPriceContext = PRICE_CONTEXT.some((phrase) => text.includes(phrase));
-  const orderOrShipping = ORDER_OR_SHIPPING_ONLY.some((phrase) => text.includes(phrase));
+const NON_PRICE_GIA_PHRASES =
+  /\b(tham gia|gia dinh|gia han|gia nhap|gia tang|gia tri|danh gia)\b/g;
 
-  if (explicit && (amountCount > 0 || text.includes("bang gia") || text.includes("menu gia"))) {
+export function classifyQuoteMessage(content: string): QuoteEvidence {
+  const text = normalizeVietnameseText(content || "").replace(
+    NON_PRICE_GIA_PHRASES,
+    " "
+  );
+  const amountCount = countMoneyAmounts(text);
+  const explicit = EXPLICIT_QUOTE_PHRASES.some((phrase) => hasPhrase(text, phrase));
+  const hasPriceContext = PRICE_CONTEXT.some((phrase) => hasPhrase(text, phrase));
+  const orderOrShipping = ORDER_OR_SHIPPING_ONLY.some((phrase) => hasPhrase(text, phrase));
+
+  if (explicit && (amountCount > 0 || hasPhrase(text, "bang gia") || hasPhrase(text, "menu gia"))) {
     return {
       isQuote: true,
       amountCount,
@@ -139,7 +152,7 @@ export function classifyQuoteMessage(content: string): QuoteEvidence {
       reasons: [`Có ${amountCount} mức tiền`, "Có ngữ cảnh sản phẩm/giá"],
     };
   }
-  if (!orderOrShipping && amountCount === 1 && text.includes("gia") && hasPriceContext) {
+  if (!orderOrShipping && amountCount === 1 && hasPhrase(text, "gia")) {
     return {
       isQuote: true,
       amountCount,
@@ -214,4 +227,99 @@ export function isDeliveredOrderStatus(status: string): boolean {
 
 export function isPurchaseOrderStatus(status: string): boolean {
   return status !== "CANCELLED" && status !== "RETURNED";
+}
+
+/** Normalised phone key for duplicate detection (last 9 digits). */
+export function quotePhoneKey(raw?: string | null): string {
+  const digits = (raw || "").replace(/\D/g, "").replace(/^84/, "0");
+  return digits.length >= 9 ? digits.slice(-9) : "";
+}
+
+export interface QuoteDedupeIdentity {
+  customerId: string;
+  pageId: string;
+  recipientPsid?: string | null;
+  phone?: string | null;
+}
+
+/**
+ * Keys that identify "the same person" across conversations/pages.
+ * PSIDs are page-scoped, so the PSID key includes the page; the phone
+ * key catches the same person appearing as two customer records (or on
+ * two Pages) so they are not messaged twice in one campaign.
+ */
+export function quoteDedupeKeys(identity: QuoteDedupeIdentity): string[] {
+  const keys = [`customer:${identity.customerId}`];
+  if (identity.recipientPsid) {
+    keys.push(`psid:${identity.pageId}:${identity.recipientPsid}`);
+  }
+  const phone = quotePhoneKey(identity.phone);
+  if (phone) keys.push(`phone:${phone}`);
+  return keys;
+}
+
+/**
+ * Mark later duplicates in an already priority-sorted candidate list.
+ * The first (best) row per person stays; duplicates become EXCLUDED.
+ * Returns the number of distinct people kept.
+ */
+export function markDuplicateQuoteCandidates<
+  T extends QuoteDedupeIdentity & { status: QuoteCandidateStatus; eligibleNow: boolean; reason: string }
+>(candidates: T[]): number {
+  const seen = new Set<string>();
+  let kept = 0;
+  for (const candidate of candidates) {
+    const keys = quoteDedupeKeys(candidate);
+    if (keys.some((key) => seen.has(key))) {
+      candidate.status = "EXCLUDED";
+      candidate.eligibleNow = false;
+      candidate.reason = "Cùng khách đã có một hội thoại khác trong danh sách";
+    } else {
+      keys.forEach((key) => seen.add(key));
+      kept += 1;
+    }
+  }
+  return kept;
+}
+
+/**
+ * A campaign recipient stores a PSID snapshot. Sending must use that
+ * exact PSID only while it is still the customer's current PSID; if
+ * the record was re-linked to someone else, skip instead of messaging
+ * the wrong person.
+ */
+export function psidSnapshotStillCurrent(
+  snapshotPsid: string | null | undefined,
+  currentPsid: string | null | undefined
+): boolean {
+  return Boolean(snapshotPsid) && snapshotPsid === currentPsid;
+}
+
+export interface QuotePage<T> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
+export function paginateQuoteCandidates<T>(
+  items: T[],
+  limit?: number,
+  offset?: number
+): QuotePage<T> {
+  const safeLimit = Number.isFinite(limit) && (limit as number) > 0
+    ? Math.min(1000, Math.floor(limit as number))
+    : items.length;
+  const safeOffset = Number.isFinite(offset) && (offset as number) > 0
+    ? Math.floor(offset as number)
+    : 0;
+  const page = items.slice(safeOffset, safeOffset + safeLimit);
+  return {
+    items: page,
+    total: items.length,
+    limit: safeLimit,
+    offset: safeOffset,
+    hasMore: safeOffset + page.length < items.length,
+  };
 }

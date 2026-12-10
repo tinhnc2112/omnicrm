@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   DollarSign,
   ShoppingBag,
-  TrendingUp,
   TrendingDown,
   MessageSquare,
   Boxes,
@@ -14,6 +13,11 @@ import {
 import { useCrmStore } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
 import { CustomerAvatar } from "@/components/conversations/CustomerAvatar";
+import {
+  dashboardMetrics,
+  orderStatusLabel,
+  orderStatusTone,
+} from "@/lib/reportMetrics";
 
 export default function DashboardPage() {
   const { orders, products, conversations, channels, fetchOrders } = useCrmStore(
@@ -22,51 +26,36 @@ export default function DashboardPage() {
   // Dashboard can tong hop toan bo don: tu tai, bootstrap khong tai nua.
   useEffect(() => { void fetchOrders(); }, [fetchOrders]);
 
-  const totalRevenue = orders.reduce(
-    (sum, o) => sum + (o.totalAmount ?? o.codAmount ?? 0),
-    0
-  );
-  const deliveredOrders = orders.filter((o) => o.status === "DELIVERED").length;
-  const returnedOrders = orders.filter((o) => o.status === "RETURNED").length;
-  const shippingOrders = orders.filter((o) => o.status === "SHIPPED").length;
-  const newOrders = orders.filter((o) => o.status === "NEW").length;
-
+  // Doanh thu ghi nhận chỉ gồm đơn đã giao/đã thanh toán; đơn hủy/hoàn/
+  // đang xử lý không tính vào doanh thu (xem reportMetrics).
+  const metrics = dashboardMetrics(orders);
+  const totalRevenue = metrics.recognisedRevenue;
+  const deliveredOrders = metrics.deliveredOrders;
+  const returnedOrders = metrics.returnedOrders;
+  const shippingOrders = metrics.shippingOrders;
   const returnRate =
-    orders.length > 0 ? ((returnedOrders / orders.length) * 100).toFixed(1) : "0.0";
+    metrics.returnRate === null ? "—" : metrics.returnRate.toFixed(1);
   const successRate =
-    orders.length > 0 ? (((deliveredOrders) / orders.length) * 100).toFixed(1) : "100.0";
+    metrics.successRate === null ? "—" : metrics.successRate.toFixed(1);
 
   const renderStatusBadge = (status: string) => {
-    switch (status) {
-      case "DELIVERED":
-        return (
-          <span className="flex items-center gap-1.5 whitespace-nowrap font-medium text-[#424245]">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-            <span>Thành công</span>
-          </span>
-        );
-      case "SHIPPED":
-        return (
-          <span className="flex items-center gap-1.5 whitespace-nowrap font-medium text-[#424245]">
-            <span className="w-2 h-2 rounded-full bg-[#0071E3] shrink-0" />
-            <span>Đang giao</span>
-          </span>
-        );
-      case "RETURNED":
-        return (
-          <span className="flex items-center gap-1.5 whitespace-nowrap font-medium text-[#424245]">
-            <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-            <span>Hoàn hàng</span>
-          </span>
-        );
-      default:
-        return (
-          <span className="flex items-center gap-1.5 whitespace-nowrap font-medium text-[#424245]">
-            <span className="w-2 h-2 rounded-full bg-[#0071E3] shrink-0" />
-            <span>Đang xử lý</span>
-          </span>
-        );
-    }
+    const tone = orderStatusTone(status);
+    const dot =
+      tone === "success"
+        ? "bg-emerald-500"
+        : tone === "shipping"
+          ? "bg-[#0071E3]"
+          : tone === "returned"
+            ? "bg-amber-500"
+            : tone === "cancelled"
+              ? "bg-rose-500"
+              : "bg-[#86868B]";
+    return (
+      <span className="flex items-center gap-1.5 whitespace-nowrap font-medium text-[#424245]">
+        <span className={`w-2 h-2 rounded-full ${dot} shrink-0`} />
+        <span>{orderStatusLabel(status)}</span>
+      </span>
+    );
   };
 
   return (
@@ -104,7 +93,7 @@ export default function DashboardPage() {
         {/* Doanh thu */}
         <div className="bg-white p-4 rounded-[18px] border border-[#D2D2D7]/90 shadow-none space-y-2 hover:border-slate-300 transition-colors">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#6E6E73]">Tổng doanh thu bán hàng</span>
+            <span className="text-xs font-medium text-[#6E6E73]">Doanh thu đã giao / đã thanh toán</span>
             <div className="w-8 h-8 rounded-lg bg-[#F5F5F7] text-[#424245] flex items-center justify-center">
               <DollarSign className="w-4 h-4" />
             </div>
@@ -113,10 +102,12 @@ export default function DashboardPage() {
             {totalRevenue.toLocaleString("vi-VN")}₫
           </p>
           <div className="flex items-center space-x-1.5 text-xs text-[#6E6E73]">
-            <span className="inline-flex items-center text-emerald-600 font-medium">
-              <TrendingUp className="w-3 h-3 mr-0.5" /> +100%
+            <span>
+              từ {metrics.revenueOrderCount} đơn đã giao/đã thanh toán
+              {metrics.pipelineValue > 0
+                ? ` · ${metrics.pipelineValue.toLocaleString("vi-VN")}₫ đang xử lý chưa tính`
+                : ""}
             </span>
-            <span>từ {orders.length} đơn phát sinh</span>
           </div>
         </div>
 
@@ -147,12 +138,12 @@ export default function DashboardPage() {
             </div>
           </div>
           <p className="text-2xl font-medium text-[#1D1D1F] tracking-tight tabular-nums">
-            {returnRate}%
+            {returnRate}{returnRate === "—" ? "" : "%"}
           </p>
           <div className="flex items-center space-x-1.5 text-xs text-[#6E6E73]">
             <span className="text-rose-600 font-medium">{returnedOrders} đơn hoàn</span>
             <span>•</span>
-            <span>Tỷ lệ thành công: {successRate}%</span>
+            <span>Tỷ lệ thành công (đơn đã chốt): {successRate}{successRate === "—" ? "" : "%"}</span>
           </div>
         </div>
 

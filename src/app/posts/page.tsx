@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { safeFacebookUrl } from "@/lib/facebookUrlHelper";
+import { csvCell } from "@/lib/csvExport";
 import { useShallow } from "zustand/react/shallow";
 
 interface FbPost {
@@ -160,11 +161,6 @@ function downloadFile(filename: string, content: string, mime = "text/csv;charse
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
-}
-
-function csvCell(v: unknown) {
-  const s = String(v ?? "");
-  return '"' + s.replace(/"/g, '""') + '"';
 }
 
 const DATE_PRESETS: { value: string; label: string }[] = [

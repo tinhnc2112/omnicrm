@@ -16,7 +16,7 @@ function phoneKey(raw?: string | null): string {
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const customerId = (searchParams.get("customerId") || "").trim();
+    const customerId = (searchParams.get("customerId") || "").trim().slice(0, 200);
     const phone = phoneKey(searchParams.get("phone"));
     if (!customerId && !phone) {
       return NextResponse.json(
@@ -113,9 +113,10 @@ export async function GET(req: NextRequest) {
       candidates,
       conversationIds: conversations.map((c: any) => c.id),
     });
-  } catch (error: any) {
+  } catch (error) {
+    console.error("Lỗi tải địa chỉ khách đã gửi:", error);
     return NextResponse.json(
-      { success: false, error: error.message || "Không tải được địa chỉ khách đã gửi" },
+      { success: false, error: "Không tải được địa chỉ khách đã gửi" },
       { status: 500 }
     );
   }

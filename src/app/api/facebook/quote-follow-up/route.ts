@@ -5,8 +5,10 @@ import {
   getQuoteFollowUpPreview,
   listQuoteFollowUpCampaigns,
   publicQuoteCandidate,
+  QuoteFollowUpUserError,
   type QuoteFollowUpFilters,
 } from "@/lib/quoteFollowUp";
+import type { QuoteCandidateStatus } from "@/lib/quoteFollowUpLogic";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,15 +19,42 @@ function parseDate(value: string | null): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+const CANDIDATE_STATUSES = new Set(["ELIGIBLE_24H", "OUTSIDE_24H", "COOLDOWN", "EXCLUDED"]);
+
 function filtersFromSearch(req: NextRequest): QuoteFollowUpFilters {
+  const params = req.nextUrl.searchParams;
+  const status = params.get("status") || "";
+  const limit = Number(params.get("limit"));
+  const offset = Number(params.get("offset"));
   return {
-    pageId: req.nextUrl.searchParams.get("pageId") || undefined,
-    from: parseDate(req.nextUrl.searchParams.get("from")),
-    to: parseDate(req.nextUrl.searchParams.get("to")),
+    pageId: params.get("pageId") || undefined,
+    from: parseDate(params.get("from")),
+    to: parseDate(params.get("to")),
+    // Clamped again in paginateQuoteCandidates.
+    limit: Number.isFinite(limit) && limit > 0 ? Math.min(1000, Math.floor(limit)) : 200,
+    offset: Number.isFinite(offset) && offset > 0 ? Math.floor(offset) : 0,
+    status: CANDIDATE_STATUSES.has(status)
+      ? (status as QuoteCandidateStatus)
+      : undefined,
+    query: (params.get("q") || "").slice(0, 100) || undefined,
   };
 }
 
+function hasInvalidDate(req: NextRequest): boolean {
+  for (const key of ["from", "to"]) {
+    const value = req.nextUrl.searchParams.get(key);
+    if (value && Number.isNaN(new Date(value).getTime())) return true;
+  }
+  return false;
+}
+
 export async function GET(req: NextRequest) {
+  if (hasInvalidDate(req)) {
+    return NextResponse.json(
+      { success: false, error: "Khoảng thời gian không hợp lệ." },
+      { status: 400 }
+    );
+  }
   try {
     const [preview, campaigns] = await Promise.all([
       getQuoteFollowUpPreview(filtersFromSearch(req)),
@@ -70,12 +99,13 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ success: true, campaign });
   } catch (error) {
+    if (error instanceof QuoteFollowUpUserError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
+    console.error("Lỗi tạo chiến dịch chăm sóc báo giá:", error);
     return NextResponse.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : "Không tạo được chiến dịch.",
-      },
-      { status: 400 }
+      { success: false, error: "Không tạo được chiến dịch." },
+      { status: 500 }
     );
   }
 }

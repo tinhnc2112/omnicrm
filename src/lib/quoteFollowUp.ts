@@ -13,14 +13,25 @@ import {
   isDeliveredOrderStatus,
   isOpenOrderStatus,
   isPurchaseOrderStatus,
+  markDuplicateQuoteCandidates,
+  paginateQuoteCandidates,
+  psidSnapshotStillCurrent,
   QUOTE_FOLLOW_UP_COOLDOWN_DAYS,
   type QuoteCandidateStatus,
 } from "./quoteFollowUpLogic";
+
+/** Error whose message is safe to show to the operator. */
+export class QuoteFollowUpUserError extends Error {}
 
 export interface QuoteFollowUpFilters {
   pageId?: string;
   from?: Date | null;
   to?: Date | null;
+  /** Candidate page (server-side slice); omit for the full list. */
+  limit?: number;
+  offset?: number;
+  status?: QuoteCandidateStatus;
+  query?: string;
 }
 
 export interface QuoteFollowUpCandidate {
@@ -39,6 +50,7 @@ export interface QuoteFollowUpCandidate {
   cooldownUntil: string | null;
   // Server-only; stripped before API responses.
   recipientPsid?: string;
+  phone?: string | null;
 }
 
 const MAX_AGENT_MESSAGES_SCANNED = 50000;
@@ -78,6 +90,7 @@ export async function getQuoteFollowUpPreview(
       },
       excludedReasonCounts: {} as Record<string, number>,
       candidates: [] as QuoteFollowUpCandidate[],
+      pagination: { total: 0, limit: 0, offset: 0, hasMore: false },
     };
   }
 
@@ -133,6 +146,7 @@ export async function getQuoteFollowUpPreview(
       },
       excludedReasonCounts: {} as Record<string, number>,
       candidates: [] as QuoteFollowUpCandidate[],
+      pagination: { total: 0, limit: 0, offset: 0, hasMore: false },
     };
   }
 
@@ -146,6 +160,7 @@ export async function getQuoteFollowUpPreview(
         select: {
           id: true,
           name: true,
+          phone: true,
           fbUserPsid: true,
           isBlacklisted: true,
         },
@@ -165,9 +180,11 @@ export async function getQuoteFollowUpPreview(
       },
       _max: { createdAt: true },
     }),
-    prisma.order.findMany({
+    // Aggregated per customer+status: bounded rows, no full order load.
+    prisma.order.groupBy({
+      by: ["customerId", "status"],
       where: { customerId: { in: customerIds } },
-      select: { customerId: true, status: true, createdAt: true },
+      _max: { createdAt: true },
     }),
     prisma.messageCampaignRecipient.findMany({
       where: {
@@ -190,10 +207,13 @@ export async function getQuoteFollowUpPreview(
   const lastCustomerByConversation = new Map(
     lastCustomerRows.map((row) => [row.conversationId, row._max.createdAt])
   );
-  const ordersByCustomer = new Map<string, typeof orders>();
+  const ordersByCustomer = new Map<
+    string,
+    Array<{ status: string; latestAt: Date | null }>
+  >();
   for (const order of orders) {
     const list = ordersByCustomer.get(order.customerId) || [];
-    list.push(order);
+    list.push({ status: order.status, latestAt: order._max.createdAt });
     ordersByCustomer.set(order.customerId, list);
   }
   const activeCampaignCustomers = new Set<string>();
@@ -221,7 +241,10 @@ export async function getQuoteFollowUpPreview(
         hasOpenOrder: customerOrders.some((o) => isOpenOrderStatus(o.status)),
         hasDeliveredOrder: customerOrders.some((o) => isDeliveredOrderStatus(o.status)),
         hasPurchaseAfterQuote: customerOrders.some(
-          (o) => o.createdAt > quote.quoteAt && isPurchaseOrderStatus(o.status)
+          (o) =>
+            o.latestAt !== null &&
+            o.latestAt > quote.quoteAt &&
+            isPurchaseOrderStatus(o.status)
         ),
         lastCustomerAt,
         lastCampaignSentAt,
@@ -252,6 +275,7 @@ export async function getQuoteFollowUpPreview(
             ).toISOString()
           : null,
       recipientPsid: conversation.customer.fbUserPsid || undefined,
+      phone: conversation.customer.phone,
     };
   });
 
@@ -268,16 +292,7 @@ export async function getQuoteFollowUpPreview(
       priority[a.status] - priority[b.status] ||
       new Date(b.quoteAt).getTime() - new Date(a.quoteAt).getTime()
   );
-  const seenCustomers = new Set<string>();
-  for (const candidate of candidates) {
-    if (seenCustomers.has(candidate.customerId)) {
-      candidate.status = "EXCLUDED";
-      candidate.eligibleNow = false;
-      candidate.reason = "Cùng khách đã có một hội thoại khác trong danh sách";
-    } else {
-      seenCustomers.add(candidate.customerId);
-    }
-  }
+  const distinctCustomers = markDuplicateQuoteCandidates(candidates);
   candidates.sort(
     (a, b) =>
       priority[a.status] - priority[b.status] ||
@@ -297,7 +312,7 @@ export async function getQuoteFollowUpPreview(
     pages: channels.map((c) => ({ pageId: c.externalId, pageName: c.name })),
     summary: {
       totalQuoteConversations: conversationIds.length,
-      totalCustomers: seenCustomers.size,
+      totalCustomers: distinctCustomers,
       eligible24h: candidates.filter((c) => c.status === "ELIGIBLE_24H").length,
       outside24h: candidates.filter((c) => c.status === "OUTSIDE_24H").length,
       cooldown: candidates.filter((c) => c.status === "COOLDOWN").length,
@@ -305,12 +320,37 @@ export async function getQuoteFollowUpPreview(
       scannedTruncated,
     },
     excludedReasonCounts,
-    candidates,
+    ...(() => {
+      const q = (filters.query || "").trim().toLowerCase();
+      const filtered = candidates.filter((candidate) => {
+        if (filters.status && candidate.status !== filters.status) return false;
+        if (!q) return true;
+        return (
+          candidate.customerName.toLowerCase().includes(q) ||
+          candidate.pageName.toLowerCase().includes(q) ||
+          candidate.reason.toLowerCase().includes(q)
+        );
+      });
+      const page = paginateQuoteCandidates(filtered, filters.limit, filters.offset);
+      return {
+        candidates: page.items,
+        pagination: {
+          total: page.total,
+          limit: page.limit,
+          offset: page.offset,
+          hasMore: page.hasMore,
+        },
+      };
+    })(),
   };
 }
 
 export function publicQuoteCandidate(candidate: QuoteFollowUpCandidate) {
-  const { recipientPsid: _recipientPsid, ...publicCandidate } = candidate;
+  const {
+    recipientPsid: _recipientPsid,
+    phone: _phone,
+    ...publicCandidate
+  } = candidate;
   return publicCandidate;
 }
 
@@ -324,12 +364,12 @@ export async function createQuoteFollowUpCampaign(opts: {
 }) {
   const message = opts.message.trim();
   if (!message || message.length > 1000) {
-    throw new Error("Nội dung tin nhắn phải từ 1 đến 1.000 ký tự.");
+    throw new QuoteFollowUpUserError("Nội dung tin nhắn phải từ 1 đến 1.000 ký tự.");
   }
   const selectedIds = [...new Set(opts.conversationIds)].slice(0, MAX_CAMPAIGN_RECIPIENTS);
-  if (selectedIds.length === 0) throw new Error("Chưa chọn khách nào.");
+  if (selectedIds.length === 0) throw new QuoteFollowUpUserError("Chưa chọn khách nào.");
   if (opts.conversationIds.length > MAX_CAMPAIGN_RECIPIENTS) {
-    throw new Error(`Mỗi chiến dịch tối đa ${MAX_CAMPAIGN_RECIPIENTS} khách.`);
+    throw new QuoteFollowUpUserError(`Mỗi chiến dịch tối đa ${MAX_CAMPAIGN_RECIPIENTS} khách.`);
   }
 
   const preview = await getQuoteFollowUpPreview(opts.filters);
@@ -342,18 +382,21 @@ export async function createQuoteFollowUpCampaign(opts: {
       (opts.cooldownOverride && candidate.status === "COOLDOWN")
   );
   if (sendable.length !== selectedIds.length) {
-    throw new Error(
+    throw new QuoteFollowUpUserError(
       "Danh sách đã thay đổi hoặc có khách không còn đủ điều kiện. Hãy tải lại danh sách trước khi gửi."
     );
   }
   if (opts.confirmRecipientCount !== sendable.length) {
-    throw new Error(
+    throw new QuoteFollowUpUserError(
       `Số người nhận xác nhận không khớp. Hiện có ${sendable.length} khách đủ điều kiện trong lựa chọn.`
     );
   }
 
   const prisma = getPrisma();
   const campaign = await prisma.$transaction(async (tx) => {
+    // Serialise campaign creation: without this, two concurrent creates
+    // can both pass the "already queued" check and double-message.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('omnicrm-quote-follow-up-create'))`;
     const active = await tx.messageCampaignRecipient.findFirst({
       where: {
         customerId: { in: sendable.map((c) => c.customerId) },
@@ -362,7 +405,9 @@ export async function createQuoteFollowUpCampaign(opts: {
       select: { id: true },
     });
     if (active) {
-      throw new Error("Một khách trong lựa chọn đang nằm trong hàng đợi chiến dịch khác.");
+      throw new QuoteFollowUpUserError(
+        "Một khách trong lựa chọn đang nằm trong hàng đợi chiến dịch khác."
+      );
     }
     const created = await tx.messageCampaign.create({
       data: {
@@ -378,7 +423,7 @@ export async function createQuoteFollowUpCampaign(opts: {
         },
       },
     });
-    await tx.messageCampaignRecipient.createMany({
+    const inserted = await tx.messageCampaignRecipient.createMany({
       data: sendable.map((candidate) => ({
         campaignId: created.id,
         conversationId: candidate.conversationId,
@@ -394,6 +439,11 @@ export async function createQuoteFollowUpCampaign(opts: {
       })),
       skipDuplicates: true,
     });
+    if (inserted.count !== sendable.length) {
+      throw new QuoteFollowUpUserError(
+        "Danh sách người nhận đã thay đổi. Hãy tải lại danh sách trước khi gửi."
+      );
+    }
     return created;
   });
   return campaign;
@@ -472,6 +522,7 @@ async function recheckRecipient(recipient: {
   campaignId: string;
   conversationId: string;
   customerId: string;
+  recipientPsid: string;
   quoteAt: Date;
 }, cooldownOverride: boolean): Promise<string | null> {
   const prisma = getPrisma();
@@ -483,9 +534,10 @@ async function recheckRecipient(recipient: {
         customer: { select: { fbUserPsid: true, isBlacklisted: true } },
       },
     }),
-    prisma.order.findMany({
+    prisma.order.groupBy({
+      by: ["status"],
       where: { customerId: recipient.customerId },
-      select: { status: true, createdAt: true },
+      _max: { createdAt: true },
     }),
     prisma.message.findFirst({
       where: { conversationId: recipient.conversationId, senderType: "CUSTOMER" },
@@ -520,8 +572,18 @@ async function recheckRecipient(recipient: {
     }),
   ]);
   if (!conversation?.customer.fbUserPsid) return "Không còn PSID Messenger để gửi";
+  if (!psidSnapshotStillCurrent(recipient.recipientPsid, conversation.customer.fbUserPsid)) {
+    return "PSID của khách đã thay đổi sau khi tạo chiến dịch; bỏ qua để tránh gửi nhầm người";
+  }
   if (conversation.customer.isBlacklisted) return "Khách đang bị chặn/đánh dấu xấu";
-  if (orders.some((o) => o.createdAt > recipient.quoteAt && isPurchaseOrderStatus(o.status))) {
+  if (
+    orders.some(
+      (o) =>
+        o._max.createdAt !== null &&
+        o._max.createdAt > recipient.quoteAt &&
+        isPurchaseOrderStatus(o.status)
+    )
+  ) {
     return "Đã có đơn mua sau lần báo giá gần nhất";
   }
   if (orders.some((o) => isOpenOrderStatus(o.status))) return "Đang có đơn mở";
@@ -543,7 +605,7 @@ async function recheckRecipient(recipient: {
 export async function processQuoteFollowUpCampaign(campaignId: string, batchSize = 5) {
   const prisma = getPrisma();
   const campaign = await prisma.messageCampaign.findUnique({ where: { id: campaignId } });
-  if (!campaign) throw new Error("Không tìm thấy chiến dịch.");
+  if (!campaign) throw new QuoteFollowUpUserError("Không tìm thấy chiến dịch.");
   if (campaign.stopRequestedAt) return refreshCampaignCounts(campaignId);
 
   // A process that died after claiming a recipient may or may not have
@@ -584,6 +646,23 @@ export async function processQuoteFollowUpCampaign(campaignId: string, batchSize
     });
     if (claimed.count === 0) continue;
 
+    // Stop may have landed after the claim; honour it before sending.
+    const stopCheck = await prisma.messageCampaign.findUnique({
+      where: { id: campaignId },
+      select: { stopRequestedAt: true },
+    });
+    if (stopCheck?.stopRequestedAt) {
+      await prisma.messageCampaignRecipient.update({
+        where: { id: recipient.id },
+        data: {
+          status: "STOPPED",
+          errorCode: "STOPPED_BY_USER",
+          errorMessage: "Đã dừng trước khi gửi.",
+        },
+      });
+      break;
+    }
+
     const skipReason = await recheckRecipient(recipient, campaign.cooldownOverride);
     if (skipReason) {
       await prisma.messageCampaignRecipient.update({
@@ -594,7 +673,10 @@ export async function processQuoteFollowUpCampaign(campaignId: string, batchSize
     }
 
     const page = (config.connectedPages || []).find((p) => p.pageId === recipient.pageId);
-    const token = page?.pageAccessToken || "";
+    const token =
+      page?.pageAccessToken ||
+      (config.pageId === recipient.pageId ? config.pageAccessToken : "") ||
+      "";
     if (!token || !recipient.recipientPsid) {
       await prisma.messageCampaignRecipient.update({
         where: { id: recipient.id },

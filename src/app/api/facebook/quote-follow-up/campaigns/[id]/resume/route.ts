@@ -13,12 +13,13 @@ export async function POST(
     const campaign = await resumeQuoteFollowUpCampaign(id);
     return NextResponse.json({ success: true, campaign });
   } catch (error) {
+    console.error("Lỗi chiến dịch chăm sóc báo giá:", error);
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : "Không tiếp tục được chiến dịch.",
+        error: "Không tiếp tục được chiến dịch.",
       },
-      { status: 400 }
+      { status: 500 }
     );
   }
 }

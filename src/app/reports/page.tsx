@@ -5,6 +5,11 @@ import { Scale, CheckCircle2, Clock3, Truck, Ban } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
 import type { Order } from "@/types";
+import {
+  isCodCollectable,
+  orderStatusLabel,
+  reconciliationSummary,
+} from "@/lib/reportMetrics";
 
 const formatVND = (n?: number) => `${(n ?? 0).toLocaleString("vi-VN")}đ`;
 
@@ -15,26 +20,10 @@ const formatDate = (iso?: string) => {
   return d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
 };
 
-// Chỉ đơn đã giao / đã thanh toán mới có tiền thu hộ để đối soát.
-// Đơn hủy / hoàn hàng không thu COD nên loại khỏi tổng cần đối soát.
-const COD_COLLECTABLE = new Set(["DELIVERED", "PAID"]);
+// Chỉ đơn COD đã giao / đã thanh toán mới có tiền thu hộ để đối soát
+// (isCodCollectable trong reportMetrics). Đơn hủy / hoàn / chuyển khoản
+// không nằm trong phạm vi đối soát COD.
 const COD_EXCLUDED = new Set(["CANCELLED", "RETURNED"]);
-
-const STATUS_LABEL: Record<string, string> = {
-  NEW: "Mới",
-  PENDING_STOCK: "Chờ nhập kho",
-  CONFIRMED: "Đã xác nhận",
-  PACKING: "Đang đóng gói",
-  WAITING_SHIPPER: "Chờ lấy hàng",
-  SHIPPED: "Đã gửi hàng",
-  DELIVERED: "Đã giao",
-  PAID: "Đã thanh toán",
-  RETURNING: "Đang hoàn",
-  EXCHANGING: "Đổi hàng",
-  PARTIAL_RETURN: "Hoàn một phần",
-  RETURNED: "Đã hoàn",
-  CANCELLED: "Đã hủy",
-};
 
 type RangeKey = "ALL" | "TODAY" | "7D" | "30D" | "MONTH";
 
@@ -75,8 +64,8 @@ export default function ReportsPage() {
     return orders
       .filter((o) => inRange(o.createdAt, range))
       .filter((o) => {
-        if (tab === "PENDING") return !o.reconciled && COD_COLLECTABLE.has(o.status);
-        if (tab === "DONE") return !!o.reconciled;
+        if (tab === "PENDING") return !o.reconciled && isCodCollectable(o);
+        if (tab === "DONE") return !!o.reconciled && isCodCollectable(o);
         return true;
       })
       .filter((o) => {
@@ -91,20 +80,9 @@ export default function ReportsPage() {
 
   const summary = useMemo(() => {
     const scoped = orders.filter((o) => inRange(o.createdAt, range));
-    const collectable = scoped.filter(
-      (o) => o.paymentMethod === "COD" && COD_COLLECTABLE.has(o.status)
-    );
-    const pending = collectable.filter((o) => !o.reconciled);
-    const done = collectable.filter((o) => o.reconciled);
-    const codPending = pending.reduce((s, o) => s + (o.codAmount ?? 0), 0);
-    const codDone = done.reduce((s, o) => s + (o.codAmount ?? 0), 0);
-    // Phí vận chuyển: ưu tiên phí ĐVVC đã ghi (carrierFee), chưa có thì lấy phí ship của đơn.
-    // SPX chưa gọi thật nên đây là phí đã ghi trong đơn, chưa phải số đối soát từ ĐVVC.
-    const shipFee = collectable.reduce(
-      (s, o) => s + (o.carrierFee ?? o.shippingFee ?? 0),
-      0
-    );
-    return { codPending, codDone, shipFee, pendingCount: pending.length, doneCount: done.length };
+    // Mọi thẻ dùng cùng phạm vi COD đã giao/đã thanh toán; phí ship của
+    // nhóm chờ đối soát tách riêng để chênh lệch không lệch phạm vi.
+    return reconciliationSummary(scoped);
   }, [orders, range]);
 
   const toggleReconciled = async (order: Order) => {
@@ -124,9 +102,7 @@ export default function ReportsPage() {
   };
 
   const markAllDelivered = async () => {
-    const targets = filtered.filter(
-      (o) => !o.reconciled && COD_COLLECTABLE.has(o.status) && o.paymentMethod === "COD"
-    );
+    const targets = filtered.filter((o) => !o.reconciled && isCodCollectable(o));
     if (targets.length === 0) return;
     setBulkBusy(true);
     try {
@@ -142,7 +118,7 @@ export default function ReportsPage() {
   };
 
   const pendingInView = filtered.filter(
-    (o) => !o.reconciled && COD_COLLECTABLE.has(o.status) && o.paymentMethod === "COD"
+    (o) => !o.reconciled && isCodCollectable(o)
   ).length;
 
   return (
@@ -151,7 +127,7 @@ export default function ReportsPage() {
         <div>
           <h1 className="text-[17px] font-medium text-[#1D1D1F] tracking-tight">Đối soát</h1>
           <p className="text-xs text-[#6E6E73] mt-0.5">
-            Đối chiếu tiền thu hộ (COD) và phí vận chuyển theo trạng thái đơn — tính trên đơn thật trong app
+            Đối chiếu tiền thu hộ (COD) và phí vận chuyển của đơn COD đã giao/đã thanh toán — khoảng thời gian lọc theo ngày tạo đơn
           </p>
         </div>
         <button
@@ -193,7 +169,7 @@ export default function ReportsPage() {
             <Truck className="w-4 h-4" /> Phí vận chuyển đã ghi
           </div>
           <div className="text-lg font-medium tabular-nums text-[#1D1D1F] mt-1">
-            {formatVND(summary.shipFee)}
+            {formatVND(summary.shipFeeTotal)}
           </div>
           <div className="text-xs text-[#6E6E73] mt-0.5">Đơn đã giao / đã thanh toán</div>
         </div>
@@ -202,9 +178,9 @@ export default function ReportsPage() {
             <Scale className="w-4 h-4" /> Chênh lệch cần kiểm tra
           </div>
           <div className="text-lg font-medium tabular-nums text-[#1D1D1F] mt-1">
-            {formatVND(summary.codPending - summary.shipFee)}
+            {formatVND(summary.expectedNetPending)}
           </div>
-          <div className="text-xs text-[#6E6E73] mt-0.5">COD chờ đối soát trừ phí ship đã ghi</div>
+          <div className="text-xs text-[#6E6E73] mt-0.5">COD chờ đối soát trừ phí ship của chính nhóm chờ</div>
         </div>
       </div>
 
@@ -272,7 +248,7 @@ export default function ReportsPage() {
               <tbody>
                 {filtered.map((o) => {
                   const excluded = COD_EXCLUDED.has(o.status);
-                  const collectable = COD_COLLECTABLE.has(o.status) && o.paymentMethod === "COD";
+                  const collectable = isCodCollectable(o);
                   return (
                     <tr key={o.id} className="border-b border-[#F5F5F7] last:border-0">
                       <td className="py-2.5 px-3">
@@ -284,7 +260,7 @@ export default function ReportsPage() {
                         <div className="text-xs text-[#6E6E73]">{o.customerPhone}</div>
                       </td>
                       <td className="py-2.5 px-3 text-[#424245]">
-                        {STATUS_LABEL[o.status] || o.status}
+                        {orderStatusLabel(o.status)}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums font-medium">
                         {o.paymentMethod !== "COD"

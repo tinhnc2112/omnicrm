@@ -73,6 +73,7 @@ interface PreviewData {
   };
   excludedReasonCounts: Record<string, number>;
   candidates: Candidate[];
+  pagination?: { total: number; limit: number; offset: number; hasMore: boolean };
   campaigns: Campaign[];
   metaNotice: string;
   criteria: string;
@@ -154,34 +155,59 @@ export default function QuoteFollowUpPage() {
     return params;
   }, [fromDate, pageId, preset, toDate]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const res = await fetch(`/api/facebook/quote-follow-up?${filterParams().toString()}`, {
-        cache: "no-store",
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) throw new Error(json.error || "Không tải được danh sách.");
-      setData(json);
-      setSelected((previous) => {
-        const available = new Set(
-          (json.candidates as Candidate[])
-            .filter((c) => c.status === "ELIGIBLE_24H" || c.status === "COOLDOWN")
-            .map((c) => c.conversationId)
-        );
-        return new Set([...previous].filter((id) => available.has(id)));
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Không tải được danh sách.");
-    } finally {
-      setLoading(false);
-    }
-  }, [filterParams]);
+  // Server-side paging/filtering: one page of 200 candidates at a time,
+  // status + search are applied by the API, not over a full download.
+  const load = useCallback(
+    async (append = false, offset = 0) => {
+      setLoading(true);
+      setError("");
+      try {
+        const params = filterParams();
+        params.set("limit", "200");
+        params.set("offset", String(offset));
+        if (statusFilter !== "ALL") params.set("status", statusFilter);
+        if (search.trim()) params.set("q", search.trim());
+        const res = await fetch(`/api/facebook/quote-follow-up?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.success) throw new Error(json.error || "Không tải được danh sách.");
+        setData((previous) => {
+          if (!append || !previous) return json;
+          const seen = new Set(previous.candidates.map((c) => c.conversationId));
+          return {
+            ...json,
+            candidates: [
+              ...previous.candidates,
+              ...(json.candidates as Candidate[]).filter(
+                (c) => !seen.has(c.conversationId)
+              ),
+            ],
+          };
+        });
+        if (!append) {
+          setSelected((previous) => {
+            const available = new Set(
+              (json.candidates as Candidate[])
+                .filter((c) => c.status === "ELIGIBLE_24H" || c.status === "COOLDOWN")
+                .map((c) => c.conversationId)
+            );
+            return new Set([...previous].filter((id) => available.has(id)));
+          });
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Không tải được danh sách.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [filterParams, statusFilter, search]
+  );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const timer = setTimeout(() => void load(), search ? 350 : 0);
+    return () => clearTimeout(timer);
+  }, [load, search]);
 
   useEffect(() => {
     setVisibleLimit(200);
@@ -540,6 +566,21 @@ export default function QuoteFollowUpPage() {
             </tbody>
           </table>
         </div>
+        {data?.pagination?.hasMore && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#6E6E73]">
+            <span>
+              Đã tải {data.candidates.length}/{data.pagination.total} khách khớp bộ lọc từ máy chủ.
+            </span>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void load(true, data.candidates.length)}
+              className="h-8 rounded-full border border-[#D2D2D7] px-3.5 text-[13px] font-medium text-[#1D1D1F] cursor-pointer hover:bg-[#F5F5F7] disabled:opacity-50"
+            >
+              Tải thêm 200
+            </button>
+          </div>
+        )}
         {visibleCandidates.length > visibleLimit && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#6E6E73]">
             <span>Đang hiện {visibleLimit}/{visibleCandidates.length} khách khớp bộ lọc.</span>
