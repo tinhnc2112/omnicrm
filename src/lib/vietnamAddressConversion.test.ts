@@ -78,6 +78,33 @@ describe("convertLegacyAddress", () => {
     );
   });
 
+  it("Hoi Nghia / Tan Uyen / Binh Duong -> Binh Co / Ho Chi Minh", () => {
+    assert.deepEqual(
+      convertLegacyAddress({
+        province: "Bình Dương",
+        district: "Thành phố Tân Uyên",
+        ward: "Phường Hội Nghĩa",
+      }),
+      {
+        province: "Thành phố Hồ Chí Minh",
+        ward: "Phường Bình Cơ",
+        converted: true,
+      }
+    );
+    assert.deepEqual(
+      convertLegacyAddress({
+        province: "Thành phố Hồ Chí Minh",
+        district: "Thành phố Tân Uyên",
+        ward: "Phường Bình Cơ",
+      }),
+      {
+        province: "Thành phố Hồ Chí Minh",
+        ward: "Phường Bình Cơ",
+        converted: false,
+      }
+    );
+  });
+
   it("dia chi moi dung thi giu nguyen", () => {
     assert.deepEqual(
       convertLegacyAddress({ province: "Thành phố Cần Thơ", ward: "Xã Thạnh Hòa" }),

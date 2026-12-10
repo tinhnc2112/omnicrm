@@ -14,6 +14,15 @@ register(
         }
         return next(specifier, context);
       }
+      export async function load(url, context, next) {
+        if (url.endsWith(".json")) {
+          return next(url, {
+            ...context,
+            importAttributes: { type: "json" },
+          });
+        }
+        return next(url, context);
+      }
     `)
 );
 
@@ -21,7 +30,14 @@ const { fillSpxLabelTemplate, SPX_LABEL_TEMPLATE_DEFAULT } = await import(
   "../src/lib/spxLabelTemplate.ts"
 );
 const { buildSpxOrderPayload } = await import("../src/lib/spxClient.ts");
-const { buildWebCreatePayload } = await import("../src/lib/spxCookieClient.ts");
+const {
+  buildWebCreatePayload,
+  buildSpxDeliverFallbackPayload,
+  isUnsupportedCodDeliverAddressError,
+} = await import("../src/lib/spxCookieClient.ts");
+const { resolveCarrierAddress } = await import(
+  "../src/lib/orderShippingValidation.ts"
+);
 
 const labelAddress = "Thất Hùng, Kinh Môn, Hải Dương";
 const spxPickupSender = {
@@ -210,4 +226,55 @@ test("cookie payload keeps legacy recipient address and uses new ids only for ro
     assert.equal(payload.deliver_info.deliver_address_id, c.resolvedDeliver.addressId);
     assert.doesNotMatch(JSON.stringify(payload.deliver_info), c.forbidden);
   }
+});
+
+
+test("new Ho Chi Minh address ignores stale Tan Uyen district", () => {
+  assert.deepEqual(
+    resolveCarrierAddress({
+      province: "Thành phố Hồ Chí Minh",
+      district: "Thành phố Tân Uyên",
+      ward: "Phường Bình Cơ",
+      detailAddress: "Số 148/C, tổ 3, khu phố 1",
+    }),
+    {
+      state: "Thành phố Hồ Chí Minh",
+      city: "",
+      district: "Phường Bình Cơ",
+      detail: "Số 148/C, tổ 3, khu phố 1",
+    }
+  );
+});
+
+test("SPX 120023 fallback keeps legacy detail and changes routing fields only", () => {
+  const payload = {
+    deliver_info: {
+      deliver_state: "Bình Dương",
+      deliver_city: "Thành phố Tân Uyên",
+      deliver_district: "Phường Hội Nghĩa",
+      deliver_detail_address:
+        "Số 148/C, tổ 3, khu phố 1, Phường Hội Nghĩa, Thành phố Tân Uyên, Bình Dương",
+      deliver_address_version: 0,
+    },
+  };
+  const fallback = buildSpxDeliverFallbackPayload(payload, {
+    province: "Thành phố Hồ Chí Minh",
+    ward: "Phường Bình Cơ",
+    converted: true,
+  });
+  assert.equal(fallback.deliver_info.deliver_state, "Thành phố Hồ Chí Minh");
+  assert.equal(fallback.deliver_info.deliver_city, "Phường Bình Cơ");
+  assert.equal("deliver_district" in fallback.deliver_info, false);
+  assert.equal(
+    fallback.deliver_info.deliver_detail_address,
+    payload.deliver_info.deliver_detail_address
+  );
+  assert.equal(fallback.deliver_info.deliver_address_version, 2);
+  assert.equal(
+    isUnsupportedCodDeliverAddressError({
+      retcode: 120023,
+      message: "NotSupportCodDeliverAddressErrorCode",
+    }),
+    true
+  );
 });

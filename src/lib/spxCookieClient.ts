@@ -137,6 +137,15 @@ export class SpxCookieNotConfiguredError extends Error {
   }
 }
 
+export class SpxWebCheckError extends Error {
+  retcode: number;
+  constructor(retcode: number, message: string) {
+    super(message);
+    this.name = "SpxWebCheckError";
+    this.retcode = retcode;
+  }
+}
+
 const SPX_WEB_BASE = "https://spx.vn";
 const SPX_WEB_REFERER = "https://spx.vn/spx-admin";
 
@@ -536,7 +545,10 @@ export async function spxWebCheckOrder(cookie: string, payload: any): Promise<an
   const entry = list.find((e: any) => Number(e?.product_id) === SPX_WEB_PRODUCT_ID) || list[0];
   if (!entry) throw new Error("Portal SPX không trả về kết quả kiểm tra phí.");
   if (typeof entry.retcode === "number" && entry.retcode !== 0) {
-    throw new Error(entry.message || `Portal SPX từ chối kiểm tra phí (retcode ${entry.retcode}).`);
+    throw new SpxWebCheckError(
+      entry.retcode,
+      entry.message || `Portal SPX từ chối kiểm tra phí (retcode ${entry.retcode}).`
+    );
   }
   return entry;
 }
@@ -819,6 +831,45 @@ function originalDisplayAddress(input: {
   };
 }
 
+function displayAddressForConverted(
+  input: { state: string; city: string; district?: string; detail: string },
+  converted: { province: string; ward: string; converted: boolean } | null
+): SpxDisplayAddress {
+  // Địa chỉ đã theo địa giới mới: city là phường/xã mới, không giữ huyện
+  // cũ còn sót (vd Hồ Chí Minh + Tân Uyên + Bình Cơ) trong payload.
+  if (converted && !converted.converted) {
+    return {
+      state: converted.province,
+      city: converted.ward,
+      detailAddress: joinDetail([input.detail, converted.ward, converted.province]),
+      addressVersion: 2,
+    };
+  }
+  return originalDisplayAddress(input);
+}
+
+export function buildSpxDeliverFallbackPayload(
+  payload: any,
+  converted: { province: string; ward: string; converted: boolean }
+): any {
+  const out = JSON.parse(JSON.stringify(payload));
+  out.deliver_info.deliver_state = converted.province;
+  out.deliver_info.deliver_city = converted.ward;
+  delete out.deliver_info.deliver_district;
+  out.deliver_info.deliver_address_version = 2;
+  // Giữ nguyên deliver_detail_address địa chỉ cũ; chỉ đổi trường tỉnh/xã
+  // định tuyến khi SPX từ chối trường địa chỉ cũ ở batch_check_order.
+  return out;
+}
+
+export function isUnsupportedCodDeliverAddressError(error: unknown): boolean {
+  const e = error as any;
+  return (
+    e?.retcode === 120023 ||
+    /NotSupportCodDeliverAddressErrorCode/i.test(String(e?.message || ""))
+  );
+}
+
 export function buildWebCreatePayload(
   input: SpxCreateInput,
   sender: SpxSenderInfo,
@@ -957,7 +1008,7 @@ async function resolveAndBuildPayload(
   input: SpxCreateInput,
   sender: SpxSenderInfo,
   pickupTime?: number
-): Promise<any> {
+): Promise<{ payload: any; fallbackPayload?: any }> {
   // Địa giới mới tương đương chỉ dùng nội bộ để hỏi fuzzy/lấy mã định
   // tuyến đúng ngữ cảnh tỉnh + huyện + xã cũ. Payload hiển thị vẫn giữ
   // nguyên địa chỉ cũ; fuzzy gửi thẳng địa chỉ cũ có thể chọn xã trùng tên
@@ -993,18 +1044,24 @@ async function resolveAndBuildPayload(
   ]
     .filter(Boolean)
     .join(", ");
-  const senderDisplay = originalDisplayAddress({
-    state: sender.state,
-    city: sender.city,
-    district: sender.district,
-    detail: sender.detailAddress,
-  });
-  const deliverDisplay = originalDisplayAddress({
-    state: input.deliverState,
-    city: input.deliverCity,
-    district: input.deliverDistrict,
-    detail: input.deliverDetail,
-  });
+  const senderDisplay = displayAddressForConverted(
+    {
+      state: sender.state,
+      city: sender.city,
+      district: sender.district,
+      detail: sender.detailAddress,
+    },
+    senderConverted
+  );
+  const deliverDisplay = displayAddressForConverted(
+    {
+      state: input.deliverState,
+      city: input.deliverCity,
+      district: input.deliverDistrict,
+      detail: input.deliverDetail,
+    },
+    deliverConverted
+  );
   const [senderResolved, deliverResolved] = await Promise.all([
     spxWebResolveAddress(
       cookie,
@@ -1025,10 +1082,20 @@ async function resolveAndBuildPayload(
       deliverDisplay
     ),
   ]);
-  return buildWebCreatePayload(input, sender, pickupTime, {
+  const payload = buildWebCreatePayload(input, sender, pickupTime, {
     sender: senderResolved,
     deliver: deliverResolved,
   });
+  return {
+    payload,
+    // Một số địa chỉ cũ (vd Hội Nghĩa/Tân Uyên/Bình Dương) bị SPX
+    // batch_check trả 120023 NotSupportCodDeliverAddressErrorCode dù
+    // location/address_id đã đúng tuyến Bình Cơ/Hồ Chí Minh. Chỉ khi gặp
+    // đúng lỗi này mới thử lại với trường tỉnh/xã mới, detail vẫn giữ cũ.
+    fallbackPayload: deliverConverted.converted
+      ? buildSpxDeliverFallbackPayload(payload, deliverConverted)
+      : undefined,
+  };
 }
 
 // Kiểm tra + lấy khối phí CÓ ÁP MÃ GIẢM (nếu có mã khả dụng cho đơn này).
@@ -1037,49 +1104,70 @@ async function resolveAndBuildPayload(
 // phí vẫn trả về, không throw vì mã giảm.
 async function checkOrderWithVoucher(
   cookie: string,
-  payload: any
-): Promise<{ fee: any; voucher: SpxVoucher | null }> {
-  let voucher: SpxVoucher | null = null;
-  try {
-    const list = await spxWebListAvailableVouchers(cookie, buildVoucherOrderInfo(payload));
-    voucher = pickBestSpxVoucher(list);
-  } catch {
-    voucher = null;
-  }
-  const withVoucher = voucher
-    ? { ...payload, voucher_code: voucher.voucherCode, account_voucher_id: voucher.accountVoucherId }
-    : payload;
-  let fee: any;
-  try {
-    fee = await spxWebCheckOrder(cookie, withVoucher);
-  } catch (e) {
-    if (voucher && isVoucherError(e)) {
-      console.warn("[SPX voucher] check có mã lỗi, thử lại không mã:", (e as any)?.message || e);
-      voucher = null;
-      fee = await spxWebCheckOrder(cookie, payload);
-    } else {
-      throw e;
-    }
-  }
-  // Check echo mã nhưng không trừ tiền → coi như không có mã.
-  if (voucher && !feeHasVoucherDiscount(fee)) {
-    console.warn("[SPX voucher] check không trừ tiền dù đã gửi mã, bỏ mã khỏi payload tạo.");
-    voucher = null;
-  }
-  // Check có trừ tiền thì lấy thêm voucher_instance_id (create bắt buộc
-  // gửi kèm, thiếu là SPX báo "voucher info invalid"). Lấy không được
-  // thì bỏ mã, check lại không mã để có khối phí sạch.
-  if (voucher) {
+  payload: any,
+  fallbackPayload?: any
+): Promise<{ fee: any; voucher: SpxVoucher | null; payload: any }> {
+  const attempt = async (
+    currentPayload: any
+  ): Promise<{ fee: any; voucher: SpxVoucher | null; payload: any }> => {
+    let voucher: SpxVoucher | null = null;
     try {
-      const orderInfo = buildVoucherOrderInfo(payload);
-      voucher.instanceId = await spxWebCheckVoucher(cookie, voucher, orderInfo);
-    } catch (e) {
-      console.warn("[SPX voucher] check_voucher lỗi, bỏ mã:", (e as any)?.message || e);
+      const list = await spxWebListAvailableVouchers(
+        cookie,
+        buildVoucherOrderInfo(currentPayload)
+      );
+      voucher = pickBestSpxVoucher(list);
+    } catch {
       voucher = null;
-      fee = await spxWebCheckOrder(cookie, payload);
     }
+    const withVoucher = voucher
+      ? {
+          ...currentPayload,
+          voucher_code: voucher.voucherCode,
+          account_voucher_id: voucher.accountVoucherId,
+        }
+      : currentPayload;
+    let fee: any;
+    try {
+      fee = await spxWebCheckOrder(cookie, withVoucher);
+    } catch (e) {
+      if (voucher && isVoucherError(e)) {
+        console.warn("[SPX voucher] check có mã lỗi, thử lại không mã:", (e as any)?.message || e);
+        voucher = null;
+        fee = await spxWebCheckOrder(cookie, currentPayload);
+      } else {
+        throw e;
+      }
+    }
+    if (voucher && !feeHasVoucherDiscount(fee)) {
+      console.warn("[SPX voucher] check không trừ tiền dù đã gửi mã, bỏ mã khỏi payload tạo.");
+      voucher = null;
+    }
+    if (voucher) {
+      try {
+        const orderInfo = buildVoucherOrderInfo(currentPayload);
+        voucher.instanceId = await spxWebCheckVoucher(cookie, voucher, orderInfo);
+      } catch (e) {
+        if (isUnsupportedCodDeliverAddressError(e)) throw e;
+        console.warn("[SPX voucher] check_voucher lỗi, bỏ mã:", (e as any)?.message || e);
+        voucher = null;
+        fee = await spxWebCheckOrder(cookie, currentPayload);
+      }
+    }
+    return { fee, voucher, payload: currentPayload };
+  };
+
+  try {
+    return await attempt(payload);
+  } catch (e) {
+    if (fallbackPayload && isUnsupportedCodDeliverAddressError(e)) {
+      console.warn(
+        "[SPX] Địa chỉ cũ bị từ chối ở batch_check (120023), thử lại với trường tỉnh/xã mới và giữ chi tiết cũ."
+      );
+      return attempt(fallbackPayload);
+    }
+    throw e;
   }
-  return { fee, voucher };
 }
 
 // Ước tính phí cho 1 đơn (nút "Phí SPX ước tính" trong modal chi tiết đơn).
@@ -1092,8 +1180,12 @@ export async function spxCookieCheckFee(
   const cfg = getSpxCookieConfig();
   if (!cfg) throw new SpxCookieNotConfiguredError();
   const cookie = cfg.cookie;
-  const payload = await resolveAndBuildPayload(cookie, input, sender, pickupTime);
-  const { fee, voucher } = await checkOrderWithVoucher(cookie, payload);
+  const resolved = await resolveAndBuildPayload(cookie, input, sender, pickupTime);
+  const { fee, voucher } = await checkOrderWithVoucher(
+    cookie,
+    resolved.payload,
+    resolved.fallbackPayload
+  );
   return {
     fee,
     voucherCode: voucher?.voucherCode,
@@ -1127,9 +1219,13 @@ export async function spxCookieCreateOrder(
   if (!cfg) throw new SpxCookieNotConfiguredError();
   const cookie = cfg.cookie;
   // 1) Phân giải địa chỉ (dạng text thô như portal dán vào form).
-  const payload = await resolveAndBuildPayload(cookie, input, sender, pickupTime);
+  const resolved = await resolveAndBuildPayload(cookie, input, sender, pickupTime);
   // 2) Kiểm tra + lấy khối phí CÓ MÃ GIẢM (bắt buộc — thiếu là create 2002).
-  const { fee, voucher } = await checkOrderWithVoucher(cookie, payload);
+  const { fee, voucher, payload } = await checkOrderWithVoucher(
+    cookie,
+    resolved.payload,
+    resolved.fallbackPayload
+  );
   const withVoucher = voucher
     ? { ...payload, voucher_code: voucher.voucherCode, account_voucher_id: voucher.accountVoucherId }
     : payload;

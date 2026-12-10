@@ -53,11 +53,13 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
     : null;
   if (
     newProvinceCode &&
-    !order.district &&
     order.ward &&
     detailStructured &&
     findNewWard(newProvinceCode, order.ward)
   ) {
+    // Tỉnh + phường/xã đã theo địa giới mới thì bỏ huyện cũ còn sót trong
+    // dữ liệu (vd Hồ Chí Minh + Tân Uyên + Bình Cơ). Nếu giữ cả ba, payload
+    // SPX thành địa chỉ trộn cũ/mới và bị SPX trả location not found.
     return {
       state: order.province,
       city: "",
