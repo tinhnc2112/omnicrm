@@ -1177,8 +1177,42 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       if (pendingReadStatusPromises.size > 0) {
         await Promise.allSettled([...pendingReadStatusPromises]);
       }
-      const res = await fetch("/api/facebook/conversations", { method: "POST" });
-      const data = await res.json();
+      // Dong bo chia lo: moi request ngan (hoi thoai 40 giay/lo),
+      // giao dien tu goi lo tiep theo trong cung 1 lan bam cho toi
+      // khi xong. Vercel cat 1 lo thi tien trinh da luu trong DB,
+      // bam lai tiep tuc phan con thieu thay vi lam lai tu dau.
+      const postPhase = async (phase: string, extra = "") => {
+        const r = await fetch(`/api/facebook/conversations?phase=${phase}${extra}`, { method: "POST" });
+        return r.json();
+      };
+      await postPhase("worker").catch(() => null);
+      let convData: any = null;
+      for (let chunk = 0; chunk < 60; chunk++) {
+        convData = await postPhase("conversations", chunk === 0 ? "&reset=1" : "");
+        if (!convData?.success) break;
+        if (convData.busy) {
+          await new Promise((r) => setTimeout(r, 3000));
+          continue;
+        }
+        if (convData.done) break;
+      }
+      const commentData = await postPhase("comments").catch(() => null);
+      const reconcileData = await postPhase("reconcile").catch(() => null);
+      const spxData = await postPhase("spx").catch(() => null);
+      const data: any = {
+        success: Boolean(convData?.success),
+        error: convData?.error,
+        count: convData?.conversationSync?.scanned,
+        syncComplete: convData?.syncComplete,
+        syncWarnings: convData?.syncWarnings,
+        spxTracking: spxData?.spxTracking,
+        commentCount: commentData?.commentCount,
+        newAdComments: commentData?.newAdComments,
+        adPosts: commentData?.adPosts,
+        ads: commentData?.ads,
+        commentWarnings: commentData?.commentWarnings,
+        reconcile: reconcileData?.reconcile,
+      };
       if (data.success) {
         // Sau Dong bo: lay lai initial load day du (since=0).
         await get().fetchRealFacebookConversations({ forceFull: true, manualSync: true });
