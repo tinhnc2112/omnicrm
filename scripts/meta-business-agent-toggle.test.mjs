@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const chat = readFileSync('src/components/conversations/ChatMiddleColumn.tsx','utf8');
+const settings = readFileSync('src/app/settings/page.tsx','utf8');
+assert(!chat.includes('toggleAiAgent(activeConv.id)'), 'fake per-conversation AI toggle must not be shown');
+assert(!chat.includes('AI {activeConv.isAiActive'), 'internal AI state must not be presented as Meta Business Agent state');
+assert(chat.includes('Meta Business Agent') && chat.includes('https://business.facebook.com/'));
+assert(settings.includes('Meta không cấp API để OmniCRM bật/tắt'));
+assert(settings.includes('Tiếp quản một đoạn chat'));
+console.log('meta-business-agent-toggle: ok');

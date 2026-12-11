@@ -177,7 +177,6 @@ export function ChatMiddleColumn({
     retrySendMessage,
     fetchConversationMessages,
     toggleTagOnConversation,
-    toggleAiAgent,
     toggleConversationReadStatus,
     toggleMessageReaction,
     quickReplies,
@@ -211,7 +210,6 @@ export function ChatMiddleColumn({
         retrySendMessage: s.retrySendMessage,
         fetchConversationMessages: s.fetchConversationMessages,
         toggleTagOnConversation: s.toggleTagOnConversation,
-        toggleAiAgent: s.toggleAiAgent,
         toggleConversationReadStatus: s.toggleConversationReadStatus,
         toggleMessageReaction: s.toggleMessageReaction,
         quickReplies: s.quickReplies,
@@ -1510,19 +1508,16 @@ export function ChatMiddleColumn({
             </button>
           );
         })}
-        <button
-          type="button"
-          aria-pressed={!!activeConv.isAiActive}
-          onClick={() => toggleAiAgent(activeConv.id)}
-          title="Bật/tắt AI trả lời tự động cho hội thoại này"
-          className={`ml-auto px-3 py-2 rounded-md text-sm font-medium active:scale-[0.98] transition-all cursor-pointer shrink-0 border ${
-            activeConv.isAiActive
-              ? "bg-[#0071E3] text-white border-[#0071E3]"
-              : "bg-[#F5F5F7] hover:bg-zinc-200/70 text-[#424245] border-transparent"
-          }`}
+        <a
+          href="https://business.facebook.com/"
+          target="_blank"
+          rel="noreferrer"
+          title="Meta không cấp API bật/tắt Meta Business Agent cho Trang Messenger. Mở Meta Business Suite → Tất cả công cụ → Meta Business Agent để bật/tắt toàn Trang."
+          className="ml-auto px-3 py-2 rounded-md text-sm font-medium active:scale-[0.98] transition-all cursor-pointer shrink-0 border bg-[#F5F5F7] hover:bg-zinc-200/70 text-[#424245] border-transparent inline-flex items-center gap-1.5"
         >
-          AI {activeConv.isAiActive ? "bật" : "tắt"}
-        </button>
+          Meta Business Agent
+          <ExternalLink className="w-3.5 h-3.5" />
+        </a>
       </div>
 
       {/* Staged attachments preview bar */}

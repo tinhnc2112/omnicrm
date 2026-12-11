@@ -741,6 +741,24 @@ export default function SettingsPage() {
             {/* TAB: META FACEBOOK DIRECT */}
             {activeTab === "META_DIRECT" && (
               <div className="space-y-4">
+                <div className="p-4 rounded-[18px] bg-[#F5F5F7]/80 border border-[#D2D2D7]/80 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-medium text-xs text-[#1D1D1F]">Meta Business Agent</p>
+                      <p className="text-xs text-[#6E6E73] mt-1 max-w-xl">
+                        Meta không cấp API để OmniCRM bật/tắt hoặc đọc trạng thái Business Agent toàn Trang Messenger bằng Page token hiện tại. Bật/tắt thật tại Meta Business Suite → Tất cả công cụ → Meta Business Agent. Tiếp quản một đoạn chat trong OmniCRM chỉ tạm dừng AI ở đoạn đó, không tắt AI toàn Trang.
+                      </p>
+                    </div>
+                    <a
+                      href="https://business.facebook.com/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="h-9 px-3.5 inline-flex items-center bg-white hover:bg-white active:scale-[0.98] text-[#424245] rounded-full text-[13px] font-medium border border-[#D2D2D7] transition-all cursor-pointer"
+                    >
+                      Mở Meta Business Suite
+                    </a>
+                  </div>
+                </div>
                 {/* 1. KHỐI TÙY CHỈNH WEBHOOK URL & VERIFY TOKEN */}
                 <div className="p-4 rounded-[18px] bg-[#F5F5F7]/80 border border-[#D2D2D7]/80 space-y-3">
                   <div className="flex items-center justify-between">
