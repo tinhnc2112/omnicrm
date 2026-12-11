@@ -190,6 +190,14 @@ export function toMessage(row: any): Message {
       : rawContent;
   return {
     id: row.id,
+    externalMsgId: row.externalMsgId || undefined,
+    replyTo: row.replyToExternalMsgId
+      ? {
+          externalMsgId: row.replyToExternalMsgId,
+          content: row.replyToContent || "[Tin nhắn]",
+          senderName: row.replyToSenderName || undefined,
+        }
+      : undefined,
     conversationId: row.conversationId,
     senderType: row.senderType || "CUSTOMER",
     senderName: row.senderName || "",

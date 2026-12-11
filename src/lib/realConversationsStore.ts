@@ -41,6 +41,11 @@ import {
   resolveProgressPage,
 } from "./syncReliabilityLogic.js";
 import {
+  extractReplyToMid,
+  extractReplyToText,
+  type MessageReplySnapshot,
+} from "./messageReplyLogic";
+import {
   attachmentPlaceholder,
   graphAttachmentToMessageAttachment,
   normalizeMessageAttachments,
@@ -54,6 +59,33 @@ const CONV_INCLUDE = {
 
 const MSG_ORDER: Prisma.MessageOrderByWithRelationInput[] = [{ createdAt: "asc" }, { seq: "asc" }];
 const toJsonValue = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+
+async function replyFieldsFor(
+  prisma: any,
+  conversationId: string,
+  replyTo?: MessageReplySnapshot | { externalMsgId?: string; content?: string; senderName?: string } | null
+) {
+  const externalMsgId = String(replyTo?.externalMsgId || "").trim();
+  if (!externalMsgId) return {};
+  let content = String(replyTo?.content || "").trim();
+  let senderName = String(replyTo?.senderName || "").trim();
+  if (!content || !senderName) {
+    const quoted = await prisma.message.findFirst({
+      where: {
+        conversationId,
+        OR: [{ externalMsgId }, { id: externalMsgId }],
+      },
+      select: { content: true, senderName: true },
+    }).catch(() => null);
+    if (!content) content = String(quoted?.content || "").trim();
+    if (!senderName) senderName = String(quoted?.senderName || "").trim();
+  }
+  return {
+    replyToExternalMsgId: externalMsgId,
+    replyToContent: content || "[Tin nhắn]",
+    replyToSenderName: senderName || null,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Truy van moi cho poll delta + initial load (khong tra toan bo store)
@@ -625,6 +657,7 @@ export async function handleIncomingWebhookMessage(event: {
   text?: string;
   attachments?: MessageAttachment[];
   timestamp: number;
+  replyTo?: MessageReplySnapshot;
 }) {
   const prisma = getPrisma();
   const config = await getFbWebhookConfig();
@@ -653,9 +686,15 @@ export async function handleIncomingWebhookMessage(event: {
   if (event.messageId) {
     const duplicate = await prisma.message.findUnique({
       where: { id: event.messageId },
-      select: { id: true, conversationId: true },
+      select: { id: true, conversationId: true, replyToExternalMsgId: true },
     });
     if (duplicate) {
+      if (event.replyTo?.externalMsgId && !duplicate.replyToExternalMsgId) {
+        await prisma.message.update({
+          where: { id: duplicate.id },
+          data: await replyFieldsFor(prisma, duplicate.conversationId, event.replyTo),
+        }).catch(() => {});
+      }
       return {
         conversationId: duplicate.conversationId,
         customerId,
@@ -758,6 +797,7 @@ export async function handleIncomingWebhookMessage(event: {
       detectedPhones: phones,
       detectedAddress: parsedAddress ? JSON.stringify(parsedAddress) : null,
       externalMsgId: event.messageId || null,
+      ...(await replyFieldsFor(prisma, conversationId, event.replyTo)),
       isRead: false,
       createdAt: msgTime,
     },
@@ -856,6 +896,7 @@ export async function appendSentFacebookMessage(opts: {
   text: string;
   attachments?: MessageAttachment[];
   timestamp?: number;
+  replyTo?: MessageReplySnapshot;
 }) {
   const prisma = getPrisma();
   const identity = pageConversationIdentity(opts.pageId, opts.recipientPsid);
@@ -876,9 +917,15 @@ export async function appendSentFacebookMessage(opts: {
   // snippet/lastMessageAt len lan nua va khong bao gio doi unread.
   const duplicateEcho = await prisma.message.findUnique({
     where: { id: opts.messageId },
-    select: { id: true, conversationId: true },
+    select: { id: true, conversationId: true, replyToExternalMsgId: true },
   });
   if (duplicateEcho) {
+    if (opts.replyTo?.externalMsgId && !duplicateEcho.replyToExternalMsgId) {
+      await prisma.message.update({
+        where: { id: duplicateEcho.id },
+        data: await replyFieldsFor(prisma, duplicateEcho.conversationId, opts.replyTo),
+      }).catch(() => {});
+    }
     return { conversationId: duplicateEcho.conversationId, messageId: duplicateEcho.id };
   }
   const msgTime = new Date(opts.timestamp || Date.now());
@@ -931,6 +978,7 @@ export async function appendSentFacebookMessage(opts: {
         isPhoneDetected: false,
         detectedPhones: [],
         externalMsgId: opts.messageId,
+        ...(await replyFieldsFor(prisma, conversationId, opts.replyTo)),
         isRead: false,
         createdAt: msgTime,
       },
@@ -1188,10 +1236,10 @@ async function mergeRawConversation(
   const existingMessageRows = rawMessageIds.length
     ? await prisma.message.findMany({
         where: { id: { in: rawMessageIds } },
-        select: { id: true, content: true, attachments: true },
+        select: { id: true, content: true, attachments: true, replyToExternalMsgId: true },
       })
     : [];
-  const existingMessageById = new Map<string, { id: string; content: string; attachments: unknown }>(existingMessageRows.map((m: any) => [m.id, m]));
+  const existingMessageById = new Map<string, { id: string; content: string; attachments: unknown; replyToExternalMsgId?: string | null }>(existingMessageRows.map((m: any) => [m.id, m]));
   // Seq bat dau: tiep noi sau tin cuoi hien co.
   let seq = await nextSeq(prisma, conversationId);
   // Co chen tin moi that trong lan sync nay khong (de quyet dinh co can
@@ -1267,6 +1315,17 @@ async function mergeRawConversation(
       }
     }
 
+    const replyToMid = extractReplyToMid(m.reply_to);
+    const replyToSnapshot = replyToMid
+      ? {
+          externalMsgId: replyToMid,
+          content:
+            extractReplyToText(m.reply_to) ||
+            existingMessageById.get(replyToMid)?.content ||
+            sortedMsgs.find((x: any) => x.id === replyToMid)?.message ||
+            "",
+        }
+      : undefined;
     const createdAt = m.created_time ? new Date(m.created_time) : new Date();
     const exists = existingMessageById.get(msgId);
     if (exists) {
@@ -1280,12 +1339,16 @@ async function mergeRawConversation(
         "[Tệp đính kèm]",
         "[File âm thanh]",
       ].includes(exists.content);
-      if (attachmentsChanged || placeholderContent) {
+      const replyMissing = Boolean(replyToSnapshot && !exists.replyToExternalMsgId);
+      if (attachmentsChanged || placeholderContent || replyMissing) {
         await prisma.message.update({
           where: { id: msgId },
           data: {
             ...(attachmentsChanged ? { attachments: attachments as any } : {}),
             ...(placeholderContent ? { content: msgText } : {}),
+            ...(replyMissing
+              ? await replyFieldsFor(prisma, conversationId, replyToSnapshot)
+              : {}),
           },
         });
       }
@@ -1311,6 +1374,7 @@ async function mergeRawConversation(
         detectedPhones: phones,
         detectedAddress: addr ? JSON.stringify(addr) : null,
         externalMsgId: msgId,
+        ...(await replyFieldsFor(prisma, conversationId, replyToSnapshot)),
         isRead: false,
         createdAt,
       },

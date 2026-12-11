@@ -9,6 +9,7 @@ import {
   ingestFeedCommentEvents,
   recordWebhookIngestError,
 } from "@/lib/realConversationsStore";
+import { extractReplyToMid, extractReplyToText } from "@/lib/messageReplyLogic";
 import {
   attachmentPlaceholder,
   webhookAttachmentToMessageAttachment,
@@ -146,6 +147,13 @@ export async function POST(req: NextRequest) {
             const messageId = event.message?.mid;
             const rawAttachments = event.message?.attachments;
             const stickerId = event.message?.sticker_id;
+            const replyToMid = extractReplyToMid(event.message?.reply_to);
+            const replyTo = replyToMid
+              ? {
+                  externalMsgId: replyToMid,
+                  content: extractReplyToText(event.message?.reply_to),
+                }
+              : undefined;
             const timestamp = event.timestamp || Date.now();
 
             const webhookAttachments: any[] = [];
@@ -194,6 +202,7 @@ export async function POST(req: NextRequest) {
                   attachments:
                     webhookAttachments.length > 0 ? webhookAttachments : undefined,
                     timestamp,
+                    replyTo,
                   });
                 } catch (err: any) {
                   failures.push({ pageId, kind: "echo", messageId, error: String(err?.message || err) });
@@ -223,6 +232,7 @@ export async function POST(req: NextRequest) {
                 text: effectiveText,
                 attachments: webhookAttachments.length > 0 ? webhookAttachments : undefined,
                 timestamp,
+                replyTo,
               });
             } catch (err: any) {
               failures.push({ pageId, kind: "message", messageId, error: String(err?.message || err) });

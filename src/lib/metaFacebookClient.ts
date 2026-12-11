@@ -12,6 +12,7 @@ import {
   normalizeAdAccountId,
   shouldIncludeAd,
 } from "./facebookAdsLogic.js";
+import { buildMetaReplyTo } from "./messageReplyLogic";
 
 export interface MetaSendResponse {
   recipient_id: string;
@@ -176,13 +177,15 @@ export class MetaFacebookClient {
   async sendMessage(
     pageAccessToken: string,
     recipientPsid: string,
-    text: string
+    text: string,
+    replyToMid?: string
   ): Promise<MetaSendResponse> {
     return this.sendGraphMessage(
       pageAccessToken,
       {
         recipient: { id: recipientPsid },
         messaging_type: "RESPONSE",
+        ...buildMetaReplyTo(replyToMid),
         message: { text: text.trim() },
       },
       "Lỗi gửi tin nhắn qua Meta Graph API"
@@ -201,7 +204,8 @@ export class MetaFacebookClient {
   async sendOrderUpdateMessage(
     pageAccessToken: string,
     recipientPsid: string,
-    text: string
+    text: string,
+    replyToMid?: string
   ): Promise<MetaSendResponse> {
     return this.sendGraphMessage(
       pageAccessToken,
@@ -209,6 +213,7 @@ export class MetaFacebookClient {
         recipient: { id: recipientPsid },
         messaging_type: "MESSAGE_TAG",
         tag: "POST_PURCHASE_UPDATE",
+        ...buildMetaReplyTo(replyToMid),
         message: { text: text.trim() },
       },
       "Lỗi gửi tin cập nhật đơn hàng qua Meta Graph API"
@@ -222,13 +227,15 @@ export class MetaFacebookClient {
     pageAccessToken: string,
     recipientPsid: string,
     type: "image" | "file" | "video" | "audio",
-    url: string
+    url: string,
+    replyToMid?: string
   ): Promise<MetaSendResponse> {
     return this.sendGraphMessage(
       pageAccessToken,
       {
         recipient: { id: recipientPsid },
         messaging_type: "RESPONSE",
+        ...buildMetaReplyTo(replyToMid),
         message: {
           attachment: {
             type,
@@ -361,7 +368,7 @@ export class MetaFacebookClient {
   ) {
     const allConversations: any[] = [];
     const fields =
-      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}";
+      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,reply_to,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}";
     const batchLimit = Math.min(maxConversations, 50);
     // Page by cursor only: paging.next embeds the token in its URL, so
     // it is never followed as-is.
@@ -411,7 +418,7 @@ export class MetaFacebookClient {
     after?: string | null
   ): Promise<{ conversations: any[]; nextAfter: string | null }> {
     const fields =
-      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}";
+      "id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(25){id,message,created_time,from,reply_to,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}";
     const data: any = await this.graphRequest(
       `${pageId}/conversations`,
       pageAccessToken,
@@ -440,7 +447,7 @@ export class MetaFacebookClient {
    */
   async getMessageById(messageId: string, pageAccessToken: string) {
     const fields =
-      "id,message,created_time,from,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload}";
+      "id,message,created_time,from,reply_to,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload}";
     return this.graphRequest(encodeURIComponent(messageId), pageAccessToken, {
       params: { fields },
       timeoutMs: 10000,

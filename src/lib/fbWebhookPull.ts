@@ -12,6 +12,7 @@ import {
   webhookAttachmentToMessageAttachment,
 } from "./messageAttachments";
 import { advanceContiguousWatermark } from "./syncReliabilityLogic.js";
+import { extractReplyToMid, extractReplyToText } from "./messageReplyLogic";
 import type { MessageAttachment } from "@/types";
 
 const WORKER_URL_DEFAULT = "https://giavikinhmon-fb-webhook.tinhnc1.workers.dev";
@@ -252,6 +253,7 @@ async function mergeWorkerRow(
   let senderId = row.sender_id || "";
   let recipientId = "";
   const attachments: MessageAttachment[] = [];
+  let replyTo: { externalMsgId: string; content: string } | undefined;
   try {
     const raw = row.raw ? JSON.parse(row.raw) : null;
     if (raw?.sender?.id) senderId = raw.sender.id;
@@ -265,6 +267,13 @@ async function mergeWorkerRow(
         );
         if (normalized) attachments.push(normalized);
       });
+    }
+    const replyToMid = extractReplyToMid(raw?.message?.reply_to);
+    if (replyToMid) {
+      replyTo = {
+        externalMsgId: replyToMid,
+        content: extractReplyToText(raw?.message?.reply_to),
+      };
     }
     if (raw?.message?.sticker_id && attachments.length === 0) {
       attachments.push({
@@ -294,6 +303,7 @@ async function mergeWorkerRow(
         (attachments.length > 0 ? attachmentPlaceholder(attachments[0]) : "[Tệp đính kèm]"),
       attachments: attachments.length > 0 ? attachments : undefined,
       timestamp: row.created_at,
+      replyTo,
     });
     return Boolean(r?.messageId);
   }
@@ -306,6 +316,7 @@ async function mergeWorkerRow(
     text: row.body,
     attachments: attachments.length > 0 ? attachments : undefined,
     timestamp: row.created_at,
+    replyTo,
   });
   return Boolean(r?.messageId);
 }

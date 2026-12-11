@@ -6,6 +6,7 @@ import {
   Customer,
   Message,
   MessageAttachment,
+  MessageReplySnapshot,
   Order,
   OrderItem,
   OrderStatus,
@@ -51,6 +52,7 @@ export interface ConversationDraft {
   content: string;
   attachments: MessageAttachment[];
   sendAsOrderUpdate: boolean;
+  replyTo?: MessageReplySnapshot;
 }
 export const EMPTY_CONVERSATION_DRAFT: ConversationDraft = {
   content: "",
@@ -284,7 +286,7 @@ interface CrmStore {
   clearConversationDraft: (conversationId: string) => void;
   // Tra false khi khong nhan gui (binh luan/loai chua ho tro/file Zalo)
   // de UI giu nguyen draft, khong xoa nhu da gui.
-  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asOrderUpdate?: boolean }) => boolean;
+  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asOrderUpdate?: boolean; replyTo?: MessageReplySnapshot }) => boolean;
   retrySendMessage: (conversationId: string, messageId: string) => void;
   toggleMessageReaction: (conversationId: string, messageId: string, emoji: string) => void;
 
@@ -716,6 +718,8 @@ async function deliverMessage(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          conversationId,
+          replyToMessageId: retryAttachmentsOnly ? undefined : msg.replyTo?.messageId,
           recipientPsid,
           channelId: currentConv?.channelId,
           text: retryAttachmentsOnly ? "" : msg.content,
@@ -793,6 +797,7 @@ async function deliverMessage(
               ...msg,
               id: `msg-temp-${Date.now()}-${++tempMessageCounter}`,
               content: "",
+              replyTo: undefined,
               attachments: partialAttachments,
               sendStatus: "partial" as const,
               sendError: knownFailed
@@ -1879,12 +1884,31 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       });
       return false;
     }
+    if (options?.replyTo) {
+      const quoted = (get().messages[conversationId] || []).find(
+        (m) => m.id === options.replyTo?.messageId
+      );
+      if (
+        !conversationId.startsWith("fb_conv_") ||
+        !quoted ||
+        quoted.senderType !== "CUSTOMER" ||
+        !quoted.externalMsgId ||
+        quoted.externalMsgId !== options.replyTo.externalMsgId
+      ) {
+        set({
+          uiError:
+            "Tin cần trích dẫn không còn thuộc hội thoại này nên chưa gửi. Bỏ trích dẫn hoặc chọn lại tin của khách.",
+        });
+        return false;
+      }
+    }
     // Chong gui trung (double-click / Enter lap): cung hoi thoai + cung
     // noi dung dang gui thi bo qua lan sau cho toi khi lan truoc xong.
     const alreadySending = (get().messages[conversationId] || []).some(
       (m) =>
         m.sendStatus === "sending" &&
         m.content === content.trim() &&
+        m.replyTo?.externalMsgId === options?.replyTo?.externalMsgId &&
         (m.attachments?.length || 0) === (attachments?.length || 0)
     );
     if (alreadySending) return false;
@@ -1908,6 +1932,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       createdAt: now.toISOString(),
       detectedPhones: phones.length > 0 ? phones : undefined,
       sendStatus: "sending",
+      replyTo: options?.replyTo,
       sendAsOrderUpdate: options?.asOrderUpdate === true ? true : undefined,
     };
 

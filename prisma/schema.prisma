@@ -326,6 +326,9 @@ model Message {
   detectedPhones   String[]     // Mảng SĐT tìm thấy bằng Regex
   detectedAddress  String?      // Địa chỉ bóc tách tự động (JSON gốc là object -> import lưu dạng JSON string)
   externalMsgId    String?      @unique // ID tin nhắn từ Facebook/Zalo
+  replyToExternalMsgId String? // mid cua tin goc duoc trich dan (Messenger reply_to)
+  replyToContent   String?      @db.Text // Snapshot noi dung tin goc de hien timeline ke ca khi tin goc ngoai cua so tai
+  replyToSenderName String?     // Ten nguoi gui tin goc tai thoi diem trich dan
   isRead           Boolean      @default(false)
   createdAt        DateTime     @default(now())
 

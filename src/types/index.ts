@@ -61,8 +61,17 @@ export interface MessageAttachment {
   mimeType?: string;
 }
 
+export interface MessageReplySnapshot {
+  messageId?: string;
+  externalMsgId: string;
+  content: string;
+  senderName?: string;
+}
+
 export interface Message {
   id: string;
+  externalMsgId?: string;
+  replyTo?: MessageReplySnapshot;
   conversationId: string;
   senderType: "CUSTOMER" | "AGENT" | "BOT" | "SYSTEM";
   senderName: string;

@@ -23,6 +23,7 @@ import {
   Tag,
   Menu,
   Plus,
+  Reply,
 } from "lucide-react";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
@@ -268,6 +269,11 @@ export function ChatMiddleColumn({
   const setSendAsOrderUpdate = (value: boolean) => {
     if (!draftConversationId) return;
     setConversationDraft(draftConversationId, { sendAsOrderUpdate: value });
+  };
+  const replyToDraft = conversationDraft?.replyTo;
+  const setReplyToDraft = (replyTo: typeof replyToDraft) => {
+    if (!draftConversationId) return;
+    setConversationDraft(draftConversationId, { replyTo });
   };
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [uploadingByConversation, setUploadingByConversation] = useState<
@@ -654,6 +660,7 @@ export function ChatMiddleColumn({
     if (!inputContent.trim() && pendingAttachments.length === 0) return;
     const accepted = sendMessage(activeConv.id, inputContent, pendingAttachments, {
       asOrderUpdate: sendAsOrderUpdate,
+      replyTo: replyToDraft,
     });
     // Loai chua ho tro (binh luan/Zalo co file): giu nguyen draft.
     if (!accepted) return;
@@ -692,6 +699,7 @@ export function ChatMiddleColumn({
     if (isQuickReplyAutoSend) {
       const accepted = sendMessage(activeConv.id, updated, pendingAttachments, {
         asOrderUpdate: sendAsOrderUpdate,
+        replyTo: replyToDraft,
       });
       if (accepted) {
         clearConversationDraft(activeConv.id);
@@ -1193,11 +1201,31 @@ export function ChatMiddleColumn({
                   // nhung van chiem cho va chan tap hien tooltip ngay gio.
                   // Tha cam xuc tren mobile hien chua mo duoc (khong co
                   // cach nao bam vao nut vo hinh) nen an han di.
-                  className={`opacity-0 group-hover/msg:opacity-100 transition-opacity hidden md:flex items-center shrink-0 self-center ${
+                  className={`md:opacity-0 md:group-hover/msg:opacity-100 transition-opacity flex items-center shrink-0 self-center ${
                     activeReactionMsgId === msg.id ? "!opacity-100" : ""
                   } ${isAgent ? "order-first mr-1" : "order-last ml-1"}`}
                 >
-                  <div className="relative group/react">
+                  {!isAgent && !isComment && activeConv.id.startsWith("fb_conv_") && msg.externalMsgId && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setReplyToDraft({
+                          messageId: msg.id,
+                          externalMsgId: msg.externalMsgId!,
+                          content: msg.content || "[Tin nhắn]",
+                          senderName: msg.senderName || activeCustomer.name,
+                        });
+                        setTimeout(() => textareaRef.current?.focus(), 10);
+                      }}
+                      className="w-9 h-9 flex items-center justify-center rounded-full text-[#86868B] hover:text-[#0071E3] hover:bg-[#E8F1FC] cursor-pointer transition-colors"
+                      title="Trả lời trích dẫn tin này"
+                      aria-label="Trả lời trích dẫn tin này"
+                    >
+                      <Reply className="w-4 h-4" />
+                    </button>
+                  )}
+                  <div className="relative group/react hidden md:block">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1251,6 +1279,20 @@ export function ChatMiddleColumn({
                       }`}
                     >
                       {msgTimeTip}
+                    </div>
+                  )}
+                  {msg.replyTo && (
+                    <div
+                      className={`mb-1 max-w-full rounded-[16px] px-3 py-2 text-xs leading-snug ${
+                        isAgent
+                          ? "bg-[#E8F1FC] text-[#424245]"
+                          : "bg-[#E9E9EB] max-md:bg-white/80 text-[#424245]"
+                      }`}
+                    >
+                      <div className="font-medium text-[#6E6E73] truncate">
+                        {msg.replyTo.senderName || "Tin được trích dẫn"}
+                      </div>
+                      <div className="line-clamp-2 break-words">{msg.replyTo.content}</div>
                     </div>
                   )}
                   {/* File / Hình ảnh / Sticker đính kèm */}
@@ -1585,6 +1627,28 @@ export function ChatMiddleColumn({
             chi bat khi tin nay la bao trang thai don hang — gui duoc ca khi
             khach da im qua 24h. Khong dung cho quang cao hay chat thuong
             (Meta cam, co the khoa quyen gui tin). Mac dinh tat. */}
+        {replyToDraft && (
+          <div className="mb-2 flex items-start gap-2 rounded-[14px] bg-[#F5F5F7] border border-[#D2D2D7] px-3 py-2">
+            <Reply className="mt-0.5 w-4 h-4 shrink-0 text-[#0071E3]" />
+            <div className="min-w-0 flex-1 leading-snug">
+              <div className="text-xs font-medium text-[#424245] truncate">
+                Trả lời {replyToDraft.senderName || activeCustomer.name}
+              </div>
+              <div className="text-xs text-[#6E6E73] line-clamp-2 break-words">
+                {replyToDraft.content}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReplyToDraft(undefined)}
+              className="w-7 h-7 shrink-0 flex items-center justify-center rounded-full text-[#6E6E73] hover:bg-white hover:text-[#1D1D1F] cursor-pointer"
+              title="Hủy trích dẫn"
+              aria-label="Hủy trích dẫn"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         <div className="flex items-center gap-2 pb-2">
           <label className="flex items-center gap-1.5 cursor-pointer select-none shrink-0">
             <input

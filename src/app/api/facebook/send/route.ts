@@ -10,6 +10,8 @@ import {
 } from "@/lib/threadControlCache";
 import { isHttpsOrLocalhostUrl } from "@/lib/securityUtils";
 import { appendSentFacebookMessage } from "@/lib/realConversationsStore";
+import { getPrisma } from "@/lib/prisma";
+import { replySnapshotFromMessage, type MessageReplySnapshot } from "@/lib/messageReplyLogic";
 
 function metaSendErrorResponse(error: any) {
   const metaCode = error?.metaCode;
@@ -79,6 +81,9 @@ export async function POST(req: NextRequest) {
     const text = typeof body.text === "string" ? body.text : "";
     const attachments = Array.isArray(body.attachments) ? body.attachments : [];
     const asOrderUpdate = body.asOrderUpdate === true;
+    const conversationId = typeof body.conversationId === "string" ? body.conversationId : "";
+    const replyToMessageId =
+      typeof body.replyToMessageId === "string" ? body.replyToMessageId.trim() : "";
 
     if (!pageAccessToken || !recipientPsid || (!text.trim() && attachments.length === 0)) {
       return NextResponse.json(
@@ -88,6 +93,68 @@ export async function POST(req: NextRequest) {
     }
 
     const pageId = channelPage?.pageId || config.pageId || "";
+
+    // Trich dan: server tu kiem tra tin goc thuoc dung hoi thoai, dung
+    // Trang va dung khach nhan. Client chi gui id tin trong OmniCRM,
+    // khong duoc tu chi dinh mid tuy y de tranh trich/gui nham khach.
+    let replyTo: MessageReplySnapshot | undefined;
+    if (replyToMessageId) {
+      if (!conversationId || !pageId) {
+        return NextResponse.json(
+          { success: false, code: "REPLY_TARGET_INVALID", error: "Thiếu hội thoại của tin cần trích dẫn nên chưa gửi." },
+          { status: 400 }
+        );
+      }
+      const prisma = getPrisma();
+      const conversation = await prisma.conversation.findUnique({
+        where: { id: conversationId },
+        include: { channel: true, customer: true },
+      });
+      const recipientMatches =
+        conversation?.customer?.fbUserPsid === recipientPsid ||
+        conversationId === `fb_conv_${pageId}_${recipientPsid}` ||
+        conversationId === `fb_conv_${recipientPsid}`;
+      if (
+        !conversation ||
+        conversation.channel?.externalId !== pageId ||
+        !recipientMatches
+      ) {
+        return NextResponse.json(
+          { success: false, code: "REPLY_TARGET_INVALID", error: "Tin cần trích dẫn không thuộc đúng hội thoại/Trang này nên chưa gửi." },
+          { status: 400 }
+        );
+      }
+      const quoted = await prisma.message.findFirst({
+        where: {
+          id: replyToMessageId,
+          conversationId,
+          senderType: "CUSTOMER",
+          externalMsgId: { not: null },
+        },
+        select: {
+          id: true,
+          externalMsgId: true,
+          content: true,
+          senderName: true,
+          attachments: true,
+        },
+      });
+      const snapshot = quoted
+        ? replySnapshotFromMessage({
+            ...quoted,
+            attachments: Array.isArray(quoted.attachments)
+              ? (quoted.attachments as Array<{ type?: string }>)
+              : undefined,
+          })
+        : null;
+      if (!snapshot) {
+        return NextResponse.json(
+          { success: false, code: "REPLY_TARGET_INVALID", error: "Không tìm thấy tin khách cần trích dẫn trong hội thoại này nên chưa gửi." },
+          { status: 400 }
+        );
+      }
+      replyTo = snapshot;
+    }
 
     // Send directly first. Calling take_thread_control up front breaks
     // every send when Conversation Routing is off (#27/2018464), even if
@@ -112,7 +179,11 @@ export async function POST(req: NextRequest) {
       });
     };
 
-    const persistSent = async (messageId: string, label: string) => {
+    const persistSent = async (
+      messageId: string,
+      label: string,
+      replySnapshot?: MessageReplySnapshot
+    ) => {
       try {
         await appendSentFacebookMessage({
           pageId,
@@ -120,6 +191,7 @@ export async function POST(req: NextRequest) {
           recipientPsid,
           messageId,
           text: label,
+          replyTo: replySnapshot,
         });
       } catch (e) {
         console.error("Lỗi lưu tin đã gửi vào store:", e instanceof Error ? e.message : e);
@@ -130,12 +202,12 @@ export async function POST(req: NextRequest) {
     if (text.trim()) {
       textResult = await sendWithThreadRetry(() =>
         asOrderUpdate
-          ? metaClient.sendOrderUpdateMessage(pageAccessToken, recipientPsid, text)
-          : metaClient.sendMessage(pageAccessToken, recipientPsid, text)
+          ? metaClient.sendOrderUpdateMessage(pageAccessToken, recipientPsid, text, replyTo?.externalMsgId)
+          : metaClient.sendMessage(pageAccessToken, recipientPsid, text, replyTo?.externalMsgId)
       );
       timing.mark("graph");
       if (textResult?.message_id) {
-        await persistSent(textResult.message_id, text.trim());
+        await persistSent(textResult.message_id, text.trim(), replyTo);
         timing.mark("db");
       }
     }
@@ -169,13 +241,20 @@ export async function POST(req: NextRequest) {
       }
       try {
         const attRes = await sendWithThreadRetry(() =>
-          metaClient.sendAttachment(pageAccessToken, recipientPsid, attType, attUrl)
+          metaClient.sendAttachment(
+            pageAccessToken,
+            recipientPsid,
+            attType,
+            attUrl,
+            !text.trim() && index === 0 ? replyTo?.externalMsgId : undefined
+          )
         );
         attachmentResults.push(attRes);
         if (attRes?.message_id) {
           await persistSent(
             attRes.message_id,
-            attType === "image" ? "[Hình ảnh]" : attType === "video" ? "[Video]" : attType === "audio" ? "[Tin nhắn thoại]" : "[Tệp đính kèm]"
+            attType === "image" ? "[Hình ảnh]" : attType === "video" ? "[Video]" : attType === "audio" ? "[Tin nhắn thoại]" : "[Tệp đính kèm]",
+            !text.trim() && index === 0 ? replyTo : undefined
           );
         }
       } catch (e) {
