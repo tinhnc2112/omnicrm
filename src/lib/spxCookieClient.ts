@@ -503,6 +503,7 @@ export function findExactSpxAddressId(
   const state = bareAddressName(expected.state || "");
   const city = bareAddressName(expected.city || "");
   if (!phone9 || phone9.length !== 9 || !detail || !state || !city) return null;
+  const candidates: { addressId: string; addressPkId?: number; detail: string }[] = [];
   for (const it of Array.isArray(list) ? list : []) {
     if (!it?.address_id) continue;
     if (expected.type !== undefined && it?.type !== undefined && Number(it.type) !== expected.type) {
@@ -514,11 +515,30 @@ export function findExactSpxAddressId(
     if (!itState || !itCity) continue;
     if (bareAddressName(itState) !== state) continue;
     if (bareAddressName(itCity) !== city) continue;
-    if (normalizeSpxDetailAddress(String(it?.detail || "")) !== detail) continue;
-    return {
+    candidates.push({
       addressId: String(it.address_id),
       addressPkId: it?.id ? Number(it.id) : undefined,
-    };
+      detail: normalizeSpxDetailAddress(String(it?.detail || "")),
+    });
+  }
+  const exact = candidates.find((c) => c.detail === detail);
+  if (exact) return { addressId: exact.addressId, addressPkId: exact.addressPkId };
+  // Sổ địa chỉ tạo từ app SPX/Pancake thường chỉ lưu phần số nhà/đường,
+  // trong khi OmniCRM lưu detail kèm toàn bộ địa chỉ cũ. Khi SPX báo địa
+  // chỉ đã tồn tại (30010), khớp chính xác tuyệt đối làm app không lấy
+  // được address_id dù SPX app tạo được. Chỉ tái dùng khi duy nhất một
+  // bản ghi cùng SĐT/tỉnh/xã và detail của nó nằm trọn theo ranh giới
+  // token trong detail kỳ vọng (hoặc ngược lại): "so 1 duong a" khớp,
+  // "so 10" không bao giờ khớp "so 1".
+  const tokenContains = (haystack: string, needle: string) =>
+    needle.split(" ").filter(Boolean).length >= 3 &&
+    ` ${haystack} `.includes(` ${needle} `);
+  const contained = candidates.filter(
+    (c) => tokenContains(detail, c.detail) || tokenContains(c.detail, detail)
+  );
+  const uniqueIds = new Set(contained.map((c) => c.addressId));
+  if (contained.length > 0 && uniqueIds.size === 1) {
+    return { addressId: contained[0].addressId, addressPkId: contained[0].addressPkId };
   }
   return null;
 }
@@ -641,14 +661,12 @@ export async function spxWebResolveAddress(
   // huyen/tinh cu. Lech tinh/xa thi chan truoc khi luu so dia chi/tao don.
   if (expected) {
     assertSpxResolvedAddressMatches(expected, { state, city });
-    // Fuzzy tra address_uncertain_tag=1 khi dia chi mo ho (vd dia chi cu
-    // Hoi Nghia bi doan sang phuong khac). App da gui dia gioi moi tuong
-    // duong de phan giai; con uncertain thi chan thay vi doan tuyen.
-    if (Number(d.address_uncertain_tag || 0) !== 0) {
-      throw new Error(
-        `SPX chưa chắc chắn về tuyến địa chỉ "${expected.ward}, ${expected.province}". App đã chặn đẩy đơn để tránh sai tuyến; hãy kiểm tra lại địa chỉ.`
-      );
-    }
+    // address_uncertain_tag=1 chỉ còn ý nghĩa cảnh báo khi fuzzy lệch
+    // tuyến. Ở đây tỉnh/xã fuzzy trả về đã khớp CHÍNH XÁC địa giới mới
+    // tương đương suy từ tỉnh+huyện+xã cũ, và getLocationId còn đối
+    // chiếu tên/cấp cha bên dưới — chặn thêm vì uncertain làm nhiều địa
+    // chỉ cũ hợp lệ không đẩy được dù app SPX tạo được. Lệch tỉnh/xã
+    // vẫn bị assert ở trên chặn, nên trùng tên xã sai tuyến không lọt.
   }
   const { stateLocationId, cityLocationId } = await spxWebGetLocationIds(cookie, state, city);
   const saved = await spxWebSaveAddress(
@@ -671,7 +689,7 @@ export async function spxWebResolveAddress(
     detailAddress,
     displayAddress,
     phone,
-    addressUncertainTag: Number(d.address_uncertain_tag || 0),
+    addressUncertainTag: expected ? 0 : Number(d.address_uncertain_tag || 0),
   };
 }
 
@@ -998,13 +1016,22 @@ function displayAddressForConverted(
 
 export function buildSpxDeliverFallbackPayload(
   payload: any,
-  converted: { province: string; ward: string; converted: boolean }
+  converted: { province: string; ward: string; converted: boolean },
+  senderConverted?: { province: string; ward: string; converted: boolean } | null
 ): any {
   const out = JSON.parse(JSON.stringify(payload));
   out.deliver_info.deliver_state = converted.province;
   out.deliver_info.deliver_city = converted.ward;
   delete out.deliver_info.deliver_district;
   out.deliver_info.deliver_address_version = 2;
+  // Địa chỉ lấy hàng cũng là địa chỉ cũ; nếu SPX từ chối trường địa chỉ
+  // cũ thì đổi riêng trường tuyến người gửi tương tự, detail giữ nguyên.
+  if (senderConverted?.converted && out.sender_info) {
+    out.sender_info.sender_state = senderConverted.province;
+    out.sender_info.sender_city = senderConverted.ward;
+    delete out.sender_info.sender_district;
+    out.sender_info.sender_address_version = 2;
+  }
   // Giữ nguyên deliver_detail_address địa chỉ cũ; chỉ đổi trường tỉnh/xã
   // định tuyến khi SPX từ chối trường địa chỉ cũ ở batch_check_order.
   return out;
@@ -1017,6 +1044,16 @@ export function isUnsupportedCodDeliverAddressError(error: unknown): boolean {
   // the code, or an uncertain outcome, must never switch the address
   // fields the user entered.
   return e?.retcode === 120023 && !isSpxUncertainOutcome(e);
+}
+
+// Ngoài 120023, SPX còn trả 2501 "location not found" khi trường
+// tỉnh/huyện/xã cũ không còn trong danh mục địa giới mới, dù
+// location_id/address_id đã đúng tuyến. Cả hai đều là từ chối chắc
+// chắn ở batch_check (chưa tạo vận đơn) nên thử lại bằng trường tuyến
+// mới, detail vẫn giữ địa chỉ cũ, là an toàn.
+export function isSpxLegacyAddressFallbackError(error: unknown): boolean {
+  const e = error as any;
+  return (e?.retcode === 120023 || e?.retcode === 2501) && !isSpxUncertainOutcome(e);
 }
 
 export function buildWebCreatePayload(
@@ -1124,7 +1161,7 @@ export function buildWebCreatePayload(
         item_price: String(Math.round(it.price)),
         item_quantity: Number(it.quantity) || 1,
         item_picture: "",
-        item_code: "",
+        item_code: it.sku || "",
       })),
     },
     vas_info: {},
@@ -1243,7 +1280,7 @@ async function resolveAndBuildPayload(
     // location/address_id đã đúng tuyến Bình Cơ/Hồ Chí Minh. Chỉ khi gặp
     // đúng lỗi này mới thử lại với trường tỉnh/xã mới, detail vẫn giữ cũ.
     fallbackPayload: deliverConverted.converted
-      ? buildSpxDeliverFallbackPayload(payload, deliverConverted)
+      ? buildSpxDeliverFallbackPayload(payload, deliverConverted, senderConverted)
       : undefined,
   };
 }
@@ -1298,7 +1335,7 @@ async function checkOrderWithVoucher(
         const orderInfo = buildVoucherOrderInfo(currentPayload);
         voucher.instanceId = await spxWebCheckVoucher(cookie, voucher, orderInfo);
       } catch (e) {
-        if (isUnsupportedCodDeliverAddressError(e)) throw e;
+        if (isSpxLegacyAddressFallbackError(e)) throw e;
         console.warn("[SPX voucher] check_voucher lỗi, bỏ mã:", (e as any)?.message || e);
         voucher = null;
         fee = await spxWebCheckOrder(cookie, currentPayload);
@@ -1310,7 +1347,7 @@ async function checkOrderWithVoucher(
   try {
     return await attempt(payload);
   } catch (e) {
-    if (fallbackPayload && isUnsupportedCodDeliverAddressError(e)) {
+    if (fallbackPayload && isSpxLegacyAddressFallbackError(e)) {
       console.warn(
         "[SPX] Địa chỉ cũ bị từ chối ở batch_check (120023), thử lại với trường tỉnh/xã mới và giữ chi tiết cũ."
       );

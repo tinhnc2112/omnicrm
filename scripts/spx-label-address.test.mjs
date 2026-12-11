@@ -48,6 +48,8 @@ const {
   buildWebCreatePayload,
   buildSpxDeliverFallbackPayload,
   isUnsupportedCodDeliverAddressError,
+  isSpxLegacyAddressFallbackError,
+  findExactSpxAddressId,
 } = await import("../src/lib/spxCookieClient.ts");
 const { resolveCarrierAddress } = await import(
   "../src/lib/orderShippingValidation.ts"
@@ -298,4 +300,70 @@ test("SPX 120023 fallback keeps legacy detail and changes routing fields only", 
     }),
     false
   );
+});
+
+
+test("SPX item names distinguish 100g/200g variants of one product", () => {
+  const route = fs.readFileSync(
+    new URL("../src/app/api/spx/route.ts", import.meta.url),
+    "utf8"
+  );
+  // HANH 100g + HANH 200g must not reach SPX as two "HANH" items
+  // (retcode 20712 Duplicated item name is not allowed).
+  assert.match(route, /\$\{baseName\} \$\{weightGrams\}g/);
+  assert.match(route, /sku: String\(it\.sku/);
+  const cookie = fs.readFileSync(
+    new URL("../src/lib/spxCookieClient.ts", import.meta.url),
+    "utf8"
+  );
+  assert.match(cookie, /item_code: it\.sku/);
+});
+
+test("address_id reuse accepts unique token-contained detail, never So 1 vs So 10", () => {
+  const expected = {
+    phone: "0900000001",
+    detailAddress:
+      "Số 25 đường Học Lạc, Phường 14, Quận 5, TP. Hồ Chí Minh",
+    state: "Thành phố Hồ Chí Minh",
+    city: "Phường Chợ Lớn",
+    type: 2,
+  };
+  const row = {
+    address_id: "addr-9",
+    id: 9,
+    type: 2,
+    contact_phone: "84900000001",
+    province: "Thành phố Hồ Chí Minh",
+    district: "Phường Chợ Lớn",
+    detail: "Số 25 đường Học Lạc",
+  };
+  assert.deepEqual(findExactSpxAddressId([row], expected), {
+    addressId: "addr-9",
+    addressPkId: 9,
+  });
+  assert.equal(
+    findExactSpxAddressId(
+      [{ ...row, detail: "Số 250 đường Học Lạc" }],
+      expected
+    ),
+    null
+  );
+  // Two different contained records are ambiguous: never guess.
+  assert.equal(
+    findExactSpxAddressId(
+      [row, { ...row, address_id: "addr-10", id: 10 }],
+      expected
+    ),
+    null
+  );
+});
+
+test("legacy address fallback also covers definite 2501 location not found", () => {
+  assert.equal(isSpxLegacyAddressFallbackError({ retcode: 120023 }), true);
+  assert.equal(isSpxLegacyAddressFallbackError({ retcode: 2501 }), true);
+  assert.equal(
+    isSpxLegacyAddressFallbackError({ retcode: 2501, uncertain: true }),
+    false
+  );
+  assert.equal(isSpxLegacyAddressFallbackError({ retcode: 20712 }), false);
 });

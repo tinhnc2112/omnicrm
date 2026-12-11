@@ -113,12 +113,33 @@ async function resolveWeightGrams(order: any, products: any[]): Promise<number> 
  * don moi tao sau khi them cot weightGrams.
  */
 async function resolveOrderItemsWithWeight(order: any, products: any[]) {
-  return (order.items || []).map((it: any) => ({
-    name: it.productName || it.sku || "Hàng hóa",
-    weightGrams: resolveItemWeightGrams(products, it),
-    price: Number(it.unitPrice || it.totalPrice || 0),
-    quantity: Number(it.quantity) || 1,
-  }));
+  // SPX cấm trùng item_name trong một đơn. Tên lưu trên đơn là tên cơ sở
+  // (vd HANH) nên HANH 100g và HANH 200g từng bị SPX coi là duplicate
+  // (retcode 20712) dù là hai biến thể khác nhau. Tên gửi SPX phải kèm
+  // khối lượng biến thể; SKU cũng gửi kèm làm item_code. Không sửa/gộp
+  // dòng trên đơn — chỉ gộp trong payload SPX các dòng giống hệt nhau
+  // (cùng tên đã phân biệt + cân + giá) để SPX không báo trùng.
+  const grouped = new Map<string, any>();
+  for (const it of order.items || []) {
+    const weightGrams = resolveItemWeightGrams(products, it);
+    const baseName = String(it.productName || it.sku || "Hàng hóa").trim();
+    const name =
+      weightGrams > 0 && !new RegExp(`(^|\\D)${weightGrams}\\s*g\\b`, "i").test(baseName)
+        ? `${baseName} ${weightGrams}g`
+        : baseName;
+    const item = {
+      name,
+      sku: String(it.sku || ""),
+      weightGrams,
+      price: Number(it.unitPrice || it.totalPrice || 0),
+      quantity: Number(it.quantity) || 1,
+    };
+    const key = `${item.name}|${item.weightGrams}|${item.price}`;
+    const existing = grouped.get(key);
+    if (existing) existing.quantity += item.quantity;
+    else grouped.set(key, item);
+  }
+  return [...grouped.values()];
 }
 
 async function senderOrThrow() {

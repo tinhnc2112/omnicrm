@@ -239,6 +239,7 @@ async function spxPost(path: string, body: Record<string, any>): Promise<any> {
 
 export interface SpxCreateItem {
   name: string;
+  sku?: string;
   weightGrams: number;
   price: number;
   quantity: number;
@@ -350,6 +351,7 @@ export function buildSpxOrderPayload(
         ? {
             item_list: input.items.map((it) => ({
               item_name: it.name,
+              ...(it.sku ? { item_code: it.sku } : {}),
               item_weight: String(it.weightGrams),
               item_price: String(Math.round(it.price)),
               item_quantity: it.quantity,
@@ -608,6 +610,7 @@ export async function spxUpdateOrderV2(input: SpxUpdateV2Input) {
       ? {
           item_list: input.itemList.map((it) => ({
             item_name: it.name,
+            ...(it.sku ? { item_code: it.sku } : {}),
             item_weight: String(it.weightGrams),
             item_price: String(Math.round(it.price)),
             item_quantity: it.quantity,
