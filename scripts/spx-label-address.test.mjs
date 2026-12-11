@@ -40,7 +40,7 @@ register(
     `)
 );
 
-const { fillSpxLabelTemplate, SPX_LABEL_TEMPLATE_DEFAULT } = await import(
+const { fillSpxLabelTemplate, SPX_LABEL_TEMPLATE_DEFAULT, labelProductDisplayName } = await import(
   "../src/lib/spxLabelTemplate.ts"
 );
 const { buildSpxOrderPayload } = await import("../src/lib/spxClient.ts");
@@ -366,4 +366,26 @@ test("legacy address fallback also covers definite 2501 location not found", () 
     false
   );
   assert.equal(isSpxLegacyAddressFallbackError({ retcode: 20712 }), false);
+});
+
+
+test("label prints HANH as HA only; SPX item name stays full", () => {
+  assert.equal(labelProductDisplayName("HANH"), "HA");
+  assert.equal(labelProductDisplayName("Hanh"), "HA");
+  assert.equal(labelProductDisplayName("HANH (Hộp 100g)"), "HA");
+  assert.equal(labelProductDisplayName("Hàng hóa", "HANH-200"), "HA");
+  assert.equal(labelProductDisplayName("TOI"), "TOI");
+  assert.equal(labelProductDisplayName("GUNG"), "GUNG");
+  const service = fs.readFileSync(
+    new URL("../src/lib/spxLabelService.ts", import.meta.url),
+    "utf8"
+  );
+  assert.match(service, /labelProductDisplayName\(baseProductName\(it\.name\), it\.sku\)/);
+  // Payload SPX không qua mapping tem: vẫn HANH 100g/HANH 200g.
+  const route = fs.readFileSync(
+    new URL("../src/app/api/spx/route.ts", import.meta.url),
+    "utf8"
+  );
+  assert.doesNotMatch(route, /labelProductDisplayName/);
+  assert.match(route, /\$\{baseName\} \$\{weightGrams\}g/);
 });

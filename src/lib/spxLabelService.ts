@@ -18,6 +18,7 @@ import { spxCookieTrackOrder, spxCookieGetSortCode } from "./spxCookieClient";
 import {
   SPX_LABEL_TEMPLATE_DEFAULT,
   fillSpxLabelTemplate,
+  labelProductDisplayName,
   maskVnPhone,
   escapeHtml,
   type SpxLabelData,
@@ -107,13 +108,13 @@ function resolveItemWeightGrams(
 }
 
 function buildProductTable(
-  items: { name: string; weightGrams: number; quantity: number }[]
+  items: { name: string; sku?: string; weightGrams: number; quantity: number }[]
 ): string {
   const rows = items
     .map(
       (it) =>
         `<tr>` +
-        `<td style="text-align:left;padding:1px 4px 1px 0;word-break:break-word;">${escapeHtml(baseProductName(it.name))}</td>` +
+        `<td style="text-align:left;padding:1px 4px 1px 0;word-break:break-word;">${escapeHtml(labelProductDisplayName(baseProductName(it.name), it.sku))}</td>` +
         `<td style="text-align:center;padding:1px 4px;white-space:nowrap;">${it.weightGrams > 0 ? `${it.weightGrams} g` : ""}</td>` +
         `<td style="text-align:right;padding:1px 0 1px 4px;white-space:nowrap;">${it.quantity}</td>` +
         `</tr>`
@@ -139,7 +140,7 @@ interface LabelInput {
   receiverName: string;
   receiverPhone: string;
   receiverAddress: string;
-  items: { name: string; weightGrams: number; quantity: number }[];
+  items: { name: string; sku?: string; weightGrams: number; quantity: number }[];
   sortCode: string;
   printCount: number;
 }
@@ -310,6 +311,7 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
       const product = productById.get(it.productId) || productBySku.get(it.sku);
       return {
         name: product?.name || baseProductName(it.productName || it.sku || "Hàng hóa"),
+        sku: it.sku || product?.sku || "",
         weightGrams: resolveItemWeightGrams(product, it),
         quantity: Number(it.quantity) || 1,
       };

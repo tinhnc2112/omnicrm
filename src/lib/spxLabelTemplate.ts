@@ -130,6 +130,18 @@ export function fillSpxLabelTemplate(template: string, d: SpxLabelData): string 
   return out.replace(/\{[A-Z_]+\}/g, "");
 }
 
+/**
+ * Ten san pham CHI de in tren tem. Anh chot 11/12/2026: HANH in tren
+ * tem la "HA"; ten/SKU trong DB va ten mon gui SPX (HANH 100g/200g)
+ * giu nguyen day du. San pham khac giu nguyen ten.
+ */
+export function labelProductDisplayName(name: string, sku?: string): string {
+  const base = (name || "").replace(/\s*\([^()]*\)\s*$/, "").trim();
+  const skuBase = (sku || "").trim().toUpperCase().replace(/[-_ ]?(100|200)G?$/, "");
+  if (base.toUpperCase() === "HANH" || skuBase === "HANH") return "HA";
+  return base;
+}
+
 export function escapeHtml(s: string): string {
   return (s || "")
     .replace(/&/g, "&amp;")
