@@ -90,8 +90,11 @@ export interface Message {
   // chi cac tep nay duoc gui lai khi bam Thu lai, khong gui lai noi dung.
   sendFailedAttachments?: MessageAttachment[];
   sendError?: string;
-  // Giu semantics Message Tag khi thu lai tin gui loi.
-  sendAsOrderUpdate?: boolean;
+  // Giu semantics Human Agent khi thu lai tin gui loi chac chan.
+  sendAsHumanAgent?: boolean;
+  // Ket qua gui chua ro (timeout/mat xac nhan): khong cho thu lai de
+  // tranh gui trung; can doi chieu doan chat truoc.
+  sendUncertain?: boolean;
   detectedPhones?: string[];
   detectedAddress?: {
     original: string;

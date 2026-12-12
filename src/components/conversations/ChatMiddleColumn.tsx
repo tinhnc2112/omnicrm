@@ -46,6 +46,7 @@ import { MessageAttachment, QuickReply, Order } from "@/types";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
 import { QuickReplySlashMenu } from "./QuickReplySlashMenu";
 import { isAllowedFacebookCdnUrl, isAudioAttachment } from "@/lib/messageAttachments";
+import { getMessengerReplyWindow } from "@/lib/humanAgentLogic";
 
 function getSafeAttachmentUrl(url?: string): string {
   if (!url) return "#";
@@ -236,11 +237,10 @@ export function ChatMiddleColumn({
   const draftConversationId = activeConv?.id || "";
   const inputContent = conversationDraft?.content || "";
   const pendingAttachments = conversationDraft?.attachments || [];
-  // Gui tin dang cap nhat don hang (Message Tag POST_PURCHASE_UPDATE):
-  // Meta cho phep gui ca khi qua cua so 24h. Mac dinh TAT; chi bat khi
-  // tin nay that su la bao trang thai don hang (khong dung cho quang
-  // cao/chat thuong). Tu tat sau moi lan gui de tranh dung nham.
-  const sendAsOrderUpdate = conversationDraft?.sendAsOrderUpdate || false;
+  // Human Agent: chi khi khach da nhan qua 24h va chua qua 7 ngay,
+  // nhan vien phai tu xac nhan minh tu soan/gui tay. Mac dinh tat va
+  // draft bi xoa sau moi lan gui nen khong dung nham cho tin sau.
+  const humanAgentConfirmed = conversationDraft?.humanAgentConfirmed || false;
   const setInputContent = (
     value: string | ((prev: string) => string)
   ) => {
@@ -264,9 +264,9 @@ export function ChatMiddleColumn({
       attachments: typeof value === "function" ? value(prev) : value,
     });
   };
-  const setSendAsOrderUpdate = (value: boolean) => {
+  const setHumanAgentConfirmed = (value: boolean) => {
     if (!draftConversationId) return;
-    setConversationDraft(draftConversationId, { sendAsOrderUpdate: value });
+    setConversationDraft(draftConversationId, { humanAgentConfirmed: value });
   };
   const replyToDraft = conversationDraft?.replyTo;
   const setReplyToDraft = (replyTo: typeof replyToDraft) => {
@@ -426,6 +426,31 @@ export function ChatMiddleColumn({
     if (!Number.isFinite(t) || t <= 0) return true;
     return !spxEventTimes.some((eventTime) => Math.abs(eventTime - t) <= 30 * 60 * 1000);
   });
+
+  const latestCustomerMessageAt = [...sortedConversationMessages]
+    .reverse()
+    .find((m) => m.senderType === "CUSTOMER")?.createdAt;
+  const isFacebookMessageConversation =
+    activeConv?.platform === "FACEBOOK" && !isComment;
+  const replyWindow = getMessengerReplyWindow(latestCustomerMessageAt);
+  const replyWindowEndsAt =
+    replyWindow.status === "WITHIN_24H"
+      ? replyWindow.standardWindowEndsAtMs
+      : replyWindow.humanAgentWindowEndsAtMs;
+  const replyWindowEndsLabel = replyWindowEndsAt
+    ? new Intl.DateTimeFormat("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        day: "2-digit",
+        month: "2-digit",
+        timeZone: "Asia/Ho_Chi_Minh",
+      }).format(new Date(replyWindowEndsAt))
+    : "";
+  const humanAgentEligible =
+    isFacebookMessageConversation && replyWindow.status === "HUMAN_AGENT_ELIGIBLE";
+  const replyWindowBlocked =
+    isFacebookMessageConversation &&
+    (replyWindow.status === "EXPIRED_7D" || replyWindow.status === "UNKNOWN");
 
   // Dau "Da xem" (read receipt): chi hien duoi tin Trang gui cuoi cung khi
   // moc khach doc >= moc tin Trang gui moi nhat.
@@ -656,8 +681,20 @@ export function ChatMiddleColumn({
 
   const handleSend = () => {
     if (!inputContent.trim() && pendingAttachments.length === 0) return;
+    if (replyWindowBlocked) {
+      showToast(
+        replyWindow.status === "EXPIRED_7D"
+          ? "Tin cuối của khách đã quá 7 ngày nên không gửi tin tự do được."
+          : "Chưa xác định được tin cuối của khách. Bấm Đồng bộ rồi thử lại."
+      );
+      return;
+    }
+    if (humanAgentEligible && !humanAgentConfirmed) {
+      showToast("Tick xác nhận bạn tự soạn và gửi tay trước khi gửi dạng Human Agent.");
+      return;
+    }
     const accepted = sendMessage(activeConv.id, inputContent, pendingAttachments, {
-      asOrderUpdate: sendAsOrderUpdate,
+      asHumanAgent: humanAgentEligible,
       replyTo: replyToDraft,
     });
     // Loai chua ho tro (binh luan/Zalo co file): giu nguyen draft.
@@ -672,7 +709,7 @@ export function ChatMiddleColumn({
 
     // Kích hoạt bảng gợi ý khi có ký tự '/' ở đầu hoặc sau dấu cách
     const slashMatch = val.match(/(?:^|\s)\/([a-zA-Z0-9_\u00C0-\u024F\u1EA0-\u1EF9]*)$/);
-    if (slashMatch && isQuickReplySlashEnabled) {
+    if (slashMatch && isQuickReplySlashEnabled && !humanAgentEligible && !replyWindowBlocked) {
       setSlashQuery(slashMatch[1]);
       setIsSlashMenuOpen(true);
       setSlashSelectedIndex(0);
@@ -682,6 +719,15 @@ export function ChatMiddleColumn({
   };
 
   const handleSelectQuickReply = (reply: QuickReply) => {
+    if (humanAgentEligible || replyWindowBlocked) {
+      setIsSlashMenuOpen(false);
+      showToast(
+        humanAgentEligible
+          ? "Quá 24 giờ chỉ gửi nội dung nhân viên tự soạn tay, không dùng mẫu trả lời nhanh."
+          : "Hội thoại này hiện không gửi tin tự do được."
+      );
+      return;
+    }
     const regex = /(?:^|\s)\/([a-zA-Z0-9_\u00C0-\u024F\u1EA0-\u1EF9]*)$/;
     let updated = inputContent.replace(regex, (match) => {
       const prefix = match.startsWith(" ") ? " " : "";
@@ -696,7 +742,6 @@ export function ChatMiddleColumn({
 
     if (isQuickReplyAutoSend) {
       const accepted = sendMessage(activeConv.id, updated, pendingAttachments, {
-        asOrderUpdate: sendAsOrderUpdate,
         replyTo: replyToDraft,
       });
       if (accepted) {
@@ -1440,25 +1485,29 @@ export function ChatMiddleColumn({
                   {msg.sendStatus === "partial" && (
                     <div className="flex items-center gap-2 mt-1 px-1 text-[11px] text-amber-700" role="alert">
                       <span>{msg.sendError || "Một số tệp chưa gửi được."}</span>
-                      <button
-                        type="button"
-                        onClick={() => retrySendMessage(activeConv.id, msg.id)}
-                        className="font-medium underline underline-offset-2 cursor-pointer hover:text-amber-800"
-                      >
-                        Gửi lại tệp chưa gửi
-                      </button>
+                      {!msg.sendUncertain && (
+                        <button
+                          type="button"
+                          onClick={() => retrySendMessage(activeConv.id, msg.id)}
+                          className="font-medium underline underline-offset-2 cursor-pointer hover:text-amber-800"
+                        >
+                          Gửi lại tệp chưa gửi
+                        </button>
+                      )}
                     </div>
                   )}
                   {msg.sendStatus === "failed" && (
                     <div className="flex items-center gap-2 mt-1 px-1 text-[11px] text-rose-600" role="alert">
                       <span>Gửi lỗi{msg.sendError ? `: ${msg.sendError}` : ""}</span>
-                      <button
-                        type="button"
-                        onClick={() => retrySendMessage(activeConv.id, msg.id)}
-                        className="font-medium underline underline-offset-2 cursor-pointer hover:text-rose-700"
-                      >
-                        Thử lại
-                      </button>
+                      {!msg.sendUncertain && (
+                        <button
+                          type="button"
+                          onClick={() => retrySendMessage(activeConv.id, msg.id)}
+                          className="font-medium underline underline-offset-2 cursor-pointer hover:text-rose-700"
+                        >
+                          Thử lại
+                        </button>
+                      )}
                     </div>
                   )}
                   {(isLastMessage || msg.id === seenAgentMessageId) && (
@@ -1618,10 +1667,6 @@ export function ChatMiddleColumn({
           }}
         />
 
-        {/* Goi tin dang cap nhat don hang (Message Tag POST_PURCHASE_UPDATE):
-            chi bat khi tin nay la bao trang thai don hang — gui duoc ca khi
-            khach da im qua 24h. Khong dung cho quang cao hay chat thuong
-            (Meta cam, co the khoa quyen gui tin). Mac dinh tat. */}
         {replyToDraft && (
           <div className="mb-2 flex items-start gap-2 rounded-[14px] bg-[#F5F5F7] border border-[#D2D2D7] px-3 py-2">
             <Reply className="mt-0.5 w-4 h-4 shrink-0 text-[#0071E3]" />
@@ -1644,22 +1689,52 @@ export function ChatMiddleColumn({
             </button>
           </div>
         )}
-        <div className="flex items-center gap-2 pb-2">
-          <label className="flex items-center gap-1.5 cursor-pointer select-none shrink-0">
-            <input
-              type="checkbox"
-              checked={sendAsOrderUpdate}
-              onChange={(e) => setSendAsOrderUpdate(e.target.checked)}
-              className="w-4 h-4 accent-[#0071E3] cursor-pointer"
-            />
-            <span className={`text-xs ${sendAsOrderUpdate ? "text-[#0071E3] font-medium" : "text-[#424245]"}`}>
-              Gửi dạng cập nhật đơn hàng
-            </span>
-          </label>
-          <span className="text-[11px] text-[#6E6E73] truncate" title="Chỉ dùng cho tin báo trạng thái đơn hàng (đã xác nhận / đang giao / đã giao). Gửi được cả khi khách đã im quá 24h. Không dùng cho quảng cáo hay chat thường.">
-            Chỉ dùng cho tin báo đơn hàng — gửi được cả khi quá 24h
-          </span>
-        </div>
+        {isFacebookMessageConversation && (
+          <div
+            className={`mb-2 rounded-[14px] border px-3 py-2 text-xs leading-relaxed ${
+              replyWindow.status === "WITHIN_24H"
+                ? "border-[#B9D9F8] bg-[#EAF4FE] text-[#174A7C]"
+                : humanAgentEligible
+                  ? "border-amber-300 bg-amber-50 text-amber-900"
+                  : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+            role="status"
+          >
+            {replyWindow.status === "WITHIN_24H" && (
+              <span>
+                Còn trong cửa sổ 24 giờ của Meta
+                {replyWindowEndsLabel ? `, đến ${replyWindowEndsLabel}` : ""}. Gửi tin thường được.
+              </span>
+            )}
+            {humanAgentEligible && (
+              <div className="space-y-1.5">
+                <p>
+                  Khách đã nhắn quá 24 giờ, còn trong cửa sổ Human Agent 7 ngày
+                  {replyWindowEndsLabel ? ` đến ${replyWindowEndsLabel}` : ""}. Chỉ nhân viên tự soạn/gửi tay nội dung liên quan yêu cầu của khách; không dùng AI, tự động, quảng cáo hay báo giá hàng loạt.
+                </p>
+                <label className="flex items-start gap-2 cursor-pointer select-none font-medium">
+                  <input
+                    type="checkbox"
+                    checked={humanAgentConfirmed}
+                    onChange={(e) => setHumanAgentConfirmed(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#0071E3] cursor-pointer"
+                  />
+                  <span>Tôi tự soạn và gửi tay tin này cho khách</span>
+                </label>
+              </div>
+            )}
+            {replyWindow.status === "EXPIRED_7D" && (
+              <span>
+                Tin cuối của khách đã quá 7 ngày nên không gửi tin tự do được. Cần khách nhắn lại, dùng mẫu Utility đã duyệt, hoặc quảng cáo/tin marketing đúng điều kiện.
+              </span>
+            )}
+            {replyWindow.status === "UNKNOWN" && (
+              <span>
+                Chưa xác định được tin cuối của khách nên chưa gửi. Bấm Đồng bộ để cập nhật hội thoại rồi thử lại.
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="flex items-end space-x-1.5">
           {/* Nut "+" tron xam kieu Pancake (chi mobile): dinh kem tep */}

@@ -51,13 +51,13 @@ export interface DraftOrderState {
 export interface ConversationDraft {
   content: string;
   attachments: MessageAttachment[];
-  sendAsOrderUpdate: boolean;
+  humanAgentConfirmed: boolean;
   replyTo?: MessageReplySnapshot;
 }
 export const EMPTY_CONVERSATION_DRAFT: ConversationDraft = {
   content: "",
   attachments: [],
-  sendAsOrderUpdate: false,
+  humanAgentConfirmed: false,
 };
 
 export function emptyDraftOrder(warehouseId = ""): DraftOrderState {
@@ -286,7 +286,7 @@ interface CrmStore {
   clearConversationDraft: (conversationId: string) => void;
   // Tra false khi khong nhan gui (binh luan/loai chua ho tro/file Zalo)
   // de UI giu nguyen draft, khong xoa nhu da gui.
-  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asOrderUpdate?: boolean; replyTo?: MessageReplySnapshot }) => boolean;
+  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asHumanAgent?: boolean; replyTo?: MessageReplySnapshot }) => boolean;
   retrySendMessage: (conversationId: string, messageId: string) => void;
   toggleMessageReaction: (conversationId: string, messageId: string, emoji: string) => void;
 
@@ -660,8 +660,8 @@ async function deliverMessage(
         ),
       },
     }));
-  const markFailed = (error: string) =>
-    patchMessage({ sendStatus: "failed", sendError: error });
+  const markFailed = (error: string, uncertain = false) =>
+    patchMessage({ sendStatus: "failed", sendError: error, sendUncertain: uncertain || undefined });
   const markSent = (serverMessage?: Message) => {
     if (serverMessage && serverMessage.id && serverMessage.id !== messageId) {
       set((state) => {
@@ -724,9 +724,10 @@ async function deliverMessage(
           channelId: currentConv?.channelId,
           text: retryAttachmentsOnly ? "" : msg.content,
           attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
-          // Message Tag chi khi nguoi dung bat o hop thu; thu lai giu
-          // nguyen lua chon cua tin goc.
-          asOrderUpdate: msg.sendAsOrderUpdate === true ? true : undefined,
+          // Human Agent chi khi nhan vien da xac nhan tu soan/gui tay
+          // o hop thu; thu lai giu nguyen lua chon cua tin goc.
+          asHumanAgent: msg.sendAsHumanAgent === true ? true : undefined,
+          manualHumanReply: msg.sendAsHumanAgent === true ? true : undefined,
         }),
       });
       const data = (await res.json().catch(() => null)) as
@@ -744,10 +745,16 @@ async function deliverMessage(
             attachmentResults?: unknown[];
             failedAttachments?: MessageAttachment[];
             failedAttachmentIndexes?: number[];
+            uncertain?: boolean;
+            uncertainAttachmentIndexes?: number[];
           }
         | null;
       if (!res.ok || data?.success === false) {
-        throw new Error(data?.error || "Không gửi được tin nhắn qua Facebook");
+        const sendError = new Error(data?.error || "Không gửi được tin nhắn qua Facebook") as Error & {
+          uncertain?: boolean;
+        };
+        sendError.uncertain = data?.uncertain === true;
+        throw sendError;
       }
       const serverMessage =
         data?.message ||
@@ -804,6 +811,11 @@ async function deliverMessage(
                 ? `Đã gửi nội dung nhưng ${partialAttachments.length}/${sentAttachments.length} tệp chưa gửi được.`
                 : "Đã gửi nội dung nhưng một số tệp chưa gửi được (máy chủ chưa cho biết tệp nào).",
               sendFailedAttachments: partialAttachments,
+              sendUncertain:
+                data?.uncertain === true ||
+                (data?.uncertainAttachmentIndexes?.length || 0) > 0
+                  ? true
+                  : undefined,
               createdAt: new Date().toISOString(),
             });
           }
@@ -863,7 +875,10 @@ async function deliverMessage(
         : "Loại hội thoại này chưa hỗ trợ gửi tin trong OmniCRM — tin này chưa được gửi."
     );
   } catch (e) {
-    markFailed(e instanceof Error ? e.message : "Lỗi kết nối khi gửi tin");
+    markFailed(
+      e instanceof Error ? e.message : "Lỗi kết nối khi gửi tin",
+      Boolean((e as { uncertain?: boolean } | null)?.uncertain)
+    );
   }
 }
 
@@ -1933,7 +1948,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       detectedPhones: phones.length > 0 ? phones : undefined,
       sendStatus: "sending",
       replyTo: options?.replyTo,
-      sendAsOrderUpdate: options?.asOrderUpdate === true ? true : undefined,
+      sendAsHumanAgent: options?.asHumanAgent === true ? true : undefined,
     };
 
     // Optimistic: hien ngay trong khung chat (khong cho poll/server).
@@ -1994,13 +2009,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
 
   retrySendMessage: (conversationId, messageId) => {
     const msg = (get().messages[conversationId] || []).find((m) => m.id === messageId);
-    if (!msg || msg.sendStatus === "sending") return;
+    if (!msg || msg.sendStatus === "sending" || msg.sendUncertain) return;
     set((state) => ({
       messages: {
         ...state.messages,
         [conversationId]: (state.messages[conversationId] || []).map((m) =>
           m.id === messageId
-            ? { ...m, sendStatus: "sending" as const, sendError: undefined }
+            ? { ...m, sendStatus: "sending" as const, sendError: undefined, sendUncertain: undefined }
             : m
         ),
       },

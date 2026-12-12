@@ -1,5 +1,5 @@
 // UI/store scope guards (priority 1+8):
-// - chat draft/file/order-update checkbox and POS draft are keyed by
+// - chat draft/file/human-agent confirmation and POS draft are keyed by
 //   conversation/customer, never carried to the next customer;
 // - no first-conversation fallback in chat/POS columns;
 // - POS save never overwrites a NEW order matched only by last 9 phone
@@ -32,11 +32,11 @@ test("no first-conversation fallback in chat/POS/store submit", () => {
   assert.doesNotMatch(store, /state\.conversations\[0\]/);
 });
 
-test("chat draft, files and order-update checkbox are keyed by conversation", () => {
+test("chat draft, files and human-agent confirmation are keyed by conversation", () => {
   assert.match(store, /conversationDrafts: Record<string, ConversationDraft>/);
   assert.match(store, /setConversationDraft: \(conversationId, patch\)/);
   assert.match(chat, /conversationDraft: conv \? s\.conversationDrafts\[conv\.id\] : undefined/);
-  assert.match(chat, /const sendAsOrderUpdate = conversationDraft\?\.sendAsOrderUpdate/);
+  assert.match(chat, /const humanAgentConfirmed = conversationDraft\?\.humanAgentConfirmed/);
   // Upload is pinned to the conversation chosen at pick time.
   assert.match(chat, /const uploadConversationId = activeConv\.id/);
   assert.match(chat, /setConversationDraft\(uploadConversationId/);

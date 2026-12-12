@@ -12,7 +12,7 @@ import {
   normalizeAdAccountId,
   shouldIncludeAd,
 } from "./facebookAdsLogic.js";
-import { buildMetaReplyTo } from "./messageReplyLogic";
+import { buildMessengerMessagePayload } from "./humanAgentLogic";
 
 export interface MetaSendResponse {
   recipient_id: string;
@@ -182,26 +182,25 @@ export class MetaFacebookClient {
   ): Promise<MetaSendResponse> {
     return this.sendGraphMessage(
       pageAccessToken,
-      {
-        recipient: { id: recipientPsid },
-        messaging_type: "RESPONSE",
-        ...buildMetaReplyTo(replyToMid),
+      buildMessengerMessagePayload({
+        recipientPsid,
+        mode: "RESPONSE",
+        replyToMid,
         message: { text: text.trim() },
-      },
+      }),
       "Lỗi gửi tin nhắn qua Meta Graph API"
     );
   }
 
   /**
-   * 1a. Gửi tin cập nhật đơn hàng qua Message Tag POST_PURCHASE_UPDATE.
-   * Meta cho phép loại tin này cả khi đã quá cửa sổ 24h (tin RESPONSE
-   * thường sẽ bị lỗi #10). CHỈ dùng cho tin báo trạng thái đơn hàng thật
-   * (đã xác nhận / đang chuẩn bị / đang giao / đã giao). TUYỆT ĐỐI không
-   * dùng cho quảng cáo, chào hàng hay chat thường — Meta có thể phạt hoặc
-   * khóa quyền gửi tin của app.
-   * POST https://graph.facebook.com/v21.0/me/messages (token ở header Authorization)
+   * 1a. Nhân viên tự soạn/gửi tay khi khách đã nhắn quá 24 giờ nhưng
+   * chưa quá 7 ngày. Route phía server là nơi kiểm tra phiên nhân viên,
+   * mốc tin cuối của khách và xác nhận gửi tay trước khi gọi hàm này.
+   * App phải được Meta duyệt quyền human_agent + Business Verification;
+   * chưa duyệt thì Meta sẽ từ chối. Không dùng cho AI/bot/tự động/
+   * quảng cáo/báo giá hàng loạt.
    */
-  async sendOrderUpdateMessage(
+  async sendHumanAgentMessage(
     pageAccessToken: string,
     recipientPsid: string,
     text: string,
@@ -209,14 +208,13 @@ export class MetaFacebookClient {
   ): Promise<MetaSendResponse> {
     return this.sendGraphMessage(
       pageAccessToken,
-      {
-        recipient: { id: recipientPsid },
-        messaging_type: "MESSAGE_TAG",
-        tag: "POST_PURCHASE_UPDATE",
-        ...buildMetaReplyTo(replyToMid),
+      buildMessengerMessagePayload({
+        recipientPsid,
+        mode: "HUMAN_AGENT",
+        replyToMid,
         message: { text: text.trim() },
-      },
-      "Lỗi gửi tin cập nhật đơn hàng qua Meta Graph API"
+      }),
+      "Lỗi gửi tin Human Agent qua Meta Graph API"
     );
   }
 
@@ -228,14 +226,15 @@ export class MetaFacebookClient {
     recipientPsid: string,
     type: "image" | "file" | "video" | "audio",
     url: string,
-    replyToMid?: string
+    replyToMid?: string,
+    options?: { humanAgent?: boolean }
   ): Promise<MetaSendResponse> {
     return this.sendGraphMessage(
       pageAccessToken,
-      {
-        recipient: { id: recipientPsid },
-        messaging_type: "RESPONSE",
-        ...buildMetaReplyTo(replyToMid),
+      buildMessengerMessagePayload({
+        recipientPsid,
+        mode: options?.humanAgent ? "HUMAN_AGENT" : "RESPONSE",
+        replyToMid,
         message: {
           attachment: {
             type,
@@ -245,8 +244,10 @@ export class MetaFacebookClient {
             },
           },
         },
-      },
-      "Lỗi gửi file đính kèm qua Meta Graph API"
+      }),
+      options?.humanAgent
+        ? "Lỗi gửi file đính kèm Human Agent qua Meta Graph API"
+        : "Lỗi gửi file đính kèm qua Meta Graph API"
     );
   }
 

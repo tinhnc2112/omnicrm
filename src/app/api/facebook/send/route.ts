@@ -12,8 +12,10 @@ import { isHttpsOrLocalhostUrl } from "@/lib/securityUtils";
 import { appendSentFacebookMessage } from "@/lib/realConversationsStore";
 import { getPrisma } from "@/lib/prisma";
 import { replySnapshotFromMessage, type MessageReplySnapshot } from "@/lib/messageReplyLogic";
+import { SESSION_COOKIE, verifySession } from "@/lib/authToken";
+import { decideMessengerSend } from "@/lib/humanAgentLogic";
 
-function metaSendErrorResponse(error: any) {
+function metaSendErrorResponse(error: any, sendMode?: "RESPONSE" | "HUMAN_AGENT") {
   const metaCode = error?.metaCode;
   const metaSubcode = error?.metaSubcode;
   console.error("Gửi tin Facebook thất bại:", {
@@ -43,9 +45,13 @@ function metaSendErrorResponse(error: any) {
     return NextResponse.json({ success:false, code:"THREAD_CONTROLLED_BY_ANOTHER_APP", metaCode, metaSubcode,
       error:"Không gửi được vì một ứng dụng khác đang kiểm soát đoạn chat này. Vào Cài đặt Trang → Tin nhắn nâng cao (Conversation Routing) → chọn Omni CRM làm ứng dụng mặc định, rồi gửi lại. Khi đó AI Meta có thể không còn tự giữ/trả lời các đoạn chat mới." }, { status:409 });
   }
+  if (sendMode === "HUMAN_AGENT" && [10, 100, 200, 230].includes(metaCode)) {
+    return NextResponse.json({ success:false, code:"HUMAN_AGENT_NOT_APPROVED", metaCode, metaSubcode,
+      error:"Meta chưa cho OmniCRM gửi dạng Human Agent. App cần được duyệt quyền human_agent và hoàn tất Business Verification; trước khi được duyệt, tin quá 24 giờ vẫn bị Meta chặn." }, { status:403 });
+  }
   if (metaCode === 10 && [2018278, 2534022, 2018065].includes(metaSubcode)) {
     return NextResponse.json({ success:false, code:"OUTSIDE_24H_WINDOW", metaCode, metaSubcode,
-      error:"Không gửi được tin thường vì khách chưa nhắn lại trong 24 giờ gần nhất. Chỉ tick “Gửi dạng cập nhật đơn hàng” nếu nội dung thật sự là cập nhật trạng thái đơn; tin chat thường phải chờ khách nhắn lại hoặc dùng mẫu Utility đã duyệt." }, { status:422 });
+      error:"Không gửi được tin thường vì khách chưa nhắn lại trong 24 giờ gần nhất. Trong vòng 7 ngày, nhân viên có thể tự soạn/gửi tay dạng Human Agent nếu app đã được Meta duyệt quyền human_agent; quá 7 ngày phải chờ khách nhắn lại hoặc dùng mẫu Utility đã duyệt." }, { status:422 });
   }
   if (metaCode === 200 || metaCode === 230) {
     return NextResponse.json({ success:false, code:"PAGES_MESSAGING_NOT_LIVE", metaCode, metaSubcode,
@@ -61,7 +67,18 @@ function metaSendErrorResponse(error: any) {
 
 export async function POST(req: NextRequest) {
   const timing = new RequestTiming();
+  let sendMode: "RESPONSE" | "HUMAN_AGENT" | undefined;
   try {
+    // Middleware đã chặn chưa đăng nhập; kiểm tra lại tại route để
+    // Human Agent chỉ gắn với hành động của nhân viên có phiên thật,
+    // không phải job tự động/AI gọi nội bộ.
+    const session = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);
+    if (!session) {
+      return NextResponse.json(
+        { success: false, code: "STAFF_SESSION_REQUIRED", error: "Cần đăng nhập nhân viên để gửi tin." },
+        { status: 401 }
+      );
+    }
     const body = await req.json().catch(() => ({}));
     // Cached config (5s TTL, invalidated on write): no Neon round-trip
     // on the hot path in the common case, and the channel list comes
@@ -80,7 +97,8 @@ export async function POST(req: NextRequest) {
     const recipientPsid = typeof body.recipientPsid === "string" ? body.recipientPsid : "";
     const text = typeof body.text === "string" ? body.text : "";
     const attachments = Array.isArray(body.attachments) ? body.attachments : [];
-    const asOrderUpdate = body.asOrderUpdate === true;
+    const asHumanAgent = body.asHumanAgent === true;
+    const manualHumanReply = body.manualHumanReply === true;
     const conversationId = typeof body.conversationId === "string" ? body.conversationId : "";
     const replyToMessageId =
       typeof body.replyToMessageId === "string" ? body.replyToMessageId.trim() : "";
@@ -94,36 +112,66 @@ export async function POST(req: NextRequest) {
 
     const pageId = channelPage?.pageId || config.pageId || "";
 
-    // Trich dan: server tu kiem tra tin goc thuoc dung hoi thoai, dung
-    // Trang va dung khach nhan. Client chi gui id tin trong OmniCRM,
-    // khong duoc tu chi dinh mid tuy y de tranh trich/gui nham khach.
+    if (body.asOrderUpdate === true) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "RETIRED_MESSAGE_TAG",
+          error:
+            "Thẻ cập nhật đơn hàng POST_PURCHASE_UPDATE đã bị Meta ngừng từ 27/04/2026 nên OmniCRM không gửi bằng thẻ này nữa. Cập nhật đơn ngoài 24 giờ dùng mẫu Utility đã duyệt; trả lời tay trong 7 ngày dùng Human Agent.",
+        },
+        { status: 422 }
+      );
+    }
+    if (!conversationId || !pageId) {
+      return NextResponse.json(
+        { success: false, code: "CONVERSATION_REQUIRED", error: "Thiếu hội thoại/Trang của tin cần gửi nên chưa gửi." },
+        { status: 400 }
+      );
+    }
+
+    // Server tự kiểm tra hội thoại thuộc đúng Trang, đúng khách nhận và
+    // mốc tin cuối của khách. Client không được tự khai cửa sổ 24h/7
+    // ngày hay chỉ định mid trích dẫn tùy ý.
+    const prisma = getPrisma();
+    const conversation = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: { channel: true, customer: true },
+    });
+    const recipientMatches =
+      conversation?.customer?.fbUserPsid === recipientPsid ||
+      conversationId === `fb_conv_${pageId}_${recipientPsid}` ||
+      conversationId === `fb_conv_${recipientPsid}`;
+    if (
+      !conversation ||
+      conversation.channel?.externalId !== pageId ||
+      !recipientMatches
+    ) {
+      return NextResponse.json(
+        { success: false, code: "CONVERSATION_TARGET_INVALID", error: "Hội thoại không thuộc đúng Trang/khách này nên chưa gửi." },
+        { status: 400 }
+      );
+    }
+    const latestCustomerMessage = await prisma.message.findFirst({
+      where: { conversationId, senderType: "CUSTOMER" },
+      orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
+      select: { createdAt: true },
+    });
+    const decision = decideMessengerSend({
+      lastCustomerAt: latestCustomerMessage?.createdAt,
+      requestedHumanAgent: asHumanAgent,
+      manualHumanReply,
+    });
+    if (!decision.allowed) {
+      return NextResponse.json(
+        { success: false, code: decision.code, error: decision.error },
+        { status: 422 }
+      );
+    }
+    sendMode = decision.mode;
+
     let replyTo: MessageReplySnapshot | undefined;
     if (replyToMessageId) {
-      if (!conversationId || !pageId) {
-        return NextResponse.json(
-          { success: false, code: "REPLY_TARGET_INVALID", error: "Thiếu hội thoại của tin cần trích dẫn nên chưa gửi." },
-          { status: 400 }
-        );
-      }
-      const prisma = getPrisma();
-      const conversation = await prisma.conversation.findUnique({
-        where: { id: conversationId },
-        include: { channel: true, customer: true },
-      });
-      const recipientMatches =
-        conversation?.customer?.fbUserPsid === recipientPsid ||
-        conversationId === `fb_conv_${pageId}_${recipientPsid}` ||
-        conversationId === `fb_conv_${recipientPsid}`;
-      if (
-        !conversation ||
-        conversation.channel?.externalId !== pageId ||
-        !recipientMatches
-      ) {
-        return NextResponse.json(
-          { success: false, code: "REPLY_TARGET_INVALID", error: "Tin cần trích dẫn không thuộc đúng hội thoại/Trang này nên chưa gửi." },
-          { status: 400 }
-        );
-      }
       const quoted = await prisma.message.findFirst({
         where: {
           id: replyToMessageId,
@@ -201,8 +249,8 @@ export async function POST(req: NextRequest) {
     let textResult: { message_id?: string } | null = null;
     if (text.trim()) {
       textResult = await sendWithThreadRetry(() =>
-        asOrderUpdate
-          ? metaClient.sendOrderUpdateMessage(pageAccessToken, recipientPsid, text, replyTo?.externalMsgId)
+        sendMode === "HUMAN_AGENT"
+          ? metaClient.sendHumanAgentMessage(pageAccessToken, recipientPsid, text, replyTo?.externalMsgId)
           : metaClient.sendMessage(pageAccessToken, recipientPsid, text, replyTo?.externalMsgId)
       );
       timing.mark("graph");
@@ -246,7 +294,8 @@ export async function POST(req: NextRequest) {
             recipientPsid,
             attType,
             attUrl,
-            !text.trim() && index === 0 ? replyTo?.externalMsgId : undefined
+            !text.trim() && index === 0 ? replyTo?.externalMsgId : undefined,
+            { humanAgent: sendMode === "HUMAN_AGENT" }
           )
         );
         attachmentResults.push(attRes);
@@ -309,6 +358,6 @@ export async function POST(req: NextRequest) {
     res.headers.set("Server-Timing", timing.header());
     return res;
   } catch (error) {
-    return metaSendErrorResponse(error);
+    return metaSendErrorResponse(error, sendMode);
   }
 }

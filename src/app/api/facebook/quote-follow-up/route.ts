@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
       candidates: preview.candidates.map(publicQuoteCandidate),
       campaigns,
       metaNotice:
-        "Chỉ gửi tin thường cho khách còn trong 24 giờ từ tin cuối của khách. Nhóm ngoài 24 giờ cần Marketing Messages/opt-in hoặc mẫu được Meta duyệt phù hợp; OmniCRM không dùng POST_PURCHASE_UPDATE cho chăm sóc bán hàng. Nếu pages_messaging chưa được duyệt hoặc ứng dụng chưa Live, Meta có thể chặn khách thường.",
+        "Chỉ gửi tin thường cho khách còn trong 24 giờ từ tin cuối của khách. Nhóm ngoài 24 giờ cần Marketing Messages/opt-in hoặc mẫu được Meta duyệt phù hợp; OmniCRM không dùng Human Agent cho chăm sóc bán hàng hàng loạt. Nếu pages_messaging chưa được duyệt hoặc ứng dụng chưa Live, Meta có thể chặn khách thường.",
       criteria:
         "Hội thoại Messenger (không gồm bình luận/Zalo) mà Trang đã gửi nội dung có cụm báo giá/bảng giá hoặc các mức tiền kèm ngữ cảnh sản phẩm/giá; loại khách đã mua sau báo giá, đang có đơn mở, đã giao thành công/đã thu tiền, bị chặn hoặc không còn PSID.",
     });
