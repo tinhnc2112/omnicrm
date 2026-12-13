@@ -198,3 +198,22 @@ test("ingest creates conversation before message and routes are honest", () => {
   assert.match(route, /Thiếu phase/);
   assert.doesNotMatch(route, /success: true, phase, done: true/);
 });
+
+test("merge backfills message gap beyond the 25-message window", () => {
+  const store = read("src/lib/realConversationsStore.ts");
+  // Gap detection: full 25-message window whose oldest message is not
+  // in DB yet, then page older messages until a known id is reached.
+  assert.match(store, /rawMsgs\.length >= 25/);
+  assert.match(store, /!existingMessageById\.has\(sortedMsgs\[0\]\.id\)/);
+  assert.match(store, /getConversationMessagesPage\(/);
+  assert.match(store, /knownRows\.length > 0\) break/);
+  const client = read("src/lib/metaFacebookClient.ts");
+  assert.match(client, /getConversationByUserId/);
+  assert.match(client, /user_id: psid/);
+});
+
+test("webhook ingests standby events while Business Agent holds thread", () => {
+  const webhook = read("src/app/api/webhooks/facebook/route.ts");
+  assert.match(webhook, /entry\.standby/);
+  assert.match(webhook, /messagingEvents/);
+});
