@@ -1089,7 +1089,7 @@ export function shortenShippingStatus(text: string): string {
   return code ? `${status} (${code.toUpperCase()})` : status;
 }
 
-async function mergeRawConversation(
+export async function mergeRawConversation(
   prisma: any,
   page: { pageId: string; pageName: string; pageAccessToken?: string },
   raw: any
@@ -1227,8 +1227,8 @@ async function mergeRawConversation(
   }
 
   // Xu ly cac tin nhan ben trong cuoc hoi thoai
-  const rawMsgs = raw.messages?.data || [];
-  const sortedMsgs = [...rawMsgs].reverse();
+  let rawMsgs = raw.messages?.data || [];
+  let sortedMsgs = [...rawMsgs].reverse();
   // Doc tin da co theo lo (1 query thay cho 1 query/tin). Dong bo cham
   // la nguyen nhan watermark dung yen hon 1 ngay (07/12): moi hoi thoai
   // 25 tin tung ton 25 findUnique noi tiep tren pool Neon 5 ket noi.
@@ -1240,6 +1240,61 @@ async function mergeRawConversation(
       })
     : [];
   const existingMessageById = new Map<string, { id: string; content: string; attachments: unknown; replyToExternalMsgId?: string | null }>(existingMessageRows.map((m: any) => [m.id, m]));
+
+  // Keo bu khoang trong tin nhan: danh sach hoi thoai chi nhung 25 tin
+  // moi nhat. Neu giua hai lan Dong bo co hon 25 tin moi (vd AI Meta va
+  // khach trao doi lien tuc), tin o giua roi khoi cua so 25 va khong bao
+  // gio ve app (ca don 0125: tin "lay 2l toi 2l hanh" 13/12). Dau hieu:
+  // cua so day 25 tin va tin cu nhat trong cua so chua co trong DB, trong
+  // khi hoi thoai da ton tai tu truoc. Khi do doc tiep cac trang tin cu
+  // hon cua dung hoi thoai nay cho toi khi cham tin da co trong DB
+  // (toi da 4 trang = 100 tin de khong keo dai lan Dong bo).
+  if (
+    existingConv &&
+    !createdConvHere &&
+    rawMsgs.length >= 25 &&
+    sortedMsgs.length > 0 &&
+    !existingMessageById.has(sortedMsgs[0].id) &&
+    raw.id &&
+    page.pageAccessToken
+  ) {
+    try {
+      let after: string | null = raw.messages?.paging?.cursors?.after || null;
+      const older: any[] = [];
+      for (let pageNo = 0; pageNo < 4; pageNo++) {
+        const res = await metaClient.getConversationMessagesPage(
+          raw.id,
+          page.pageAccessToken,
+          25,
+          after
+        );
+        if (res.messages.length === 0) break;
+        older.push(...res.messages);
+        const olderIds = res.messages.map((m: any) => m.id).filter(Boolean);
+        const knownRows = olderIds.length
+          ? await prisma.message.findMany({
+              where: { id: { in: olderIds } },
+              select: { id: true, content: true, attachments: true, replyToExternalMsgId: true },
+            })
+          : [];
+        for (const row of knownRows) existingMessageById.set(row.id, row);
+        // Cham tin da co trong DB -> da noi lien khoang trong, dung lai.
+        if (knownRows.length > 0) break;
+        after = res.nextAfter;
+        if (!after) break;
+      }
+      if (older.length > 0) {
+        const seen = new Set(rawMsgs.map((m: any) => m.id));
+        rawMsgs = [...rawMsgs, ...older.filter((m: any) => !seen.has(m.id))];
+        sortedMsgs = [...rawMsgs].reverse();
+      }
+    } catch (e) {
+      // Keo bu that bai thi merge cua so 25 nhu cu; lan Dong bo sau thu
+      // lai (tin cu nhat trong cua so van chua co trong DB).
+      console.error("[sync] keo bu tin cu that bai:", e);
+    }
+  }
+
   // Seq bat dau: tiep noi sau tin cuoi hien co.
   let seq = await nextSeq(prisma, conversationId);
   // Co chen tin moi that trong lan sync nay khong (de quyet dinh co can
