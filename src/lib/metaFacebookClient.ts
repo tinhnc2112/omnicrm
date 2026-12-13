@@ -446,6 +446,61 @@ export class MetaFacebookClient {
    * attachment.payload.text).
    * GET https://graph.facebook.com/v21.0/{message-id}?fields=...
    */
+  /**
+   * 5d. Doc hoi thoai cua MOT khach theo PSID, kem toi da `messageLimit`
+   * tin moi nhat. Dung de doi chieu/keo bu khi tin khach nam ngoai cua
+   * so 25 tin nhung trong danh sach hoi thoai.
+   * GET /{page_id}/conversations?user_id={psid}&fields=...messages.limit(N){...}
+   */
+  async getConversationByUserId(
+    pageId: string,
+    pageAccessToken: string,
+    psid: string,
+    messageLimit = 100
+  ) {
+    const fields =
+      `id,snippet,updated_time,unread_count,link,participants{id,name,email},messages.limit(${messageLimit}){id,message,created_time,from,reply_to,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker}`;
+    const data: any = await this.graphRequest(`${pageId}/conversations`, pageAccessToken, {
+      params: { user_id: psid, fields },
+      timeoutMs: 20000,
+      fallbackError: "Không đọc được hội thoại của khách từ Facebook",
+    });
+    return (data.data || [])[0] || null;
+  }
+
+  /**
+   * 5e. Doc MOT trang tin cu hon cua mot hoi thoai (phan trang bang
+   * cursor after). Dung khi cua so 25 tin nhung chua cham toi tin da co
+   * trong DB — tuc la co khoang trong tin nhan o giua.
+   * GET /{thread_id}/messages?fields=...&limit=25[&after=...]
+   */
+  async getConversationMessagesPage(
+    threadId: string,
+    pageAccessToken: string,
+    limit = 25,
+    after?: string | null
+  ): Promise<{ messages: any[]; nextAfter: string | null }> {
+    const fields =
+      "id,message,created_time,from,reply_to,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload},sticker";
+    const data: any = await this.graphRequest(
+      `${encodeURIComponent(threadId)}/messages`,
+      pageAccessToken,
+      {
+        params: {
+          fields,
+          limit: String(limit),
+          ...(after ? { after } : {}),
+        },
+        timeoutMs: 20000,
+        fallbackError: "Không đọc được tin nhắn cũ từ Facebook",
+      }
+    );
+    return {
+      messages: data.data || [],
+      nextAfter: data.paging?.cursors?.after || null,
+    };
+  }
+
   async getMessageById(messageId: string, pageAccessToken: string) {
     const fields =
       "id,message,created_time,from,reply_to,attachments{id,type,mime_type,name,size,file_url,image_data,video_data,payload}";
