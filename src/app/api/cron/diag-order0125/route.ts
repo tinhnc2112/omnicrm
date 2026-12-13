@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 import { getFbWebhookConfig } from "@/lib/webhookConfig";
 import { metaClient } from "@/lib/metaFacebookClient";
+import { mergeRawConversation } from "@/lib/realConversationsStore";
 
 export const dynamic = "force-dynamic";
 
@@ -93,6 +94,13 @@ export async function GET(req: NextRequest) {
           100
         );
         const gmsgs = raw?.messages?.data || [];
+        if (req.nextUrl.searchParams.get("action") === "backfill" && raw) {
+          await mergeRawConversation(
+            prisma,
+            { pageId: page.pageId, pageName: page.pageName, pageAccessToken: page.pageAccessToken },
+            raw
+          );
+        }
         graphOut.push({
           pageId: page.pageId,
           threadId: raw?.id || null,
