@@ -124,8 +124,16 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        if (entry.messaging && Array.isArray(entry.messaging)) {
-          for (const event of entry.messaging.slice(0, 100)) {
+        // Tin den khi ung dung khac (Meta Business Agent) dang giu doan
+        // chat duoc Meta day o entry.standby, khong phai entry.messaging.
+        // Xu ly standby giong messaging de hop thu thay du tin khach;
+        // ingest chong trung theo messageId nen khong trung tin.
+        const messagingEvents = [
+          ...(Array.isArray(entry.messaging) ? entry.messaging : []),
+          ...(Array.isArray(entry.standby) ? entry.standby : []),
+        ];
+        if (messagingEvents.length > 0) {
+          for (const event of messagingEvents.slice(0, 100)) {
             const senderPsid = event.sender?.id;
             // Khach da doc tin Trang gui: chi cap nhat watermark, khong
             // tao tin nhan. Truoc day route truc tiep bo qua event nay vi
