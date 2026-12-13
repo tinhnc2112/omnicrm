@@ -208,3 +208,78 @@ export function assertSpxResolvedAddressMatches(
     );
   }
 }
+
+/**
+ * Candidate new wards for a legacy ward that was split across several
+ * new wards. The split table only records the old key, so candidates are
+ * the proven new-ward targets of other legacy wards in the same old
+ * district. This is only a route allow-list: the street detail still has
+ * to be resolved by SPX fuzzy search before one candidate is accepted.
+ */
+export function splitLegacyAddressCandidates(input: {
+  province: string;
+  district?: string;
+  ward: string;
+}): ConvertedAddress[] | null {
+  const province = (input.province || "").trim();
+  const district = (input.district || "").trim();
+  const ward = (input.ward || "").trim();
+  if (!province || !district || !ward) return null;
+  const p = bareAddressName(province);
+  const d = bareAddressName(district);
+  const w = bareAddressName(ward);
+  const splitRows = SPLIT.filter((r) => {
+    if (r[1] !== d || r[2] !== w) return false;
+    if (r[0] === p) return true;
+    // Province may already be written with its new name while the
+    // district/ward pair is still legacy.
+    return UNIQUE.some(
+      (u) => u[0] === r[0] && u[1] === d && bareAddressName(u[3]) === p
+    );
+  });
+  if (splitRows.length === 0) return null;
+  const oldProvinces = new Set(splitRows.map((r) => r[0]));
+  const byTarget = new Map<string, ConvertedAddress>();
+  for (const r of UNIQUE) {
+    if (!oldProvinces.has(r[0]) || r[1] !== d) continue;
+    if (r[0] !== p && bareAddressName(r[3]) !== p) continue;
+    byTarget.set(`${r[3]}|${r[4]}`, {
+      province: r[3],
+      ward: r[4],
+      converted: true,
+    });
+  }
+  const candidates = [...byTarget.values()];
+  return candidates.length > 0 ? candidates : null;
+}
+
+/**
+ * Accept an SPX fuzzy result for a split legacy ward only when:
+ * - the resolved province/ward is one of the proven candidates from the
+ *   same old district (never a same-named ward in another district), and
+ * - SPX's detailed address still contains the legacy ward phrase, proving
+ *   it parsed the full old address rather than guessing from the ward name.
+ */
+export function matchSplitLegacyAddressCandidate(
+  candidates: ConvertedAddress[],
+  resolved: { province: string; ward: string; detailedAddress: string },
+  legacyWard: string
+): ConvertedAddress | null {
+  const candidate = candidates.find(
+    (c) =>
+      bareAddressName(c.province) === bareAddressName(resolved.province) &&
+      bareAddressName(c.ward) === bareAddressName(resolved.ward)
+  );
+  if (!candidate) return null;
+  const detailed = normalizeVietnamese(resolved.detailedAddress || "");
+  const legacyPhrase = normalizeVietnamese(legacyWard || "").trim();
+  const legacyBare = bareAddressName(legacyWard || "");
+  if (
+    !legacyPhrase ||
+    (!detailed.includes(legacyPhrase) &&
+      !(legacyBare.length >= 3 && detailed.includes(legacyBare)))
+  ) {
+    return null;
+  }
+  return candidate;
+}

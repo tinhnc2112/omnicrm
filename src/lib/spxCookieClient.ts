@@ -101,9 +101,13 @@ import { SPX_ORDER_STATUS_TEXT } from "./spxClient";
 import type { SpxCreateInput } from "./spxClient";
 import type { SpxSenderInfo } from "./spxConfig";
 import {
+  AmbiguousLegacyAddressError,
   assertSpxResolvedAddressMatches,
   bareAddressName,
   convertLegacyAddress,
+  matchSplitLegacyAddressCandidate,
+  splitLegacyAddressCandidates,
+  type ConvertedAddress,
 } from "./vietnamAddressConversion";
 
 export class SpxCookieSessionExpiredError extends Error {
@@ -630,6 +634,19 @@ async function spxWebSaveAddress(
 // Phân giải 1 địa chỉ text thô thành địa chỉ SPX đầy đủ (có address_id +
 // location_id). rawText dạng portal dán: "Tên, SĐT, số nhà đường, phường, quận, tỉnh".
 // type: 1 = người gửi (lưu mặc định), 2 = người nhận.
+async function spxWebFuzzyAddress(cookie: string, rawText: string): Promise<any> {
+  const q = new URLSearchParams({
+    input: rawText,
+    country: "VN",
+    language: "vi",
+    address_version: "2",
+  });
+  return spxWebFetch(`${getSpxWebEndpoint("fuzzySearch")}?${q.toString()}`, {
+    method: "GET",
+    cookie,
+  });
+}
+
 export async function spxWebResolveAddress(
   cookie: string,
   rawText: string,
@@ -639,13 +656,7 @@ export async function spxWebResolveAddress(
   expected?: { province: string; ward: string },
   displayAddress?: SpxDisplayAddress
 ): Promise<SpxResolvedAddress> {
-  const q = new URLSearchParams({
-    input: rawText,
-    country: "VN",
-    language: "vi",
-    address_version: "2",
-  });
-  const data = await spxWebFetch(`${getSpxWebEndpoint("fuzzySearch")}?${q.toString()}`, { method: "GET", cookie });
+  const data = await spxWebFuzzyAddress(cookie, rawText);
   const d = data || {};
   const state = String(d.province || "").trim();
   const city = String(d.city || "").trim();
@@ -1189,6 +1200,73 @@ export interface SpxCookieFeeResult {
 
 // Phân giải địa chỉ + dựng payload tạo đơn (dùng chung cho tạo đơn và
 // ước tính phí — để 2 đường không lệch nhau).
+/**
+ * SPX web creates orders for split legacy wards by resolving the full
+ * street address, while the legacy map alone cannot choose a new ward.
+ * Mirror that: fuzzy-search the complete old address (detail + old ward +
+ * old district + province), then accept only a proven candidate ward from
+ * the same old district whose detailed address still contains the old
+ * ward. Uncertain fuzzy results must agree on a second address-only query.
+ * Display payload still keeps the old address; only routing uses the
+ * resolved new ward.
+ */
+async function convertAddressForSpx(
+  cookie: string,
+  input: {
+    province: string;
+    district?: string;
+    ward: string;
+    detail: string;
+    contactName: string;
+    contactPhone: string;
+  }
+): Promise<ConvertedAddress | null> {
+  try {
+    return convertLegacyAddress(input);
+  } catch (e) {
+    if (!(e instanceof AmbiguousLegacyAddressError)) throw e;
+    const candidates = splitLegacyAddressCandidates(input);
+    if (!candidates || !input.detail.trim()) throw e;
+    const addressOnly = [input.detail, input.ward, input.district, input.province]
+      .filter(Boolean)
+      .join(", ");
+    const withContact = [input.contactName, input.contactPhone, addressOnly]
+      .filter(Boolean)
+      .join(", ");
+    const first = await spxWebFuzzyAddress(cookie, withContact);
+    const matched = matchSplitLegacyAddressCandidate(
+      candidates,
+      {
+        province: String(first?.province || ""),
+        ward: String(first?.city || ""),
+        detailedAddress: String(first?.detailed_address || ""),
+      },
+      input.ward
+    );
+    if (!matched) throw e;
+    if (Number(first?.address_uncertain_tag || 0) !== 0) {
+      const second = await spxWebFuzzyAddress(cookie, addressOnly);
+      const secondMatched = matchSplitLegacyAddressCandidate(
+        candidates,
+        {
+          province: String(second?.province || ""),
+          ward: String(second?.city || ""),
+          detailedAddress: String(second?.detailed_address || ""),
+        },
+        input.ward
+      );
+      if (
+        !secondMatched ||
+        bareAddressName(secondMatched.province) !== bareAddressName(matched.province) ||
+        bareAddressName(secondMatched.ward) !== bareAddressName(matched.ward)
+      ) {
+        throw e;
+      }
+    }
+    return matched;
+  }
+}
+
 async function resolveAndBuildPayload(
   cookie: string,
   input: SpxCreateInput,
@@ -1199,16 +1277,24 @@ async function resolveAndBuildPayload(
   // tuyến đúng ngữ cảnh tỉnh + huyện + xã cũ. Payload hiển thị vẫn giữ
   // nguyên địa chỉ cũ; fuzzy gửi thẳng địa chỉ cũ có thể chọn xã trùng tên
   // ở tỉnh khác (Long Thanh/Phung Hiep/Hau Giang -> An Giang).
-  const senderConverted = convertLegacyAddress({
-    province: sender.state,
-    district: sender.city,
-    ward: sender.district,
-  });
-  const deliverConverted = convertLegacyAddress({
-    province: input.deliverState,
-    district: input.deliverCity,
-    ward: input.deliverDistrict,
-  });
+  const [senderConverted, deliverConverted] = await Promise.all([
+    convertAddressForSpx(cookie, {
+      province: sender.state,
+      district: sender.city,
+      ward: sender.district,
+      detail: sender.detailAddress,
+      contactName: sender.name,
+      contactPhone: sender.phone,
+    }),
+    convertAddressForSpx(cookie, {
+      province: input.deliverState,
+      district: input.deliverCity,
+      ward: input.deliverDistrict,
+      detail: input.deliverDetail,
+      contactName: input.customerName,
+      contactPhone: input.customerPhone,
+    }),
+  ]);
   if (!senderConverted) {
     throw new Error(
       `Không xác định được tuyến SPX tương đương cho địa chỉ lấy hàng "${[sender.district, sender.city, sender.state].filter(Boolean).join(", ")}". App đã chặn đẩy đơn để tránh sai tuyến lấy hàng; hãy kiểm tra cấu hình người gửi SPX.`

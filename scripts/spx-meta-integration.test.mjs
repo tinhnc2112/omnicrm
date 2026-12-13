@@ -46,7 +46,12 @@ const {
   SpxUncertainOutcomeError,
 } = await import("../src/lib/spxCookieClient.ts");
 const { assertSpxShipmentConfirmed } = await import("../src/lib/spxClient.ts");
-const { convertLegacyAddress, AmbiguousLegacyAddressError } = await import(
+const {
+  convertLegacyAddress,
+  AmbiguousLegacyAddressError,
+  splitLegacyAddressCandidates,
+  matchSplitLegacyAddressCandidate,
+} = await import(
   "../src/lib/vietnamAddressConversion.ts"
 );
 const { sanitizeLabelHtml } = await import("../src/lib/labelSanitize.ts");
@@ -157,6 +162,73 @@ test("legacy conversion blocks contradictory district and split ward", () => {
     }),
     { province: "Thành phố Hồ Chí Minh", ward: "Phường Bình Cơ", converted: true }
   );
+});
+
+test("split legacy ward resolves only to proven same-district SPX candidate", () => {
+  const q4 = splitLegacyAddressCandidates({
+    province: "TP. Hồ Chí Minh",
+    district: "Quận 4",
+    ward: "Phường 4",
+  });
+  assert.ok(q4.some((c) => c.ward === "Phường Khánh Hội"));
+  assert.deepEqual(
+    matchSplitLegacyAddressCandidate(
+      q4,
+      {
+        province: "Thành phố Hồ Chí Minh",
+        ward: "Phường Khánh Hội",
+        detailedAddress: "Số 106/2 Đường Số 6, Phường 4, Quận 4",
+      },
+      "Phường 4"
+    ),
+    { province: "Thành phố Hồ Chí Minh", ward: "Phường Khánh Hội", converted: true }
+  );
+  // Same-named/other-district ward is not in the candidate allow-list.
+  assert.equal(
+    matchSplitLegacyAddressCandidate(
+      q4,
+      {
+        province: "Thành phố Hồ Chí Minh",
+        ward: "Phường Bến Thành",
+        detailedAddress: "Số 106/2 Đường Số 6, Phường 4, Quận 4",
+      },
+      "Phường 4"
+    ),
+    null
+  );
+  const dongDa = splitLegacyAddressCandidates({
+    province: "TP. Hà Nội",
+    district: "Quận Đống Đa",
+    ward: "Phường Quang Trung",
+  });
+  assert.deepEqual(
+    matchSplitLegacyAddressCandidate(
+      dongDa,
+      {
+        province: "Thành phố Hà Nội",
+        ward: "Phường Đống Đa",
+        detailedAddress: "Số 30, Ngõ 100 Phố Tây Sơn, Phường Quang Trung, Quận",
+      },
+      "Phường Quang Trung"
+    ),
+    { province: "Thành phố Hà Nội", ward: "Phường Đống Đa", converted: true }
+  );
+  // Fuzzy detail that lost the legacy ward is not enough evidence.
+  assert.equal(
+    matchSplitLegacyAddressCandidate(
+      dongDa,
+      {
+        province: "Thành phố Hà Nội",
+        ward: "Phường Đống Đa",
+        detailedAddress: "Số 30, Ngõ 100 Phố Tây Sơn",
+      },
+      "Phường Quang Trung"
+    ),
+    null
+  );
+  const client = read("src/lib/spxCookieClient.ts");
+  assert.match(client, /convertAddressForSpx/);
+  assert.match(client, /address_uncertain_tag/);
 });
 
 test("120023 fallback only on definite retcode 120023", () => {
