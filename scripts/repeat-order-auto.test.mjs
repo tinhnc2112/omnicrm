@@ -122,6 +122,48 @@ test(`20+ negatives (${negatives.length})`, () => {
   for (const content of negatives) assert.equal(one(content), null, content);
 });
 
+test("complaint about a delivered order never creates an order (Tan Ngoc Lu 13/12)", () => {
+  // "hai tui bay" tung bi doc thanh so luong "hai tui", "co nua thoi"
+  // thanh dau hieu dat lai, cong diem khach cu du nguong 65/60.
+  assert.equal(detectRepeatOrderIntent([
+    { id: "m1", content: "Tương sao cũng là đô lừa đảo thôi mới hộp có nữa thôi", createdAt: at(1) },
+    { id: "m2", content: "Ko sợ bị troi hại tụi bây hả", createdAt: at(2) },
+    { id: "m3", content: "Xe container giờ đây trên đường mà Ko sở à", createdAt: at(3) },
+  ], returning), null);
+});
+
+test("clumping complaint plus thanks never creates an order (Thao Bui 10/12)", () => {
+  // "dinh cuc" tung bi doc thanh mong muon "dinh", "dinh lai" thanh dat lai.
+  assert.equal(detectRepeatOrderIntent([
+    { id: "m1", content: "bột hành tỏi mở nắp ra sử dụng sao lại bị dính cục lại vậy e", createdAt: at(1) },
+    { id: "m2", content: "Chị mở nắp ra xài chị để nơi thoáng mát nhưng chị để ở ngoài nó bị dính cục lại không xài được", createdAt: at(2) },
+    { id: "m3", content: "C cảm ơn e", createdAt: at(3) },
+  ], { isReturningCustomer: false }), null);
+});
+
+const postOrderNegatives = [
+  "Em nhận được hàng rồi, cảm ơn shop",
+  "Chị nhận rồi nhé, bột hành thơm lắm",
+  "Đơn của chị giao tới đâu rồi em",
+  "Shipper không thấy gọi cho anh",
+  "Bột tỏi bị vón cục không xài được",
+  "Hộp bột hành mới có nửa thôi",
+  "Cảm ơn em, hàng giao nhanh",
+  "Anh đặt 5 đơn đều nhận được hết chỉ có đơn gia vị là không liên lạc được",
+];
+test(`post-order talk negatives (${postOrderNegatives.length})`, () => {
+  for (const content of postOrderNegatives) assert.equal(one(content), null, content);
+});
+
+test("clear reorder after receiving the old order still creates an order", () => {
+  assert.ok(detectRepeatOrderIntent([
+    { id: "m1", content: "Chị nhận được hàng rồi, cảm ơn em", createdAt: at(1) },
+    { id: "m2", content: "Gửi thêm cho chị 2 hũ bột hành nữa nhé", createdAt: at(2) },
+  ], returning));
+  assert.ok(one("Nhận rồi em, lấy thêm bột tỏi 200g"));
+  assert.ok(one("Cảm ơn em, chị đặt thêm 1 hũ bột nghệ"));
+});
+
 test("Page message alone never creates an order", () => {
   assert.equal(detectRepeatOrderIntent([
     { id: "a1", content: "Em chốt 2 hũ bột tỏi gửi địa chỉ cũ nhé", createdAt: at(1), senderType: "AGENT" },
