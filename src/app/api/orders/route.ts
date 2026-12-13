@@ -31,6 +31,7 @@ import {
 } from "@/lib/orderApi";
 import { nextOrderCodeTx } from "@/lib/orderCode";
 import { normalizeVietnamesePhone, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
+import { preserveSpxMutualCheckMarker } from "@/lib/spxMutualCheck";
 
 // Danh sach truong hop le duoc phep sua qua PATCH (Chong Mass Assignment).
 // totalAmount/codAmount/isPaid KHONG nam trong danh sach: server tu tinh
@@ -920,7 +921,12 @@ export async function PATCH(req: NextRequest) {
           data.receiverName = patch.receiverName?.trim() || null;
         if (patch.receiverPhone !== undefined)
           data.receiverPhone = patch.receiverPhone?.trim() || null;
-        if (patch.carrierNote !== undefined) data.carrierNote = patch.carrierNote || null;
+        if (patch.carrierNote !== undefined) {
+          // Ghi đè ghi chú ĐVVC (vd bước PATCH sau khi tạo vận đơn) không
+          // được xóa marker đồng kiểm SPX đã ghi trên đơn.
+          data.carrierNote =
+            preserveSpxMutualCheckMarker(o.carrierNote, patch.carrierNote) || null;
+        }
         const address = addressByOrderId.get(o.id);
         if (address) {
           data.shippingProvince = address.shippingProvince;

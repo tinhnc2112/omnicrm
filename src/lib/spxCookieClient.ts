@@ -98,6 +98,7 @@
 // chặn hoặc khóa tạm.
 
 import { SPX_ORDER_STATUS_TEXT } from "./spxClient";
+import { extractSpxMutualCheckFee } from "./spxMutualCheck";
 import type { SpxCreateInput } from "./spxClient";
 import type { SpxSenderInfo } from "./spxConfig";
 import {
@@ -1135,8 +1136,12 @@ export function buildWebCreatePayload(
       allow_partial_delivery: 0,
       allow_exchange: 0,
       rider_call_before_partial_delivery: 1,
+      // Đồng kiểm: mặc định BẬT (khách xem hàng, không thử); chỉ tắt khi
+      // input truyền rõ false. Payload này dùng chung cho batch_check và
+      // batch_create nên phí đồng kiểm (nếu SPX tính) nằm trong khối phí
+      // check và được gộp nguyên vào payload tạo. Thử hàng luôn 0.
       allow_try_on: 0,
-      allow_mutual_check: 0,
+      allow_mutual_check: input.allowMutualCheck === false ? 0 : 1,
       pickup_time: pickupTime ?? Math.floor(Date.now() / 1000) + 24 * 3600,
       pickup_time_range_id: 1,
       pickup_time_range: "10h đến trước 18h",
@@ -1189,6 +1194,10 @@ export interface SpxCookieCreateResult {
   voucherCode?: string;
   voucherDiscount?: number;
   trackingLink?: string;
+  // Đồng kiểm đã gửi SPX + phí đồng kiểm SPX trả về trong khối phí
+  // batch_check (undefined khi SPX không trả trường phí — không bịa).
+  allowMutualCheck: boolean;
+  mutualCheckFee?: number;
   raw: any;
 }
 
@@ -1196,6 +1205,8 @@ export interface SpxCookieFeeResult {
   fee: any; // khối phí thô từ batch_check_order (estimated/basic/vat/...)
   voucherCode?: string;
   voucherDiscount?: number;
+  allowMutualCheck: boolean;
+  mutualCheckFee?: number;
 }
 
 // Phân giải địa chỉ + dựng payload tạo đơn (dùng chung cho tạo đơn và
@@ -1465,6 +1476,8 @@ export async function spxCookieCheckFee(
     voucherDiscount: voucher
       ? Number(fee?.shipping_fee_voucher) || Number(fee?.estimated_total_discount) || voucher.shippingFeeVoucher
       : 0,
+    allowMutualCheck: input.allowMutualCheck !== false,
+    mutualCheckFee: extractSpxMutualCheckFee(fee),
   };
 }
 
@@ -1526,6 +1539,7 @@ export async function spxCookieCreateOrder(
   };
   let created = await createOnce(fullPayload);
   let usedVoucher = voucher;
+  let finalFee = fee;
   // Create báo lỗi mã giảm (20402) → tạo lại 1 lần không mã (check lại
   // không mã để có khối phí sạch, rồi tạo). Lỗi khác thì báo thẳng.
   if (usedVoucher && !created?.spx_tn && !created?.tracking_no) {
@@ -1535,6 +1549,7 @@ export async function spxCookieCreateOrder(
       console.warn("[SPX voucher] tạo có mã lỗi 20402, tạo lại không mã.");
       usedVoucher = null;
       const fee2 = await spxWebCheckOrder(cookie, payload);
+      finalFee = fee2;
       const fullPayload2 = mergeSpxFeeIntoPayload(payload, fee2);
       created = await createOnce(fullPayload2);
     }
@@ -1571,6 +1586,9 @@ export async function spxCookieCreateOrder(
       ? Number(fee?.shipping_fee_voucher) || Number(fee?.estimated_total_discount) || usedVoucher.shippingFeeVoucher
       : 0,
     trackingLink: created?.tracking_link || created?.trackingLink || "",
+    allowMutualCheck: input.allowMutualCheck !== false,
+    mutualCheckFee:
+      extractSpxMutualCheckFee(finalFee) ?? extractSpxMutualCheckFee(created),
     raw: created,
   };
 }

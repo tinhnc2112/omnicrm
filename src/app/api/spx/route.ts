@@ -45,6 +45,13 @@ import {
   spxTrackingMismatchError,
 } from "@/lib/orderApi";
 import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
+import {
+  extractSpxMutualCheckFee,
+  mergeSpxMutualCheckMarker,
+  parseSpxMutualCheckChoice,
+  parseSpxMutualCheckMarker,
+  resolveSpxMutualCheck,
+} from "@/lib/spxMutualCheck";
 
 // Các thao tác SPX trên đơn FB CRM. Mọi key đều nằm phía server, route này
 // không bao giờ trả key về client.
@@ -174,6 +181,37 @@ async function getSingleOrder(orderId: string) {
 // UNCERTAIN va lan sau phai doi chieu danh sach SPX truoc khi tao lai.
 function spxConflict(error: string) {
   return NextResponse.json({ success: false, error }, { status: 409 });
+}
+
+/**
+ * Đồng kiểm SPX cho 1 request: validate lựa chọn client (chỉ boolean,
+ * thử hàng bị từ chối), rồi resolve theo thứ tự lựa chọn gửi lên ->
+ * lựa chọn đã ghi trên đơn -> mặc định của từng action (tạo/tính phí:
+ * BẬT; sửa vận đơn đã tạo: giữ như lúc tạo, đơn cũ chưa ghi thì TẮT).
+ */
+function mutualCheckForRequest(
+  body: any,
+  order: any | null,
+  fallback: boolean
+): { value: boolean } | NextResponse {
+  const parsed = parseSpxMutualCheckChoice(body);
+  if (!parsed.ok) {
+    return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
+  }
+  const recorded = parseSpxMutualCheckMarker(order?.carrierNote)?.allowMutualCheck;
+  return { value: resolveSpxMutualCheck(parsed.value, recorded, fallback) };
+}
+
+function mutualCheckResponseFields(allowMutualCheck: boolean, feeSource: any) {
+  const mutualCheckFee = extractSpxMutualCheckFee(feeSource);
+  return {
+    allowMutualCheck,
+    allow_mutual_check: allowMutualCheck ? 1 : 0,
+    allow_try_on: 0,
+    ...(mutualCheckFee !== undefined
+      ? { mutualCheckFee, mutual_check_service_fee: mutualCheckFee }
+      : {}),
+  };
 }
 
 async function claimSpxCreate(order: any): Promise<{ token: string; claimValue: string } | NextResponse> {
@@ -333,6 +371,8 @@ async function handleSpxCookieAction(
   if (mismatch) return spxConflict(mismatch);
 
   if (action === "fee") {
+    const mutualCheck = mutualCheckForRequest(body, order, true);
+    if (mutualCheck instanceof NextResponse) return mutualCheck;
     // Ước tính phí qua portal (đường cookie) — CHẠY ĐÚNG luồng check có mã
     // giảm như khi tạo đơn thật nên phí trả về đã trừ mã (vd 11000 thay vì
     // 15000). Trước đây action này rơi xuống lỗi SPX_COOKIE_LIMITED.
@@ -357,6 +397,7 @@ async function handleSpxCookieAction(
         totalWeightGrams: grams,
         codAmount: Number(order.codAmount || 0),
         isCod,
+        allowMutualCheck: mutualCheck.value,
       },
       s,
       pickupTime
@@ -374,11 +415,16 @@ async function handleSpxCookieAction(
         shipping_fee_voucher: f.shipping_fee_voucher ?? checked.voucherDiscount ?? 0,
         voucher_code: checked.voucherCode || "",
         voucher_discount: checked.voucherDiscount || 0,
+        ...mutualCheckResponseFields(mutualCheck.value, {
+          mutual_check_service_fee: checked.mutualCheckFee,
+        }),
       },
     });
   }
 
   if (action === "create") {
+    const mutualCheck = mutualCheckForRequest(body, order, true);
+    if (mutualCheck instanceof NextResponse) return mutualCheck;
     const decision = decideSpxCreate(order, Date.now());
     if (decision.action === "blocked") return spxConflict(decision.error);
     if (decision.action === "in-progress") {
@@ -427,6 +473,7 @@ async function handleSpxCookieAction(
           totalWeightGrams: grams,
           codAmount: Number(order.codAmount || 0),
           isCod,
+          allowMutualCheck: mutualCheck.value,
         },
         s,
         pickupTime
@@ -443,6 +490,13 @@ async function handleSpxCookieAction(
       carrierProvider: "SPX",
       carrierTrackingCode: created.trackingNo,
       carrierFee: created.fee ?? 0,
+      // Ghi lựa chọn đồng kiểm đã gửi SPX (+ phí SPX trả về nếu có) vào
+      // ghi chú ĐVVC của đơn, cùng lúc với mã vận đơn.
+      carrierNote: mergeSpxMutualCheckMarker(
+        order.carrierNote,
+        mutualCheck.value,
+        created.mutualCheckFee
+      ),
       spxTrackingLink: created.trackingLink || "",
       spxStatus: 3,
       spxStatusText: SPX_ORDER_STATUS_TEXT[3],
@@ -471,6 +525,9 @@ async function handleSpxCookieAction(
         tracking_link: created.trackingLink,
         voucher_code: created.voucherCode || "",
         voucher_discount: created.voucherDiscount || 0,
+        ...mutualCheckResponseFields(mutualCheck.value, {
+          mutual_check_service_fee: created.mutualCheckFee,
+        }),
       },
     });
   }
@@ -682,10 +739,15 @@ export async function POST(req: NextRequest) {
     if (mismatch) return spxConflict(mismatch);
 
     if (action === "fee") {
+      const mutualCheck = mutualCheckForRequest(body, order, true);
+      if (mutualCheck instanceof NextResponse) return mutualCheck;
       const s = await senderOrThrow();
       const d = resolveDeliverAddress(order);
       const grams = await resolveWeightGrams(order, await getProductsForOrderItems(order.items || []));
       const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
+      // API tính phí chính thức hiện dùng không có trường đồng kiểm nên
+      // không bịa trường gửi đi; chỉ trả lại lựa chọn + phí đồng kiểm
+      // nếu SPX tự trả trong kết quả.
       const data = await spxCheckFee({
         pickupState: s.state,
         pickupCity: s.city,
@@ -697,10 +759,15 @@ export async function POST(req: NextRequest) {
         isCod,
         parcelCategory: parcelCategoryByWeight(grams / 1000),
       });
-      return NextResponse.json({ success: true, data });
+      return NextResponse.json({
+        success: true,
+        data: { ...data, ...mutualCheckResponseFields(mutualCheck.value, data) },
+      });
     }
 
     if (action === "create") {
+      const mutualCheck = mutualCheckForRequest(body, order, true);
+      if (mutualCheck instanceof NextResponse) return mutualCheck;
       const decision = decideSpxCreate(order, Date.now());
       if (decision.action === "blocked") return spxConflict(decision.error);
       if (decision.action === "in-progress") {
@@ -770,6 +837,7 @@ export async function POST(req: NextRequest) {
           totalWeightGrams: grams,
           codAmount: Number(order.codAmount || 0),
           isCod,
+          allowMutualCheck: mutualCheck.value,
         }, pickupTime);
       } catch (e) {
         // Explicit SPX rejection = definite, no shipment created.
@@ -783,6 +851,11 @@ export async function POST(req: NextRequest) {
         carrierTrackingCode: created.tracking_no,
         carrierFee:
           created.estimated_shipping_fee ?? created.total_shipping_fee ?? created.basic_shipping_fee ?? 0,
+        carrierNote: mergeSpxMutualCheckMarker(
+          order.carrierNote,
+          mutualCheck.value,
+          extractSpxMutualCheckFee(created)
+        ),
         spxTrackingLink: created.tracking_link || "",
         spxStatus: 3,
         spxStatusText: SPX_ORDER_STATUS_TEXT[3],
@@ -793,7 +866,10 @@ export async function POST(req: NextRequest) {
           `SPX đã tạo vận đơn ${created.tracking_no} nhưng chưa lưu được vào đơn, vui lòng tải lại để đối chiếu trước khi tạo lại.`
         );
       }
-      return NextResponse.json({ success: true, data: created });
+      return NextResponse.json({
+        success: true,
+        data: { ...created, ...mutualCheckResponseFields(mutualCheck.value, created) },
+      });
     }
 
     if (action === "track") {
@@ -863,6 +939,11 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "update") {
+      // Vận đơn đã tạo: giữ đồng kiểm như lúc tạo (marker trên đơn);
+      // đơn cũ chưa ghi lựa chọn thì giữ TẮT, không tự bật khi sửa COD.
+      // Client vẫn đổi được bằng cách gửi allowMutualCheck rõ ràng.
+      const mutualCheck = mutualCheckForRequest(body, order, false);
+      if (mutualCheck instanceof NextResponse) return mutualCheck;
       // Sửa đơn qua Update V2: phải gửi đủ toàn bộ thông tin đơn (trường nào thiếu
       // sẽ bị ghi đè thành 0), nên xây lại payload từ đơn FB CRM rồi áp thay đổi.
       // Sau khi sửa, vận đơn cần in lại (needReprintAwb).
@@ -905,14 +986,25 @@ export async function POST(req: NextRequest) {
         codAmount: newCod,
         pickupTime:
           typeof order.spxPickupTime === "number" ? order.spxPickupTime : nextPickupTimestamp(),
+        allowMutualCheck: mutualCheck.value,
       });
-      if (body.codAmount !== undefined) {
-        await getPrisma().order.updateMany({
-          where: { id: order.id, carrierTrackingCode: trackingNo },
-          data: { codAmount: newCod },
-        });
-      }
-      return NextResponse.json({ success: true, data: result, needReprintAwb: true });
+      await getPrisma().order.updateMany({
+        where: { id: order.id, carrierTrackingCode: trackingNo },
+        data: {
+          ...(body.codAmount !== undefined ? { codAmount: newCod } : {}),
+          carrierNote: mergeSpxMutualCheckMarker(
+            order.carrierNote,
+            mutualCheck.value,
+            extractSpxMutualCheckFee(result) ??
+              parseSpxMutualCheckMarker(order.carrierNote)?.mutualCheckFee
+          ),
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        data: { ...result, ...mutualCheckResponseFields(mutualCheck.value, result) },
+        needReprintAwb: true,
+      });
     }
 
     return NextResponse.json({ success: false, error: "Action không hỗ trợ" }, { status: 400 });

@@ -191,6 +191,9 @@ export function OrderPancakeDetailModal({
   const [spxTimeline, setSpxTimeline] = useState<any[] | null>(null);
   const [spxStatusText, setSpxStatusText] = useState("");
   const [spxTrackingLink, setSpxTrackingLink] = useState("");
+  // Đồng kiểm SPX: đơn mới mặc định BẬT; đơn đã có vận đơn thì hiện đúng
+  // lựa chọn đã ghi và khóa lại (không sửa vận đơn đang đi từ giao diện).
+  const [spxMutualCheck, setSpxMutualCheck] = useState(true);
 
   const SPX_STATUS_TEXT: Record<number, string> = {
     1: "Đang chờ xử lý",
@@ -252,7 +255,14 @@ export function OrderPancakeDetailModal({
       const res = await fetch("/api/spx", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, orderId: order.id, ...(extra || {}) }),
+        body: JSON.stringify({
+          action,
+          orderId: order.id,
+          ...(action === "fee" || action === "create" || action === "update"
+            ? { allowMutualCheck: spxMutualCheck }
+            : {}),
+          ...(extra || {}),
+        }),
       });
       const j = await res.json();
       if (!j.success) throw new Error(j.error || "SPX báo lỗi");
@@ -266,9 +276,13 @@ export function OrderPancakeDetailModal({
           Number(j.data.voucher_discount || 0) > 0
             ? ` (đã áp mã giảm SPX ${Number(j.data.voucher_discount).toLocaleString("vi-VN")}đ)`
             : "";
+        const mutualFeeNote =
+          typeof j.data.mutualCheckFee === "number"
+            ? ` Phí đồng kiểm SPX trả về: ${Number(j.data.mutualCheckFee).toLocaleString("vi-VN")}đ.`
+            : "";
         setSpxMessage({
           ok: true,
-          text: `Phí SPX ước tính: ${Number(fee || 0).toLocaleString("vi-VN")}đ (chưa tạo vận đơn)${voucherNote}.`,
+          text: `Phí SPX ước tính: ${Number(fee || 0).toLocaleString("vi-VN")}đ (chưa tạo vận đơn)${voucherNote}. Đồng kiểm: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT"}.${mutualFeeNote}`,
         });
       } else if (action === "create") {
         const trackingNo = j.data.tracking_no || j.data.trackingNo || "";
@@ -281,9 +295,13 @@ export function OrderPancakeDetailModal({
           Number(j.data.voucher_discount || 0) > 0
             ? ` Đã áp mã giảm SPX ${Number(j.data.voucher_discount).toLocaleString("vi-VN")}đ, phí thực thu ${Number(fee || 0).toLocaleString("vi-VN")}đ.`
             : "";
+        const mutualFeeNoteCreate =
+          typeof j.data.mutualCheckFee === "number"
+            ? ` Phí đồng kiểm SPX trả về: ${Number(j.data.mutualCheckFee).toLocaleString("vi-VN")}đ.`
+            : "";
         setSpxMessage({
           ok: true,
-          text: `Đã tạo vận đơn SPX: ${trackingNo}. Giờ lấy hàng mặc định 10:00 sáng hôm sau.${voucherNoteCreate}`,
+          text: `Đã tạo vận đơn SPX: ${trackingNo}. Đồng kiểm: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT — khách không xem hàng trước khi nhận"}.${mutualFeeNoteCreate} Giờ lấy hàng mặc định 10:00 sáng hôm sau.${voucherNoteCreate}`,
         });
         await updateOrderInfo(order.id, {
           carrierProvider: "SPX",
@@ -292,6 +310,10 @@ export function OrderPancakeDetailModal({
           spxTrackingLink: j.data.tracking_link || j.data.trackingLink || "",
           spxStatus: 3,
           spxStatusText: "Đang chờ lấy hàng",
+          spxMutualCheck,
+          ...(typeof j.data.mutualCheckFee === "number"
+            ? { spxMutualCheckFee: j.data.mutualCheckFee }
+            : {}),
         } as Partial<Order>);
       } else if (action === "track") {
         setSpxTimeline(Array.isArray(j.data.tracking_info) ? j.data.tracking_info : []);
@@ -474,6 +496,9 @@ export function OrderPancakeDetailModal({
     setCarrierFee(order.carrierFee || 0);
     setSpxStatusText(order.spxStatusText || "");
     setSpxTrackingLink(order.spxTrackingLink || "");
+    setSpxMutualCheck(
+      order.spxMutualCheck ?? (order.carrierTrackingCode ? false : true)
+    );
     setSpxTimeline(null);
     setSpxMessage(null);
 
@@ -2802,6 +2827,26 @@ export function OrderPancakeDetailModal({
                       )}
                     </p>
                   )}
+                  <label className="flex items-start gap-2 text-[13px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={spxMutualCheck}
+                      onChange={(e) => setSpxMutualCheck(e.target.checked)}
+                      disabled={!!carrierTrackingCode || !!spxBusy}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      Đồng kiểm SPX — cho khách xem hàng, không cho thử
+                      {carrierTrackingCode
+                        ? " (đã ghi trên vận đơn, không sửa từ đây)"
+                        : " (mặc định bật; bỏ chọn để tắt)"}
+                      <span className="block text-xs text-muted-foreground">
+                        Khách kiểm ngoại quan/số lượng, không mở seal, không
+                        dùng/thử. Phí đồng kiểm (nếu SPX tính) hiện đúng số
+                        SPX trả về khi tính phí/tạo vận đơn.
+                      </span>
+                    </span>
+                  </label>
                   <div className="flex flex-wrap gap-2">
                     <Button
                       variant="outline"

@@ -382,9 +382,16 @@ interface CrmStore {
   bulkPushToCarrier: (
     orderIds: string[],
     carrier: CarrierProvider,
-    opts?: { carrierNote?: string }
+    opts?: { carrierNote?: string; allowMutualCheck?: boolean }
   ) => Promise<{
-    pushed: Array<{ orderId: string; code: string; trackingCode?: string }>;
+    pushed: Array<{
+      orderId: string;
+      code: string;
+      trackingCode?: string;
+      // Chỉ có ở đơn vừa tạo vận đơn SPX trong lần đẩy này.
+      allowMutualCheck?: boolean;
+      mutualCheckFee?: number;
+    }>;
     blocked: Array<{
       orderId: string;
       code: string;
@@ -3340,8 +3347,18 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         missingLabels: check.missingLabels,
       }));
     const pushableIds = orderIds.filter((id) => !blocked.some((b) => b.orderId === id));
-    let pushed: Array<{ orderId: string; code: string; trackingCode?: string }> = [];
+    let pushed: Array<{
+      orderId: string;
+      code: string;
+      trackingCode?: string;
+      allowMutualCheck?: boolean;
+      mutualCheckFee?: number;
+    }> = [];
     const trackingByOrderId = new Map<string, string>();
+    const mutualCheckByOrderId = new Map<
+      string,
+      { allowMutualCheck: boolean; mutualCheckFee?: number }
+    >();
     let serverBlocked: Array<{
       orderId: string;
       code: string;
@@ -3376,12 +3393,26 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           const res = await fetch("/api/spx", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "create", orderId: id }),
+            body: JSON.stringify({
+              action: "create",
+              orderId: id,
+              // Đồng kiểm SPX: mặc định BẬT, chỉ tắt khi modal chọn tắt rõ.
+              allowMutualCheck: opts?.allowMutualCheck !== false,
+            }),
           });
           const j = await res.json().catch(() => null);
           const trackingNo = j?.data?.trackingNo || j?.data?.tracking_no || "";
           if (res.ok && j?.success && trackingNo) {
             trackingByOrderId.set(id, trackingNo);
+            mutualCheckByOrderId.set(id, {
+              allowMutualCheck:
+                typeof j.data?.allowMutualCheck === "boolean"
+                  ? j.data.allowMutualCheck
+                  : opts?.allowMutualCheck !== false,
+              ...(typeof j.data?.mutualCheckFee === "number"
+                ? { mutualCheckFee: j.data.mutualCheckFee }
+                : {}),
+            });
             idsToMark.push(id);
             // Route /api/spx da luu ma van don + spxStatusText vao DB;
             // cap nhat state cuc bo de cot Hanh trinh hien ma ngay.
@@ -3392,6 +3423,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                 spxStatusText: "Đang chờ lấy hàng",
                 spxTrackingLink:
                   j.data.trackingLink || findOrder(id)?.spxTrackingLink || "",
+                spxMutualCheck: mutualCheckByOrderId.get(id)?.allowMutualCheck,
+                spxMutualCheckFee: mutualCheckByOrderId.get(id)?.mutualCheckFee,
               })
             );
           } else {
@@ -3434,6 +3467,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             trackingByOrderId.get(p.orderId) ||
             findOrder(p.orderId)?.carrierTrackingCode ||
             "",
+          ...(mutualCheckByOrderId.get(p.orderId) || {}),
         }));
         serverBlocked = [...serverBlocked, ...(Array.isArray(j.blocked) ? j.blocked : [])];
         // PATCH loi 500 (vd giao dich Prisma chet) ma khong co blocked thi

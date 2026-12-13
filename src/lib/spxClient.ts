@@ -258,6 +258,10 @@ export interface SpxCreateInput {
   totalWeightGrams: number;
   codAmount: number;
   isCod: boolean;
+  // Đồng kiểm SPX (allow_mutual_check): mặc định BẬT khi không truyền —
+  // khách xem ngoại quan/số lượng, không mở seal, không thử hàng.
+  // Chỉ tắt khi truyền rõ false. allow_try_on luôn 0 (gia vị có seal).
+  allowMutualCheck?: boolean;
 }
 
 // Chuan hoa cap dia chi cho API SPX: dia chi cu 3 cap giu
@@ -329,7 +333,7 @@ export function buildSpxOrderPayload(
       high_value_processing_collection: 0,
       collect_type: 1,
       pickup_time: pickupTime ?? nextPickupTimestamp(),
-      allow_mutual_check: 0,
+      allow_mutual_check: input.allowMutualCheck === false ? 0 : 1,
       allow_try_on: 0,
       allow_partial_delivery: 0,
     },
@@ -579,9 +583,12 @@ export interface SpxUpdateV2Input {
   codAmount: number;
   pickupTime: number;
   allowPartialDelivery?: number;
+  // Đồng kiểm của vận đơn ĐÃ tạo: route truyền lựa chọn đã ghi trên đơn
+  // (đơn cũ chưa ghi thì giữ 0 như lúc tạo, không tự bật khi sửa COD).
+  allowMutualCheck?: boolean;
 }
 
-export async function spxUpdateOrderV2(input: SpxUpdateV2Input) {
+export function buildSpxUpdateV2Payload(input: SpxUpdateV2Input) {
   const senderAddress = normalizeSpxOfficialAddress(input.sender);
   const deliverAddress = normalizeSpxOfficialAddress(input.deliver);
   const order: any = {
@@ -623,10 +630,15 @@ export async function spxUpdateOrderV2(input: SpxUpdateV2Input) {
     high_value_processing_collection: 0,
     collect_type: 1,
     pickup_time: input.pickupTime,
-    allow_mutual_check: 0,
+    allow_mutual_check: input.allowMutualCheck === true ? 1 : 0,
     allow_try_on: 0,
     allow_partial_delivery: input.allowPartialDelivery || 0,
   };
+  return order;
+}
+
+export async function spxUpdateOrderV2(input: SpxUpdateV2Input) {
+  const order = buildSpxUpdateV2Payload(input);
   const data = await spxPost("/open/api/v2/order/update_order", { order });
   // ret_code = 0 vẫn có thể kèm nhóm cập nhật thất bại trong update_order_result_list.
   const failed = (data.update_order_result_list || []).filter((r: any) => r.result_code !== 0);

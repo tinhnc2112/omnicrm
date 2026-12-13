@@ -459,9 +459,21 @@ export default function OrdersPage() {
   const [isCarrierModalOpen, setIsCarrierModalOpen] = useState(false);
   const [selectedCarrier, setSelectedCarrier] = useState<CarrierProvider>("SPX");
   const [carrierNote, setCarrierNote] = useState("Đơn vị vận chuyển lấy hàng trong chiều nay");
+  // Đồng kiểm SPX: mặc định BẬT mỗi lần mở modal đẩy đơn (khách xem
+  // hàng, không cho thử); anh tắt theo lần đẩy nếu cần.
+  const [spxMutualCheck, setSpxMutualCheck] = useState(true);
+  useEffect(() => {
+    if (isCarrierModalOpen) setSpxMutualCheck(true);
+  }, [isCarrierModalOpen]);
   // Ket qua day don lan gan nhat: don nao day duoc, don nao bi chan + ly do.
   const [pushResult, setPushResult] = useState<{
-    pushed: Array<{ orderId: string; code: string; trackingCode?: string }>;
+    pushed: Array<{
+      orderId: string;
+      code: string;
+      trackingCode?: string;
+      allowMutualCheck?: boolean;
+      mutualCheckFee?: number;
+    }>;
     blocked: Array<{ orderId: string; code: string; missing: string[]; missingLabels: string[] }>;
   } | null>(null);
   // Hop thong bao ket qua day don (so don thanh cong / that bai).
@@ -988,8 +1000,31 @@ export default function OrdersPage() {
     const result = await bulkPushToCarrier(
       ordersBeforePush.map((o) => o.id),
       selectedCarrier,
-      { carrierNote }
+      { carrierNote, allowMutualCheck: spxMutualCheck }
     );
+    // Hiện rõ đồng kiểm + phí SPX trả về (nếu có) ngay cả khi thành
+    // công toàn bộ và app chuyển thẳng sang in nhãn.
+    if (selectedCarrier === "SPX") {
+      const created = result.pushed.filter(
+        (p) => typeof p.allowMutualCheck === "boolean"
+      );
+      if (created.length > 0) {
+        const fees = created
+          .map((p) => p.mutualCheckFee)
+          .filter((f): f is number => typeof f === "number");
+        const feeText =
+          fees.length > 0
+            ? ` Phí đồng kiểm SPX trả về: ${fees
+                .reduce((sum, f) => sum + f, 0)
+                .toLocaleString("vi-VN")}đ/${created.length} đơn.`
+            : "";
+        showToast(
+          spxMutualCheck
+            ? `Đã bật Đồng kiểm SPX cho ${created.length} đơn: khách được xem hàng, không cho thử.${feeText}`
+            : `Đã tắt Đồng kiểm SPX cho ${created.length} đơn: khách không xem hàng trước khi nhận.`
+        );
+      }
+    }
     setPushResult(result);
     setSelectedOrderIds(result.blocked.map((b) => b.orderId));
     setIsCarrierModalOpen(false);
@@ -2445,11 +2480,20 @@ export default function OrdersPage() {
                       {o.carrierProvider ? (
                         <span
                           className="inline-flex items-center gap-1 whitespace-nowrap select-none rounded-md bg-muted px-1.5 py-0.5"
-                          title={o.carrierNote ? `Ghi chú ĐVVC: ${o.carrierNote}` : o.carrierProvider}
+                          title={
+                            o.carrierProvider === "SPX" && o.spxMutualCheck
+                              ? `Đồng kiểm SPX: cho khách xem hàng, không cho thử${typeof o.spxMutualCheckFee === "number" ? ` · phí đồng kiểm SPX trả về ${o.spxMutualCheckFee.toLocaleString("vi-VN")}đ` : ""}${o.carrierNote ? ` · Ghi chú ĐVVC: ${o.carrierNote}` : ""}`
+                              : o.carrierNote
+                                ? `Ghi chú ĐVVC: ${o.carrierNote}`
+                                : o.carrierProvider
+                          }
                         >
                           <span className="font-medium text-foreground">
                             {CARRIER_SHORT_LABEL[o.carrierProvider] || o.carrierProvider}
                           </span>
+                          {o.carrierProvider === "SPX" && o.spxMutualCheck ? (
+                            <span className="font-medium text-emerald-700">Đồng kiểm</span>
+                          ) : null}
                           <span className="font-medium text-muted-foreground">✓</span>
                         </span>
                       ) : null}
@@ -3064,21 +3108,44 @@ export default function OrdersPage() {
                 />
               </div>
 
-              {/* Tùy chọn kiểm hàng */}
+              {/* Đồng kiểm SPX: mặc định bật, tắt được theo lần đẩy.
+                  Thử hàng không áp dụng cho gia vị có seal nên không có
+                  lựa chọn đó. Chỉ áp dụng khi tạo vận đơn SPX mới. */}
               <div className="p-3 bg-muted border border-border rounded-lg space-y-2">
-                <label className="flex items-center space-x-2 cursor-pointer">
+                <p className="font-medium text-foreground">
+                  Đồng kiểm SPX{selectedCarrier !== "SPX" ? " (chỉ áp dụng cho SPX)" : ""}
+                </p>
+                <label className="flex items-start space-x-2 cursor-pointer">
                   <input
                     type="radio"
-                    name="checkItem"
-                    defaultChecked
-                    className="text-muted-foreground"
+                    name="spxMutualCheck"
+                    checked={spxMutualCheck}
+                    onChange={() => setSpxMutualCheck(true)}
+                    disabled={selectedCarrier !== "SPX"}
+                    className="mt-0.5 text-muted-foreground"
                   />
-                  <span>Cho khách xem hàng, không cho thử</span>
+                  <span>
+                    Cho khách xem hàng, không cho thử{" "}
+                    <span className="text-muted-foreground">(mặc định)</span>
+                  </span>
                 </label>
-                <label className="flex items-center space-x-2 cursor-pointer">
-                  <input type="radio" name="checkItem" className="text-muted-foreground" />
-                  <span>Cho khách thử hàng</span>
+                <label className="flex items-start space-x-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="spxMutualCheck"
+                    checked={!spxMutualCheck}
+                    onChange={() => setSpxMutualCheck(false)}
+                    disabled={selectedCarrier !== "SPX"}
+                    className="mt-0.5 text-muted-foreground"
+                  />
+                  <span>Tắt đồng kiểm — khách không xem hàng trước khi nhận</span>
                 </label>
+                <p className="text-muted-foreground">
+                  Khách mở gói ngoài kiểm ngoại quan/số lượng, không mở seal
+                  sản phẩm, không dùng/thử. Thử hàng không áp dụng cho bột
+                  gia vị có seal. Phí đồng kiểm (nếu SPX tính) lấy đúng số
+                  SPX trả về và hiện ở kết quả đẩy đơn — app không tự ước tính.
+                </p>
               </div>
 
               {/* Kiem tra du thong tin: chi don du SDT + dia chi + san pham moi day duoc.
@@ -3140,6 +3207,21 @@ export default function OrdersPage() {
             </DialogHeader>
             <div className="space-y-2 text-sm">
               <p className="text-emerald-700">Thành công: {pushResult.pushed.length} đơn</p>
+              {selectedCarrier === "SPX" &&
+                pushResult.pushed
+                  .filter((p) => typeof p.allowMutualCheck === "boolean")
+                  .map((p) => (
+                    <p key={p.orderId} className="text-xs text-muted-foreground">
+                      Đơn {p.code}: Đồng kiểm SPX{" "}
+                      {p.allowMutualCheck
+                        ? "BẬT — cho khách xem hàng, không cho thử"
+                        : "TẮT — khách không xem hàng trước khi nhận"}
+                      {typeof p.mutualCheckFee === "number"
+                        ? ` · phí đồng kiểm SPX trả về ${p.mutualCheckFee.toLocaleString("vi-VN")}đ`
+                        : ""}
+                      .
+                    </p>
+                  ))}
               {pushResult.blocked.length > 0 ? (
                 <div className="space-y-1.5">
                   <p className="text-destructive">Thất bại: {pushResult.blocked.length} đơn</p>

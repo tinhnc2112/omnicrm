@@ -14,6 +14,7 @@ import {
 } from "@/types";
 import { baseProductName } from "./utils";
 import { sanitizeInternalNote } from "./orderPayment";
+import { parseSpxMutualCheckMarker } from "./spxMutualCheck";
 import {
   attachmentPlaceholder,
   normalizeMessageAttachments,
@@ -332,6 +333,7 @@ export function toProduct(
 // Order (nhan items + customer + channel + warehouse da include)
 // ---------------------------------------------------------------------------
 export function toOrder(row: any): Order {
+  const mutualCheck = parseSpxMutualCheckMarker(row.carrierNote);
   const cust = row.customer || {};
   const ch = row.channel || {};
   const wh = row.warehouse || {};
@@ -393,6 +395,8 @@ export function toOrder(row: any): Order {
     spxTrackingLink: row.spxTrackingLink || undefined,
     spxStatus: row.spxStatus ?? undefined,
     spxStatusText: row.spxStatusText || undefined,
+    spxMutualCheck: mutualCheck?.allowMutualCheck,
+    spxMutualCheckFee: mutualCheck?.mutualCheckFee,
     reconciled: !!row.reconciled,
     reconciledAt: iso(row.reconciledAt),
     tags: Array.isArray(row.tags) ? row.tags : [],

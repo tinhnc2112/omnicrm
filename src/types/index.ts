@@ -324,6 +324,11 @@ export interface Order {
   spxTrackingLink?: string;
   spxStatus?: number;
   spxStatusText?: string;
+  // Đồng kiểm SPX đã gửi khi tạo vận đơn (suy ra từ marker trong
+  // carrierNote): true = cho khách xem hàng không cho thử, false = tắt,
+  // undefined = đơn cũ chưa ghi lựa chọn.
+  spxMutualCheck?: boolean;
+  spxMutualCheckFee?: number;
   spxPickupTime?: number;
   reconciled?: boolean;
   reconciledAt?: string;
