@@ -959,7 +959,9 @@ export function OrderPancakeDetailModal({
     { key: "PACKING", label: "Đang đóng hàng" },
     { key: "SHIPPED", label: "Đã gửi hàng" },
     { key: "DELIVERED", label: "Đã nhận" },
-    { key: "RETURNED", label: "Đã hoàn" },
+    { key: "RETURNING", label: "Đang hoàn hàng" },
+    { key: "PARTIAL_RETURN", label: "Hoàn 1 phần" },
+    { key: "RETURNED", label: "Đã hoàn hàng" },
   ];
   // Picker dia chi dung chung desktop/mobile. Van ghi vao hai state cu
   // detailAddress + provinceDistrictWard de payload luu don khong doi.
@@ -2990,7 +2992,9 @@ export function OrderPancakeDetailModal({
                 { key: "PACKING", label: "Đang đóng hàng" },
                 { key: "SHIPPED", label: "Đã gửi hàng" },
                 { key: "DELIVERED", label: "Đã nhận" },
-                { key: "RETURNED", label: "Đã hoàn" },
+                { key: "RETURNING", label: "Đang hoàn hàng" },
+                { key: "PARTIAL_RETURN", label: "Hoàn 1 phần" },
+                { key: "RETURNED", label: "Đã hoàn hàng" },
               ].map((s) => (
                 <DropdownMenuItem
                   key={s.key}

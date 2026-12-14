@@ -1851,6 +1851,7 @@ export function ChatMiddleColumn({
         customerTotalOrders={activeCustomer.totalOrders || 0}
         customerTotalSpent={activeCustomer.totalSpent || 0}
         customerReturnRate={activeCustomer.returnRate || 0}
+        customerReturnHistory={activeCustomer.returnHistory}
         customerNotes={activeCustomer.notes}
         profileUrl={profileSearchUrl}
         orders={customerOrders}

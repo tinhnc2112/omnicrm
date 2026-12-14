@@ -52,7 +52,14 @@ import {
 } from "./messageAttachments";
 
 const CONV_INCLUDE = {
-  customer: true,
+  customer: {
+    include: {
+      returnHistory: {
+        orderBy: { returnedAt: "desc" },
+        take: 20,
+      },
+    },
+  },
   channel: true,
   tags: true,
 } as const;

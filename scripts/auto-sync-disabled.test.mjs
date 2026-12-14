@@ -34,7 +34,7 @@ test("manual SPX refresh is unthrottled, leased and non-fatal", () => {
   const source = read("src/lib/spxTrackingRefresh.ts");
   assert.match(source, /export async function refreshSpxTrackingManual/);
   assert.match(source, /acquireLease\(prisma, token\)/);
-  assert.match(source, /statuses: \["WAITING_SHIPPER", "SHIPPED"\]/);
+  assert.match(source, /statuses: \["WAITING_SHIPPER", "SHIPPED", "RETURNING", "PARTIAL_RETURN", "EXCHANGING", "DELIVERED", "PAID"\]/);
   assert.match(source, /spx_tracking_manual_last_attempt_at/);
   assert.doesNotMatch(
     source.slice(source.indexOf("refreshSpxTrackingManual")),

@@ -36,6 +36,7 @@ import {
   SpxCookieNotFoundError,
 } from "@/lib/spxCookieClient";
 import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
+import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
 import {
   ORDER_PUSHABLE_STATUSES,
   decideSpxCreate,
@@ -572,6 +573,15 @@ async function handleSpxCookieAction(
         }
       } catch (persistErr) {
         console.error("[spx track] cap nhat trang thai don loi:", persistErr);
+      }
+      const effectiveStatus = _spxNewStatus || String((order as any).status || "");
+      if (isReturnStatus(effectiveStatus)) {
+        await recordCustomerReturnHistory(getPrisma(), order as any, {
+          status: effectiveStatus,
+          returnedAt: info.returnedTime,
+          reason: info.statusText || (info.reasonCode != null ? `SPX reason_code ${info.reasonCode}` : null),
+          source: "SPX_SYNC",
+        }).catch((e) => console.error("[spx track] ghi lich su hoan loi:", e));
       }
       // Cung fallback nhu cron refresh: hien moc SPX that trong hoi
       // thoai bang su kien he thong chong trung, ke ca khi Meta khong

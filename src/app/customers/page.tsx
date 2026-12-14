@@ -36,13 +36,14 @@ function fmtDate(iso?: string) {
   return d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
-type FilterKey = "ALL" | "HAS_ORDER" | "NO_ORDER" | "HAS_PHONE" | "BLACKLISTED";
+type FilterKey = "ALL" | "HAS_ORDER" | "NO_ORDER" | "HAS_RETURN" | "HAS_PHONE" | "BLACKLISTED";
 type SortKey = "RECENT" | "SPENT" | "NAME";
 
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: "ALL", label: "Tất cả" },
   { key: "HAS_ORDER", label: "Có đơn" },
   { key: "NO_ORDER", label: "Chưa có đơn" },
+  { key: "HAS_RETURN", label: "Có đơn hoàn" },
   { key: "HAS_PHONE", label: "Có SĐT" },
   { key: "BLACKLISTED", label: "Bị chặn" },
 ];
@@ -83,6 +84,10 @@ export default function CustomersPage() {
       if (!map.has(id)) map.set(id, { orderCount: 0, totalSpent: 0, returnedCount: 0, lastOrderAt: "" });
       return map.get(id)!;
     };
+    for (const c of customerList) {
+      const s = ensure(c.id);
+      s.returnedCount = Math.max(s.returnedCount, c.returnHistory?.length || c.returnCount || 0);
+    }
     for (const o of orders) {
       if (!o) continue;
       const targetId =
@@ -94,7 +99,7 @@ export default function CustomersPage() {
       if (o.status === "CANCELLED") continue;
       s.orderCount += 1;
       s.totalSpent += o.totalAmount ?? o.codAmount ?? 0;
-      if (o.status === "RETURNED") s.returnedCount += 1;
+      if (["RETURNING", "PARTIAL_RETURN", "RETURNED"].includes(o.status) && !(customers[targetId]?.returnHistory?.length)) s.returnedCount += 1;
       const t = o.createdAt || "";
       if (t && (!s.lastOrderAt || t > s.lastOrderAt)) s.lastOrderAt = t;
     }
@@ -106,6 +111,7 @@ export default function CustomersPage() {
     let list = customerList.filter((c) => {
       if (filter === "HAS_ORDER" && (statsByCustomer.get(c.id)?.orderCount || 0) === 0) return false;
       if (filter === "NO_ORDER" && (statsByCustomer.get(c.id)?.orderCount || 0) > 0) return false;
+      if (filter === "HAS_RETURN" && (statsByCustomer.get(c.id)?.returnedCount || 0) === 0) return false;
       if (filter === "HAS_PHONE" && !c.phone?.trim()) return false;
       if (filter === "BLACKLISTED" && !c.isBlacklisted) return false;
       if (!q) return true;
@@ -287,6 +293,11 @@ export default function CustomersPage() {
                         <div>
                           <div className="font-medium text-[13px] text-[#1D1D1F] flex items-center gap-1.5">
                             {c.name || "Khách Facebook"}
+                            {(s?.returnedCount || 0) > 0 && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-50 text-red-600 border border-red-200">
+                                Hoàn {s?.returnedCount} đơn
+                              </span>
+                            )}
                             {c.isBlacklisted && (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-50 text-red-600 border border-red-200">
                                 Bị chặn
@@ -321,7 +332,7 @@ export default function CustomersPage() {
                     </td>
                     <td className="py-2.5 px-3 text-right tabular-nums">{s?.orderCount ?? 0}</td>
                     <td className="py-2.5 px-3 text-right tabular-nums font-medium">{formatVND(s?.totalSpent)}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">{s?.returnedCount ?? 0}</td>
+                    <td className={`py-2.5 px-3 text-right tabular-nums ${(s?.returnedCount || 0) > 0 ? "font-semibold text-red-600" : ""}`}>{s?.returnedCount ?? 0}</td>
                     <td className="py-2.5 px-3 text-[#515154]">{fmtDate(s?.lastOrderAt)}</td>
                   </tr>
                 );
@@ -402,6 +413,25 @@ export default function CustomersPage() {
                   </div>
                 )}
               </div>
+              {(selected.returnHistory?.length || 0) > 0 && (
+                <div className="rounded-[14px] border border-red-200 bg-red-50 p-3">
+                  <div className="text-xs font-semibold text-red-700 mb-2">
+                    Lịch sử hoàn hàng ({selected.returnHistory?.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {selected.returnHistory?.map((h) => (
+                      <div key={h.id} className="text-xs text-red-900">
+                        <span className="font-semibold">Đơn {h.orderCode}</span>
+                        {" · "}
+                        {h.status === "RETURNING" ? "Đang hoàn hàng" : h.status === "PARTIAL_RETURN" ? "Hoàn 1 phần" : "Đã hoàn hàng"}
+                        {h.returnedAt ? ` · ${fmtDate(h.returnedAt)}` : ""}
+                        {h.trackingCode ? ` · ${h.trackingCode}` : ""}
+                        {h.reason ? <div className="text-red-700 mt-0.5">{h.reason}</div> : null}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div>
                 <div className="text-xs font-medium text-[#6E6E73] mb-2">Lịch sử đơn hàng ({selectedOrders.length})</div>
                 {selectedOrders.length === 0 ? (

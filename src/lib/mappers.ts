@@ -97,6 +97,30 @@ export function toCustomer(row: any): Customer {
     totalOrders: row.totalOrders ?? 0,
     totalSpent: num(row.totalSpent),
     returnRate: row.returnRate ?? 0,
+    returnCount: Array.isArray(row.returnHistory)
+      ? row.returnHistory.length
+      : row._count?.returnHistory ?? row.returnCount ?? undefined,
+    returnHistory: Array.isArray(row.returnHistory)
+      ? row.returnHistory.map((h: any) => ({
+          id: h.id,
+          orderId: h.orderId || undefined,
+          orderCode: h.orderCode || "",
+          trackingCode: h.trackingCode || undefined,
+          status: h.status || "RETURNED",
+          returnedAt: h.returnedAt
+            ? h.returnedAt instanceof Date
+              ? h.returnedAt.toISOString()
+              : String(h.returnedAt)
+            : undefined,
+          reason: h.reason || undefined,
+          source: h.source || undefined,
+          createdAt: h.createdAt
+            ? h.createdAt instanceof Date
+              ? h.createdAt.toISOString()
+              : String(h.createdAt)
+            : undefined,
+        }))
+      : undefined,
     isBlacklisted: !!row.isBlacklisted,
     badReportReason: row.badReportReason || undefined,
     notes: row.notes || undefined,

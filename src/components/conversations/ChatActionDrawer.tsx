@@ -11,7 +11,7 @@ import {
   ChevronRight,
   X,
 } from "lucide-react";
-import { Order, OrderStatus } from "@/types";
+import { CustomerReturnHistoryItem, Order, OrderStatus } from "@/types";
 
 // Menu hanh dong trong khung chat (man 2, chi mobile): truot tu phai,
 // phu 86% man hinh. Phan tren: don hang gan day cua khach (dung dung phan
@@ -62,6 +62,7 @@ export interface ChatActionDrawerProps {
   customerTotalOrders: number;
   customerTotalSpent: number;
   customerReturnRate: number;
+  customerReturnHistory?: CustomerReturnHistoryItem[];
   customerNotes?: string;
   profileUrl: string;
   orders: Order[];
@@ -85,6 +86,7 @@ export function ChatActionDrawer(props: ChatActionDrawerProps) {
     customerTotalOrders,
     customerTotalSpent,
     customerReturnRate,
+    customerReturnHistory,
     customerNotes,
     profileUrl,
     orders,
@@ -260,6 +262,17 @@ export function ChatActionDrawer(props: ChatActionDrawerProps) {
                   {(customerTotalSpent || 0).toLocaleString("vi-VN")}đ
                 </span>
               </div>
+              {(customerReturnHistory?.length || 0) > 0 && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-red-800">
+                  <div className="font-semibold">Khách từng hoàn {customerReturnHistory?.length} đơn</div>
+                  {customerReturnHistory?.slice(0, 3).map((h) => (
+                    <div key={h.id} className="text-xs mt-0.5">
+                      Đơn {h.orderCode} · {h.status === "RETURNING" ? "Đang hoàn hàng" : h.status === "PARTIAL_RETURN" ? "Hoàn 1 phần" : "Đã hoàn hàng"}
+                      {h.trackingCode ? ` · ${h.trackingCode}` : ""}
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="flex justify-between text-[#6E6E73]">
                 <span>Tỉ lệ hoàn</span>
                 <span className="font-medium text-[#1D1D1F] tabular-nums">{customerReturnRate || 0}%</span>

@@ -61,7 +61,8 @@ export default function ReportsPage() {
     useShallow((s) => ({ updateOrderInfo: s.updateOrderInfo, fetchOrdersSummary: s.fetchOrdersSummary }))
   );
   const [range, setRange] = useState<RangeKey>("ALL");
-  const [tab, setTab] = useState<"ALL" | "PENDING" | "DONE">("ALL");
+  const [tab, setTab] = useState<"ALL" | "PENDING" | "DONE" | "RETURNS">("ALL");
+  const [returnCounts, setReturnCounts] = useState<Record<string, number>>({});
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -77,7 +78,9 @@ export default function ReportsPage() {
     const params = new URLSearchParams({ page: "1", pageSize: "200" });
     if (dateFrom) params.set("dateFrom", dateFrom);
     if (query.trim()) params.set("q", query.trim());
-    if (tab !== "ALL") {
+    if (tab === "RETURNS") {
+      params.set("status", "RETURNING,PARTIAL_RETURN,RETURNED");
+    } else if (tab !== "ALL") {
       params.set("status", "DELIVERED,PAID");
       params.set("paymentMethod", "COD");
       params.set("reconciled", tab === "DONE" ? "true" : "false");
@@ -90,7 +93,10 @@ export default function ReportsPage() {
       setFiltered(listRes.data as Order[]);
       setListTotal(typeof listRes.meta?.total === "number" ? listRes.meta.total : listRes.data.length);
     }
-    if (summaryData) setSummary(summaryData.reconciliation);
+    if (summaryData) {
+      setSummary(summaryData.reconciliation);
+      setReturnCounts(summaryData.countsByStatus || {});
+    }
   }, [range, tab, query, fetchOrdersSummary]);
 
   useEffect(() => {
@@ -220,6 +226,7 @@ export default function ReportsPage() {
                 ["ALL", "Tất cả"],
                 ["PENDING", "Chưa đối soát"],
                 ["DONE", "Đã đối soát"],
+                ["RETURNS", `Hoàn hàng (${(returnCounts.RETURNING || 0) + (returnCounts.PARTIAL_RETURN || 0) + (returnCounts.RETURNED || 0)})`],
               ] as const
             ).map(([key, label]) => (
               <button

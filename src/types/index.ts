@@ -15,6 +15,18 @@ export interface Channel {
 
 export type TelecomCarrier = "Viettel" | "Mobifone" | "Vinaphone" | "Vietnamobile" | "Khác";
 
+export interface CustomerReturnHistoryItem {
+  id: string;
+  orderId?: string;
+  orderCode: string;
+  trackingCode?: string;
+  status: "RETURNING" | "PARTIAL_RETURN" | "RETURNED" | string;
+  returnedAt?: string;
+  reason?: string;
+  source?: string;
+  createdAt?: string;
+}
+
 export interface Customer {
   id: string;
   name: string;
@@ -37,6 +49,8 @@ export interface Customer {
   totalOrders: number;
   totalSpent: number;
   returnRate: number; // Tỷ lệ bom hàng (%)
+  returnCount?: number;
+  returnHistory?: CustomerReturnHistoryItem[];
   isBlacklisted: boolean;
   badReportReason?: string;
   notes?: string;

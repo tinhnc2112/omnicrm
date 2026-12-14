@@ -252,6 +252,7 @@ model Customer {
   notes            String?        @db.Text
   conversations    Conversation[]
   orders           Order[]
+  returnHistory    CustomerReturnHistory[]
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
@@ -433,6 +434,7 @@ model Order {
   assignedSaleName    String?
 
   items               OrderItem[]
+  returnHistory       CustomerReturnHistory?
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
 
@@ -664,4 +666,31 @@ model UploadedFile {
   @@index([expiresAt])
   @@index([sha256])
   @@map("uploaded_files")
+}
+
+// Lich su hoan hang theo khach: snapshot ben vung, khong xoa khi don
+// doi trang thai/xoa don. orderId unique de dong bo lai khong tao trung;
+// khi don bi xoa thi SetNull nhung ma don/van don snapshot van con.
+model CustomerReturnHistory {
+  id           String    @id @default(uuid())
+  customerId   String?
+  customer     Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customerName String
+  customerPhone String?
+  orderId      String?   @unique
+  order        Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  orderCode    String
+  trackingCode String?
+  status       String    // RETURNING | PARTIAL_RETURN | RETURNED
+  returnedAt   DateTime?
+  reason       String?   @db.Text
+  source       String    @default("MANUAL") // MANUAL | SPX_SYNC | BACKFILL
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([customerId, returnedAt(sort: Desc)])
+  @@index([customerPhone])
+  @@index([orderCode])
+  @@index([trackingCode])
+  @@map("customer_return_history")
 }

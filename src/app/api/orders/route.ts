@@ -32,6 +32,7 @@ import {
 import { nextOrderCodeTx } from "@/lib/orderCode";
 import { normalizeVietnamesePhone, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 import { preserveSpxMutualCheckMarker } from "@/lib/spxMutualCheck";
+import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
 
 // Danh sach truong hop le duoc phep sua qua PATCH (Chong Mass Assignment).
 // totalAmount/codAmount/isPaid KHONG nam trong danh sach: server tu tinh
@@ -1057,6 +1058,15 @@ export async function PATCH(req: NextRequest) {
         }
         if (Object.keys(data).length > 0) {
           await tx.order.update({ where: { id: o.id }, data });
+        }
+        const effectiveStatus = newStatus || oldStatus;
+        if (isReturnStatus(effectiveStatus)) {
+          await recordCustomerReturnHistory(tx, o as any, {
+            status: effectiveStatus,
+            returnedAt: new Date(),
+            reason: o.spxStatusText || null,
+            source: "MANUAL",
+          });
         }
         updatedSummaries.push({
           orderId: o.id,

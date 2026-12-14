@@ -7,6 +7,7 @@ import {
 } from "@/lib/spxCookieClient";
 import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
 import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
+import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
 
 // Lam moi hanh trinh SPX dung chung cho cron ngay va nhip dong bo 5 phut.
 // Su kien hoi thoai duoc ghi bang id xac dinh theo ma van don + loai moc,
@@ -86,11 +87,22 @@ export async function refreshSpxTracking(options?: {
       customerId: true,
       channelId: true,
       pageId: true,
+      customerName: true,
       customerPhone: true,
       receiverPhone: true,
+      updatedAt: true,
     },
   });
 
+  const priority: Record<string, number> = {
+    RETURNING: 0,
+    PARTIAL_RETURN: 1,
+    WAITING_SHIPPER: 2,
+    SHIPPED: 3,
+    EXCHANGING: 4,
+    DELIVERED: 5,
+    PAID: 6,
+  };
   const targets = withTracking
     .filter(
       (o: any) =>
@@ -100,10 +112,16 @@ export async function refreshSpxTracking(options?: {
           .toUpperCase()
           .startsWith("SPX")
     )
+    .sort(
+      (a: any, b: any) =>
+        (priority[String(a.status)] ?? 99) - (priority[String(b.status)] ?? 99) ||
+        new Date(a.updatedAt || 0).getTime() - new Date(b.updatedAt || 0).getTime()
+    )
     .slice(0, options?.maxOrders || MAX_ORDERS);
 
   const fetchedResults: Array<any | undefined> = new Array(targets.length);
   const pendingUpdates: Array<{ id: string; data: Record<string, unknown> }> = [];
+  const pendingReturnHistory: Array<{ order: any; status: string; returnedAt?: number; reason?: string }> = [];
   let refreshed = 0;
   let failed = 0;
   let deliveredCount = 0;
@@ -153,6 +171,17 @@ export async function refreshSpxTracking(options?: {
         if (statusChanged) updateData.status = statusChanged;
         if (Object.keys(updateData).length > 0) {
           pendingUpdates.push({ id: o.id, data: updateData });
+        }
+        const effectiveStatus = statusChanged || String(o.status);
+        if (isReturnStatus(effectiveStatus)) {
+          pendingReturnHistory.push({
+            order: o,
+            status: effectiveStatus,
+            returnedAt: info.returnedTime,
+            reason:
+              info.statusText ||
+              (info.reasonCode != null ? `SPX reason_code ${info.reasonCode}` : undefined),
+          });
         }
 
         let conversationEvents;
@@ -272,6 +301,21 @@ export async function refreshSpxTracking(options?: {
       if (!lastError) lastError = String(e?.message || e);
     }
   }
+  // Lịch sử hoàn ghi sau khi trạng thái đơn đã lưu; upsert theo orderId
+  // nên đồng bộ lặp không tạo trùng và không xóa lịch sử cũ.
+  for (const item of pendingReturnHistory) {
+    try {
+      await recordCustomerReturnHistory(prisma, item.order, {
+        status: item.status as any,
+        returnedAt: item.returnedAt,
+        reason: item.reason,
+        source: "SPX_SYNC",
+      });
+    } catch (e: any) {
+      console.error("[spx-tracking-refresh] ghi lich su hoan loi:", item.order?.code, e);
+      if (!lastError) lastError = String(e?.message || e);
+    }
+  }
 
   const summary = {
     total: targets.length,
@@ -378,7 +422,7 @@ export async function refreshSpxTrackingIfDue(): Promise<SpxTrackingAutoRefreshR
   try {
     await setCfg(prisma, "spx_tracking_auto_last_attempt_at", attemptAt);
     const refresh = await refreshSpxTracking({
-      statuses: ["WAITING_SHIPPER", "SHIPPED"],
+      statuses: ["WAITING_SHIPPER", "SHIPPED", "RETURNING", "PARTIAL_RETURN", "EXCHANGING", "DELIVERED", "PAID"],
       includeLegacy: false,
     });
     const { results: _results, ...summary } = refresh;
@@ -461,7 +505,7 @@ export async function refreshSpxTrackingManual(): Promise<SpxTrackingAutoRefresh
     const attemptAt = new Date().toISOString();
     await setCfg(prisma, "spx_tracking_manual_last_attempt_at", attemptAt);
     const refresh = await refreshSpxTracking({
-      statuses: ["WAITING_SHIPPER", "SHIPPED"],
+      statuses: ["WAITING_SHIPPER", "SHIPPED", "RETURNING", "PARTIAL_RETURN", "EXCHANGING", "DELIVERED", "PAID"],
       includeLegacy: false,
     });
     const { results: _results, ...summary } = refresh;

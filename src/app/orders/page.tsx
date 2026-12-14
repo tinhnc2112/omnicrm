@@ -714,12 +714,12 @@ export default function OrdersPage() {
     { key: "PACKING", label: "Đang đóng hàng" },
     { key: "WAITING_SHIPPER", label: "Chờ chuyển hàng" },
     { key: "SHIPPED", label: "Đã gửi hàng" },
+    { key: "RETURNING", label: "Đang hoàn hàng" },
+    { key: "PARTIAL_RETURN", label: "Hoàn 1 phần" },
+    { key: "RETURNED", label: "Đã hoàn hàng" },
     { key: "DELIVERED", label: "Đã nhận" },
     { key: "PAID", label: "Đã thu tiền" },
-    { key: "RETURNING", label: "Đang hoàn" },
     { key: "EXCHANGING", label: "Đang đổi" },
-    { key: "PARTIAL_RETURN", label: "Hoàn 1 phần" },
-    { key: "RETURNED", label: "Đã hoàn" },
     { key: "CANCELLED", label: "Đã hủy" },
   ];
 
