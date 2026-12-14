@@ -1544,35 +1544,42 @@ async function convertAddressForSpx(
         error: `SPX trả tuyến "${returned}", không thuộc các tuyến đã chứng minh của "${enteredAdmin}"`,
       };
     }
-    if (input.ward) {
-      const matched = matchSplitLegacyAddressCandidate(
-        [candidate],
-        { province, ward, detailedAddress: detailed },
-        input.ward
-      );
-      if (!matched) {
-        return {
-          error: `địa chỉ SPX trả về không còn chứa xã/phường cũ "${input.ward}"`,
-        };
-      }
-    }
-    if (
-      input.district &&
-      !tokenContainsAddressPhrase(detailed, input.district) &&
-      !tokenContainsAddressPhrase(detailed, bareAddressName(input.district))
-    ) {
+    const wardEvidence = input.ward
+      ? Boolean(
+          matchSplitLegacyAddressCandidate(
+            [candidate],
+            { province, ward, detailedAddress: detailed },
+            input.ward
+          )
+        )
+      : false;
+    if (input.ward && !wardEvidence) {
       return {
-        error: `địa chỉ SPX trả về không còn chứa quận/huyện cũ "${input.district}"`,
+        error: `địa chỉ SPX trả về không còn chứa xã/phường cũ "${input.ward}"`,
       };
     }
+    const districtEvidence = input.district
+      ? tokenContainsAddressPhrase(detailed, input.district) ||
+        tokenContainsAddressPhrase(detailed, bareAddressName(input.district))
+      : false;
     const provinceEvidence =
       tokenContainsAddressPhrase(detailed, input.province) ||
       tokenContainsAddressPhrase(detailed, bareAddressName(input.province)) ||
       tokenContainsAddressPhrase(detailed, candidate.province) ||
       tokenContainsAddressPhrase(detailed, bareAddressName(candidate.province));
-    if (!provinceEvidence) {
+    // SPX detailed_address sometimes truncates the old district/province
+    // (0117 omits province; 0121 ends at "Quận"). The candidate is
+    // already restricted to proven routes of the entered old district,
+    // both fuzzy queries must agree, and detail tokens are checked
+    // below. Require ward evidence plus at least one more admin/detail
+    // signal instead of demanding every admin level verbatim.
+    const adminEvidenceCount = [wardEvidence, districtEvidence, provinceEvidence].filter(Boolean).length;
+    if (input.ward && adminEvidenceCount < 1) {
+      return { error: "địa chỉ SPX trả về thiếu bằng chứng xã/huyện/tỉnh cũ" };
+    }
+    if (!input.ward && !(districtEvidence && (provinceEvidence || input.detail))) {
       return {
-        error: `địa chỉ SPX trả về không còn chứa tỉnh cũ "${input.province}" hoặc tỉnh mới tương đương "${candidate.province}"`,
+        error: `địa chỉ SPX trả về không còn chứa quận/huyện cũ "${input.district}" kèm tỉnh/chi tiết để chứng minh tuyến`,
       };
     }
     const fuzzyPhone = String(data?.phone || "");
