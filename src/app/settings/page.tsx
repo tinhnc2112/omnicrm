@@ -568,7 +568,7 @@ export default function SettingsPage() {
 
   return (
     <>
-      <div className="min-h-[calc(100vh-56px)] bg-white p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="w-full min-w-0 min-h-[calc(100vh-56px)] bg-white p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
         {/* Page Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
@@ -653,14 +653,14 @@ export default function SettingsPage() {
         )}
 
         {/* Tabs Layout */}
-        <div className="bg-[#F5F5F7] rounded-[18px] shadow-none overflow-hidden flex flex-col md:flex-row min-h-[580px]">
+        <div className="w-full min-w-0 h-[680px] md:h-[720px] bg-[#F5F5F7] rounded-[18px] shadow-none overflow-hidden flex flex-col md:flex-row">
           {/* Settings Left Navigation */}
-          <div className="w-full md:w-60 border-b md:border-b-0 md:border-r border-[#D2D2D7]/80 p-3 space-y-1 bg-[#F5F5F7]/50">
+          <div className="w-full min-w-0 shrink-0 md:w-60 border-b md:border-b-0 md:border-r border-[#D2D2D7]/80 p-3 space-y-1 bg-[#F5F5F7]/50">
             <button
               onClick={() => setActiveTab("META_DIRECT")}
-              className={`w-full text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] font-medium flex items-center justify-between active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+              className={`w-full h-[42px] shrink-0 text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] leading-5 font-medium flex items-center justify-between active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "META_DIRECT"
-                  ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+                  ? "bg-white text-[#1D1D1F] border-[#D2D2D7] font-medium shadow-sm"
                   : "text-[#424245] hover:bg-[#F5F5F7]"
               }`}
             >
@@ -669,9 +669,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("QUICK_REPLIES")}
-              className={`w-full text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] font-medium flex items-center justify-between active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+              className={`w-full h-[42px] shrink-0 text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] leading-5 font-medium flex items-center justify-between active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "QUICK_REPLIES"
-                  ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+                  ? "bg-white text-[#1D1D1F] border-[#D2D2D7] font-medium shadow-sm"
                   : "text-[#424245] hover:bg-[#F5F5F7]"
               }`}
             >
@@ -693,9 +693,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("ROUTING")}
-              className={`w-full text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+              className={`w-full h-[42px] shrink-0 text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] leading-5 font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "ROUTING"
-                  ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+                  ? "bg-white text-[#1D1D1F] border-[#D2D2D7] font-medium shadow-sm"
                   : "text-[#424245] hover:bg-[#F5F5F7]"
               }`}
             >
@@ -704,9 +704,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("TAGS")}
-              className={`w-full text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+              className={`w-full h-[42px] shrink-0 text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] leading-5 font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "TAGS"
-                  ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+                  ? "bg-white text-[#1D1D1F] border-[#D2D2D7] font-medium shadow-sm"
                   : "text-[#424245] hover:bg-[#F5F5F7]"
               }`}
             >
@@ -715,9 +715,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("RBAC")}
-              className={`w-full text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+              className={`w-full h-[42px] shrink-0 text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] leading-5 font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "RBAC"
-                  ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+                  ? "bg-white text-[#1D1D1F] border-[#D2D2D7] font-medium shadow-sm"
                   : "text-[#424245] hover:bg-[#F5F5F7]"
               }`}
             >
@@ -726,9 +726,9 @@ export default function SettingsPage() {
 
             <button
               onClick={() => setActiveTab("CARRIERS")}
-              className={`w-full text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
+              className={`w-full h-[42px] shrink-0 text-left px-3.5 py-2.5 rounded-lg border border-transparent text-[13px] leading-5 font-medium flex items-center space-x-2 active:scale-[0.98] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 activeTab === "CARRIERS"
-                  ? "bg-[#F5F5F7] text-[#1D1D1F] border-[#D2D2D7] font-medium"
+                  ? "bg-white text-[#1D1D1F] border-[#D2D2D7] font-medium shadow-sm"
                   : "text-[#424245] hover:bg-[#F5F5F7]"
               }`}
             >
@@ -737,7 +737,7 @@ export default function SettingsPage() {
           </div>
 
           {/* Tab Content */}
-          <div className="flex-1 p-6 overflow-y-auto">
+          <div className="flex-1 min-w-0 min-h-0 w-full p-4 sm:p-6 overflow-y-auto">
             {/* TAB: META FACEBOOK DIRECT */}
             {activeTab === "META_DIRECT" && (
               <div className="space-y-4">
@@ -1446,8 +1446,8 @@ export default function SettingsPage() {
                   </p>
                 </div>
 
-                <div className="overflow-x-auto border border-gray-200 rounded-[18px]">
-                  <table className="w-full text-left text-xs">
+                <div className="w-full min-w-0 max-w-full overflow-x-auto border border-gray-200 rounded-[18px]">
+                  <table className="w-full min-w-[560px] text-left text-xs">
                     <thead className="bg-[#F5F5F7] border-b border-[#D2D2D7] text-xs font-medium uppercase tracking-wide text-[#6E6E73]">
                       <tr>
                         <th className="py-2.5 px-3">Chức năng / Quyền hạn</th>
