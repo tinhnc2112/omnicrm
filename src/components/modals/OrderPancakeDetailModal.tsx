@@ -265,7 +265,7 @@ export function OrderPancakeDetailModal({
         }),
       });
       const j = await res.json();
-      if (!j.success) throw new Error(j.error || "SPX báo lỗi");
+      if (!j.success) throw new Error([j.error, j.userAction].filter(Boolean).join(" "));
       if (action === "fee") {
         // Ưu tiên estimated_shipping_fee (phí SAU mã giảm — đường cookie
         // trả estimated = phí sau giảm, total = estimated; đường chính thức
@@ -282,7 +282,7 @@ export function OrderPancakeDetailModal({
             : "";
         setSpxMessage({
           ok: true,
-          text: `Phí SPX ước tính: ${Number(fee || 0).toLocaleString("vi-VN")}đ (chưa tạo vận đơn)${voucherNote}. Đồng kiểm: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT"}.${mutualFeeNote}`,
+          text: `Phí SPX ước tính: ${Number(fee || 0).toLocaleString("vi-VN")}đ (chưa tạo vận đơn)${voucherNote}. Đồng kiểm sẽ gửi yêu cầu: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT"}.${mutualFeeNote}`,
         });
       } else if (action === "create") {
         const trackingNo = j.data.tracking_no || j.data.trackingNo || "";
@@ -301,7 +301,7 @@ export function OrderPancakeDetailModal({
             : "";
         setSpxMessage({
           ok: true,
-          text: `Đã tạo vận đơn SPX: ${trackingNo}. Đồng kiểm: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT — khách không xem hàng trước khi nhận"}.${mutualFeeNoteCreate} Giờ lấy hàng mặc định 10:00 sáng hôm sau.${voucherNoteCreate}`,
+          text: `Đã tạo vận đơn SPX: ${trackingNo}. Đồng kiểm đã gửi yêu cầu: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT — khách không xem hàng trước khi nhận"}.${mutualFeeNoteCreate} Giờ lấy hàng mặc định 10:00 sáng hôm sau.${voucherNoteCreate}${j.data.verifyMismatch ? ` ${j.data.verifyMismatch}` : ""}`,
         });
         await updateOrderInfo(order.id, {
           carrierProvider: "SPX",

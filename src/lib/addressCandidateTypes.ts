@@ -9,6 +9,7 @@ export interface AddressCandidate {
   district: string;
   province: string;
   fullText: string;
+  addressText: string;
   sentAt: string;
   sourceLabel: string;
   messageIds: string[];

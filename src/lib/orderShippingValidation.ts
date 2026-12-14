@@ -3,7 +3,13 @@
 // route SPX action "create" va PATCH /api/orders (server). Gate va payload
 // phai dung chung mot cach tach dia chi de khong lech nhau.
 import { parseVietnameseAddress } from "./vietnameseAddressParser";
-import { districtOfWard } from "./vietnamAddressGazetteer";
+import {
+  canonicalDistrictName,
+  canonicalWardName,
+  districtOfWard,
+  normalizeVietnamese,
+  wardBelongsToDistrict,
+} from "./vietnamAddressGazetteer";
 import {
   findNewWard,
   newProvinceCodeFromDisplay,
@@ -35,6 +41,251 @@ export interface CarrierAddress {
   city: string; // quan/huyen (SPX goi la city)
   district: string; // phuong/xa (SPX goi la district)
   detail: string; // so nha, duong
+  // Dia chi goc anh/khach da dien, giu nguyen trong phan chi tiet gui
+  // SPX. Cac truong tach o tren chi dung noi bo lay ma tuyen; chung
+  // khong duoc ghi de/lam hong dia chi goc nay.
+  originalAddress: string;
+}
+
+export interface StructuredAddressFields {
+  province: string;
+  district: string;
+  ward: string;
+  detail: string;
+  originalAddress: string;
+  repaired: boolean;
+}
+
+export function normalizeAddressTokens(value: string): string {
+  return normalizeVietnamese(value || "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function tokenContainsAddressPhrase(haystack: string, phrase: string): boolean {
+  const h = normalizeAddressTokens(haystack);
+  const n = normalizeAddressTokens(phrase);
+  return !!n && ` ${h} `.includes(` ${n} `);
+}
+
+function composeAddress(detail: string, ward: string, district: string, province: string): string {
+  const out: string[] = [];
+  for (const part of [detail, ward, district, province]) {
+    const value = (part || "").trim();
+    if (!value) continue;
+    const joined = out.join(", ");
+    // Exact segment/token de-duplication only. Substring de-duplication
+    // used to swallow a short detail inside a ward name (or vice versa).
+    if (joined && tokenContainsAddressPhrase(joined, value)) continue;
+    out.push(value);
+  }
+  return out.join(", ");
+}
+
+function isNewStructuredAddress(province: string, ward: string): boolean {
+  const code = province ? newProvinceCodeFromDisplay(province) : null;
+  return !!(code && ward && findNewWard(code, ward));
+}
+
+/**
+ * Repair structured fields that were split incorrectly in the past.
+ *
+ * The entered/full address is the source of truth. Split fields are only
+ * routing hints. A truncated ward/district is completed from a stray
+ * token left in detail (for example detail "..., Ba" + ward
+ * "Thi tran Cat" -> "Thi tran Cat Ba") only when the completed phrase is
+ * a real gazetteer unit and the ward belongs to the entered district.
+ * If the full entered address parses to a valid admin triple while the
+ * stored split fields do not, the parsed triple wins. Nothing is guessed
+ * from a same-named ward in another district/province.
+ */
+export function repairStructuredAddressFields(input: {
+  province?: string | null;
+  district?: string | null;
+  ward?: string | null;
+  detail?: string | null;
+  detailAddress?: string | null;
+  fullAddress?: string | null;
+  customerAddress?: string | null;
+}): StructuredAddressFields {
+  let province = (input.province || "").trim();
+  let district = (input.district || "").trim();
+  let ward = (input.ward || "").trim();
+  let detail = (input.detail ?? input.detailAddress ?? "").trim();
+  let entered = (input.customerAddress || input.fullAddress || "").trim();
+  let repaired = false;
+  // Some edit screens stored the whole entered address in detailAddress.
+  // Treat that as the entered original, not as house detail to be joined
+  // again with ward/district/province.
+  if (
+    detail &&
+    detail.length > 20 &&
+    (detail === entered ||
+      ((province && tokenContainsAddressPhrase(detail, province)) &&
+        ((ward && tokenContainsAddressPhrase(detail, ward)) ||
+          (district && tokenContainsAddressPhrase(detail, district)))))
+  ) {
+    if (!entered) entered = detail;
+    const parsedDetailCopy = parseVietnameseAddress(detail);
+    if (parsedDetailCopy) {
+      detail = [parsedDetailCopy.hamlet, parsedDetailCopy.detail]
+        .filter(Boolean)
+        .join(", ");
+      repaired = true;
+    }
+  }
+
+  const oldAdminValid = () =>
+    !!(
+      province &&
+      district &&
+      ward &&
+      canonicalDistrictName(province, district) &&
+      canonicalWardName(province, ward) &&
+      wardBelongsToDistrict(province, district, ward)
+    );
+  const adminValid = () => {
+    if (!province || !ward) return false;
+    if (isNewStructuredAddress(province, ward) && !oldAdminValid()) return true;
+    if (!district) return false;
+    return oldAdminValid();
+  };
+
+  if (entered) {
+    const parsed = parseVietnameseAddress(entered);
+    if (parsed?.province && parsed.ward) {
+      const parsedValid =
+        (!parsed.district && isNewStructuredAddress(parsed.province, parsed.ward)) ||
+        !!(
+          parsed.district &&
+          canonicalDistrictName(parsed.province, parsed.district) &&
+          canonicalWardName(parsed.province, parsed.ward) &&
+          wardBelongsToDistrict(parsed.province, parsed.district, parsed.ward)
+        );
+      if (parsedValid) {
+        const adminDiffers =
+          normalizeVietnamese(province) !== normalizeVietnamese(parsed.province) ||
+          normalizeVietnamese(district) !== normalizeVietnamese(parsed.district) ||
+          normalizeVietnamese(ward) !== normalizeVietnamese(parsed.ward);
+        if (adminDiffers || !adminValid()) {
+          const structuredWasValid = adminValid();
+          province = parsed.province;
+          district = parsed.district;
+          ward = parsed.ward;
+          const parsedDetail = [parsed.hamlet, parsed.detail].filter(Boolean).join(", ");
+          // The entered address is the source of truth. Keep a longer
+          // structured detail only when it already contains the parsed
+          // detail (landmark/house detail), otherwise use parsed detail
+          // so a truncated token such as stray "Ba" is removed.
+          if (
+            parsedDetail &&
+            (!structuredWasValid || !tokenContainsAddressPhrase(detail, parsedDetail))
+          ) {
+            detail = parsedDetail;
+          }
+          repaired = true;
+        }
+      }
+    }
+  }
+
+  const completeFromDetail = (kind: "ward" | "district"): boolean => {
+    const current = kind === "ward" ? ward : district;
+    if (!province || !current || !detail) return false;
+    const canonicalCurrent =
+      kind === "ward"
+        ? canonicalWardName(province, current)
+        : canonicalDistrictName(province, current);
+    if (
+      canonicalCurrent &&
+      (kind === "district" || !district || wardBelongsToDistrict(province, district, canonicalCurrent))
+    ) {
+      return false;
+    }
+    const segments = detail.split(",").map((s) => s.trim()).filter(Boolean);
+    const candidates: Array<{ suffix: string; nextDetail: string }> = [];
+    segments.forEach((segment, index) => {
+      if (segment.split(/\s+/).length <= 3) {
+        candidates.push({
+          suffix: segment,
+          nextDetail: segments.filter((_, i) => i !== index).join(", "),
+        });
+      }
+    });
+    const words = detail.split(/\s+/).filter(Boolean);
+    for (let count = 1; count <= Math.min(2, words.length - 1); count++) {
+      candidates.push({
+        suffix: words.slice(-count).join(" "),
+        nextDetail: words.slice(0, -count).join(" ").replace(/,\s*$/, ""),
+      });
+    }
+    for (const candidate of candidates) {
+      const completed = `${current} ${candidate.suffix}`.trim();
+      const canonical =
+        kind === "ward"
+          ? canonicalWardName(province, completed)
+          : canonicalDistrictName(province, completed);
+      if (!canonical) continue;
+      if (
+        kind === "ward" &&
+        district &&
+        !wardBelongsToDistrict(province, district, canonical)
+      ) {
+        continue;
+      }
+      if (kind === "district" && ward && !wardBelongsToDistrict(province, canonical, ward)) {
+        continue;
+      }
+      if (kind === "ward") ward = canonical;
+      else district = canonical;
+      detail = candidate.nextDetail;
+      repaired = true;
+      return true;
+    }
+    return false;
+  };
+
+  // District first so ward completion can be parent-checked.
+  completeFromDetail("district");
+  completeFromDetail("ward");
+
+  const canonicalDistrict = province && district ? canonicalDistrictName(province, district) : null;
+  if (canonicalDistrict && canonicalDistrict !== district) {
+    district = canonicalDistrict;
+    repaired = true;
+  }
+  const canonicalWard = province && ward ? canonicalWardName(province, ward) : null;
+  if (
+    canonicalWard &&
+    canonicalWard !== ward &&
+    (!district || wardBelongsToDistrict(province, district, canonicalWard))
+  ) {
+    ward = canonicalWard;
+    repaired = true;
+  }
+
+  if (province && ward && isNewStructuredAddress(province, ward) && !oldAdminValid()) {
+    if (district) repaired = true;
+    district = "";
+  }
+  const composed = composeAddress(detail, ward, district, province);
+  let originalAddress = composed || entered;
+  if (entered) {
+    const enteredHasAdmin =
+      (!ward || tokenContainsAddressPhrase(entered, ward)) &&
+      (!province || tokenContainsAddressPhrase(entered, province));
+    if (enteredHasAdmin && (adminValid() || (province && (district || ward)))) {
+      originalAddress = entered;
+    } else if (adminValid() || (province && (district || ward))) {
+      // Preserve landmarks/order from the entered text and append only
+      // admin units not already present as whole token phrases.
+      originalAddress = composeAddress(entered, ward, district, province);
+    } else {
+      originalAddress = entered;
+    }
+  }
+  return { province, district, ward, detail, originalAddress, repaired };
 }
 
 // Tach dia chi giao hang thanh 4 phan SPX can. Tra null khi khong du:
@@ -45,34 +296,49 @@ export interface CarrierAddress {
 //   tinh + quan/huyen + phuong/xa — SPX tu phan giai bang fuzzy_search,
 //   detail co the rong (deliverRaw bo qua phan rong).
 export function resolveCarrierAddress(order: any): CarrierAddress | null {
-  const detailStructured = (order.detailAddress || "").trim();
+  const repaired = repairStructuredAddressFields(order);
+  const detailStructured = repaired.detail;
   // Địa chỉ mới 2 cấp có cấu trúc: tỉnh + xã/phường, không huyện. Giữ
   // nguyên dạng này, không suy ngược thành huyện/xã cũ bằng parser cũ.
-  const newProvinceCode = order.province
-    ? newProvinceCodeFromDisplay(order.province)
+  const newProvinceCode = repaired.province
+    ? newProvinceCodeFromDisplay(repaired.province)
     : null;
   if (
     newProvinceCode &&
-    order.ward &&
-    detailStructured &&
-    findNewWard(newProvinceCode, order.ward)
+    repaired.ward &&
+    findNewWard(newProvinceCode, repaired.ward)
   ) {
     // Tỉnh + phường/xã đã theo địa giới mới thì bỏ huyện cũ còn sót trong
     // dữ liệu (vd Hồ Chí Minh + Tân Uyên + Bình Cơ). Nếu giữ cả ba, payload
     // SPX thành địa chỉ trộn cũ/mới và bị SPX trả location not found.
     return {
-      state: order.province,
+      state: repaired.province,
       city: "",
-      district: order.ward,
+      district: repaired.ward,
       detail: detailStructured,
+      originalAddress: repaired.originalAddress,
     };
   }
-  if (order.province && order.district && (detailStructured || order.ward)) {
+  if (repaired.province && repaired.district && (detailStructured || repaired.ward)) {
     return {
-      state: order.province,
-      city: order.district,
-      district: order.ward || "",
+      state: repaired.province,
+      city: repaired.district,
+      district: repaired.ward || "",
       detail: detailStructured,
+      originalAddress: repaired.originalAddress,
+    };
+  }
+  // Province + old ward without district, or province + district +
+  // street detail without ward: do not block here. SPX conversion/fuzzy
+  // on the complete original address decides, with same-district /
+  // same-province cross-checks before any waybill is created.
+  if (repaired.province && repaired.ward && !repaired.district) {
+    return {
+      state: repaired.province,
+      city: "",
+      district: repaired.ward,
+      detail: detailStructured,
+      originalAddress: repaired.originalAddress,
     };
   }
   const text = order.customerAddress || order.fullAddress || "";
@@ -97,11 +363,12 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
       detail: [parsed.hamlet, (parsed.detail || "").trim()]
         .filter(Boolean)
         .join(", "),
+      originalAddress: parsed.addressText || parsed.fullText || text.trim(),
     };
   }
   const district =
     parsed.district || (parsed.ward ? districtOfWard(parsed.province, parsed.ward) : null);
-  const detail = (parsed.detail || "").trim();
+  const detail = [parsed.hamlet, (parsed.detail || "").trim()].filter(Boolean).join(", ");
   // Dia chi nong thon muc xa (vd "Xa An Hao, Thi xa Tinh Bien, tinh An Giang"):
   // khong co thon/so nha/duong nen detail rong, nhung du tinh + quan/huyen +
   // phuong/xa de SPX phan giai bang fuzzy_search (da kiem chung live 03/12:
@@ -121,6 +388,7 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
     // Hamlet (thon/xom/ap) phai len nhan van don: bo tach tach rieng
     // hamlet khoi detail nen ghep lai o day.
     detail: [parsed.hamlet, detail].filter(Boolean).join(", "),
+    originalAddress: parsed.addressText || parsed.fullText || text.trim(),
   };
 }
 
@@ -144,20 +412,8 @@ const ADDRESS_DISTRICT = /(quận|quan|huyện|huyen|thị xã|thi xa)(?![\p{L}\
 const ADDRESS_PROVINCE = /(tỉnh|tinh|thành phố|thanh pho|tp\.)(?![\p{L}\p{N}_])/iu;
 
 export function hasPlausibleAddress(order: any): boolean {
-  if (order.province && order.district && (order.detailAddress || "").trim()) return true;
-  // Dia chi moi 2 cap co cau truc: tinh + phuong/xa + chi tiet, khong
-  // co huyen. Khong phu thuoc chuoi fullAddress co the con cu/trong.
-  const newProvinceCode = order.province
-    ? newProvinceCodeFromDisplay(order.province)
-    : null;
-  if (
-    newProvinceCode &&
-    order.ward &&
-    (order.detailAddress || "").trim() &&
-    findNewWard(newProvinceCode, order.ward)
-  ) {
-    return true;
-  }
+  // Same repaired structured/raw resolution as the strict SPX gate.
+  if (resolveCarrierAddress(order)) return true;
   const text = (order.customerAddress || order.fullAddress || "").trim();
   if (!text) return false;
   let adminLevels = 0;
@@ -204,7 +460,7 @@ export function validateOrderForCarrier(
   const addressOk = opts?.strictAddress ? !!resolveCarrierAddress(order) : hasPlausibleAddress(order);
   if (!addressOk) missing.push("address");
   const items = Array.isArray(order.items) ? order.items : [];
-  if (!items.some((it: any) => Number(it.quantity) > 0)) missing.push("products");
+  if (!items.some((it: any) => Number.isInteger(Number(it.quantity)) && Number(it.quantity) > 0)) missing.push("products");
   return {
     ok: missing.length === 0,
     missing,

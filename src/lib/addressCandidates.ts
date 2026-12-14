@@ -47,8 +47,10 @@ function parseText(text: string, detected?: any): ParsedAddress | null {
     ward,
     district,
     province,
+    addressText:
+      d.addressText || d.fullText || [detail, hamlet, ward, district, province].filter(Boolean).join(", "),
     fullText:
-      d.fullText || [detail, hamlet, ward, district, province].filter(Boolean).join(", "),
+      d.addressText || d.fullText || [detail, hamlet, ward, district, province].filter(Boolean).join(", "),
   };
 }
 
@@ -89,7 +91,8 @@ export function extractAddressCandidates(
       ward: parsed.ward || "",
       district: parsed.district || "",
       province: parsed.province || "",
-      fullText: parsed.fullText,
+      fullText: parsed.addressText || parsed.fullText,
+      addressText: parsed.addressText || parsed.fullText,
       sentAt: sentMs ? new Date(sentMs).toISOString() : "",
       sourceLabel: "Khách gửi trong tin nhắn",
       messageIds: window.map((m) => m.id || "").filter(Boolean),

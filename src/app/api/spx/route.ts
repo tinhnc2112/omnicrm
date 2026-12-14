@@ -40,7 +40,7 @@ import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerRetur
 import {
   ORDER_PUSHABLE_STATUSES,
   decideSpxCreate,
-  findSpxListMatch,
+  findSpxListMatchResult,
   formatSpxCreateClaim,
   parseSpxCreateClaim,
   spxTrackingMismatchError,
@@ -53,6 +53,11 @@ import {
   parseSpxMutualCheckMarker,
   resolveSpxMutualCheck,
 } from "@/lib/spxMutualCheck";
+import {
+  classifySpxPushError,
+  spxPushErrorBody,
+  validateSpxCodAmount,
+} from "@/lib/spxPushErrors";
 
 // Các thao tác SPX trên đơn FB CRM. Mọi key đều nằm phía server, route này
 // không bao giờ trả key về client.
@@ -68,8 +73,13 @@ function resolveDeliverAddress(order: any) {
   // de phi uoc tinh va van don that khong lech nhau.
   const d = resolveCarrierAddress(order);
   if (!d) {
+    const missing = [
+      !order.province && !order.customerAddress && !order.fullAddress ? "tỉnh/thành" : "",
+      !order.ward && !order.customerAddress && !order.fullAddress ? "xã/phường" : "",
+      !order.address && !order.customerAddress && !order.fullAddress ? "số nhà/đường" : "",
+    ].filter(Boolean);
     throw new Error(
-      "Địa chỉ nhận hàng chưa đủ (thiếu tỉnh/quận/phường hoặc số nhà/đường) — kiểm tra lại địa chỉ đơn."
+      `Địa chỉ nhận hàng chưa đủ để lấy mã tuyến SPX${missing.length ? ` (thiếu ${missing.join(", ")})` : ""}. Địa chỉ gốc vẫn giữ nguyên; bổ sung tỉnh + xã/phường (địa chỉ mới 2 cấp) hoặc xã + quận/huyện + tỉnh (địa chỉ cũ) rồi đẩy lại.`
     );
   }
   return d;
@@ -99,62 +109,83 @@ function resolveItemWeightGrams(products: any[], it: any): number {
 }
 
 async function resolveWeightGrams(order: any, products: any[]): Promise<number> {
-  if (typeof order.weightGrams === "number" && order.weightGrams > 0) return order.weightGrams;
-  let total = 0;
-  let known = false;
-  for (const it of order.items || []) {
-    const w = resolveItemWeightGrams(products, it);
-    if (w > 0) {
-      known = true;
-      total += w * (Number(it.quantity) || 1);
-    }
-  }
-  if (!known || total <= 0) {
-    throw new Error("Đơn chưa có cân nặng — mở chi tiết đơn, kiểm tra cân nặng rồi lưu lại trước.");
-  }
-  return total;
+  const items = await resolveOrderItemsWithWeight(order, products);
+  return items.reduce((sum: number, it: any) => sum + it.weightGrams * it.quantity, 0);
 }
 
 /**
- * Item gui sang SPX kem can da phan giai theo bien the — de don cu (item
- * chua luu weightGrams, vi du don 0001) van co item_list day du, khong chi
- * don moi tao sau khi them cot weightGrams.
+ * Canonical SPX items: group only the same variant/SKU/name/weight/
+ * effective price. 100g/200g variants stay distinct; the same variant
+ * at two prices or different SKUs with the same display name get a
+ * deterministic suffix instead of SPX duplicate-name 20712 or losing a
+ * SKU. Quantity/weight/price are validated, never silently coerced.
  */
 async function resolveOrderItemsWithWeight(order: any, products: any[]) {
-  // SPX cấm trùng item_name trong một đơn. Tên lưu trên đơn là tên cơ sở
-  // (vd HANH) nên HANH 100g và HANH 200g từng bị SPX coi là duplicate
-  // (retcode 20712) dù là hai biến thể khác nhau. Tên gửi SPX phải kèm
-  // khối lượng biến thể; SKU cũng gửi kèm làm item_code. Không sửa/gộp
-  // dòng trên đơn — chỉ gộp trong payload SPX các dòng giống hệt nhau
-  // (cùng tên đã phân biệt + cân + giá) để SPX không báo trùng.
+  if (!order.items?.length) {
+    throw new Error("Đơn chưa có sản phẩm nên chưa đẩy được SPX. Thêm sản phẩm rồi đẩy lại.");
+  }
   const grouped = new Map<string, any>();
   for (const it of order.items || []) {
-    const weightGrams = resolveItemWeightGrams(products, it);
+    const quantity = Number(it.quantity);
     const baseName = String(it.productName || it.sku || "Hàng hóa").trim();
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      throw new Error(`Sản phẩm "${baseName}" có số lượng không hợp lệ (${it.quantity}). Số lượng phải là số nguyên dương.`);
+    }
+    const weightGrams = resolveItemWeightGrams(products, it);
+    if (!Number.isFinite(weightGrams) || weightGrams <= 0) {
+      throw new Error(`Sản phẩm "${baseName}" chưa có cân nặng nên chưa đẩy được SPX. Bổ sung cân nặng biến thể rồi đẩy lại.`);
+    }
+    const unitPrice = Number(it.unitPrice || 0);
+    const totalPrice = Number(it.totalPrice || 0);
+    const price =
+      totalPrice > 0 && (unitPrice <= 0 || Math.round(unitPrice * quantity) !== Math.round(totalPrice))
+        ? Math.round(totalPrice / quantity)
+        : unitPrice;
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error(`Sản phẩm "${baseName}" có giá không hợp lệ. Kiểm tra lại giá bán/giảm giá rồi đẩy lại.`);
+    }
     const name =
-      weightGrams > 0 && !new RegExp(`(^|\\D)${weightGrams}\\s*g\\b`, "i").test(baseName)
+      !new RegExp(`(^|\\D)${weightGrams}\\s*g\\b`, "i").test(baseName)
         ? `${baseName} ${weightGrams}g`
         : baseName;
-    const item = {
-      name,
-      sku: String(it.sku || ""),
-      weightGrams,
-      price: Number(it.unitPrice || it.totalPrice || 0),
-      quantity: Number(it.quantity) || 1,
-    };
-    const key = `${item.name}|${item.weightGrams}|${item.price}`;
+    const sku = String(it.sku || "");
+    const variantId = String(it.variantId || "");
+    const productId = String(it.productId || "");
+    const key = [variantId, sku, productId, name, weightGrams, price].join("|");
     const existing = grouped.get(key);
-    if (existing) existing.quantity += item.quantity;
-    else grouped.set(key, item);
+    if (existing) existing.quantity += quantity;
+    else grouped.set(key, { name, sku, variantId, productId, weightGrams, price, quantity });
   }
-  return [...grouped.values()];
+  const items = [...grouped.values()];
+  const nameCounts = new Map<string, number>();
+  for (const item of items) nameCounts.set(item.name, (nameCounts.get(item.name) || 0) + 1);
+  const seen = new Map<string, number>();
+  for (const item of items) {
+    if ((nameCounts.get(item.name) || 0) <= 1) continue;
+    const discriminator = item.sku || (item.variantId ? item.variantId.slice(-4) : "");
+    let candidate = discriminator ? `${item.name} (${discriminator})` : item.name;
+    const count = (seen.get(candidate) || 0) + 1;
+    seen.set(candidate, count);
+    if (count > 1 || !discriminator) candidate = `${candidate} #${count + (discriminator ? 0 : 1)}`;
+    item.name = candidate;
+  }
+  return items;
+}
+
+function codForOrder(order: any): { codAmount: number; isCod: boolean } {
+  const codAmount = Number(order.codAmount || 0);
+  const error = validateSpxCodAmount(codAmount, order.totalAmount);
+  if (error) throw new Error(error);
+  // Remaining collectable amount wins over the payment-method label:
+  // partial transfer with codAmount > 0 must still collect COD.
+  return { codAmount, isCod: codAmount > 0 };
 }
 
 async function senderOrThrow() {
   const config = await getSpxConfig();
   const sender = config?.sender;
   if (!sender || !sender.name || !sender.phone || !sender.state || !sender.city || !sender.detailAddress) {
-    throw new Error("Chưa nhập đủ địa chỉ kho/lấy hàng SPX trong cấu hình người gửi SPX.");
+    throw new Error("Chưa nhập đủ địa chỉ kho/lấy hàng SPX: cần tên, số điện thoại, tỉnh, xã/phường hoặc quận/huyện + xã/phường, và số nhà/đường trong cấu hình người gửi SPX.");
   }
   return sender;
 }
@@ -181,7 +212,19 @@ async function getSingleOrder(orderId: string) {
 // khi goi SPX: 2 request dong thoi chi 1 thang. Ket qua chua ro thi ghi
 // UNCERTAIN va lan sau phai doi chieu danh sach SPX truoc khi tao lai.
 function spxConflict(error: string) {
-  return NextResponse.json({ success: false, error }, { status: 409 });
+  const classified = classifySpxPushError(new Error(error));
+  return NextResponse.json(
+    {
+      success: false,
+      error,
+      category: classified.category,
+      code: classified.code,
+      retryable: classified.retryable,
+      userAction: classified.userAction,
+      uncertain: classified.uncertain,
+    },
+    { status: 409 }
+  );
 }
 
 /**
@@ -267,19 +310,51 @@ async function failSpxCreate(order: any, claimValue: string, definite: boolean) 
 /** Doi chieu danh sach SPX khi claim cu/uncertain. Tra ve response neu
  *  da nhan van don tim thay / mo ho; null neu danh sach khong co van don
  *  cua don nay (duoc tao lai). */
+async function fetchSpxOrdersForReconcile(claimAt: number): Promise<unknown[]> {
+  const all: unknown[] = [];
+  for (let page = 0; page < 5; page++) {
+    const list = await spxCookieListRecentOrders(100, page * 100);
+    all.push(...list);
+    if (list.length < 100) break;
+    const oldest = Math.min(
+      ...list.map((it: any) => {
+        const raw = Number(it?.order_info?.ctime || it?.ctime || 0);
+        return raw > 1e12 ? raw : raw * 1000;
+      }).filter((n: number) => n > 0)
+    );
+    if (Number.isFinite(oldest) && oldest < claimAt - 5 * 60 * 1000) break;
+  }
+  return all;
+}
+
 async function reconcileSpxCreate(
   order: any,
   list: unknown[]
 ): Promise<NextResponse | null> {
   const claim = parseSpxCreateClaim(order.carrierStatus);
   if (!claim) return null;
-  const match = findSpxListMatch(list, {
+  const result = findSpxListMatchResult(list, {
     orderCode: order.orderCode || order.code || order.id,
     phone: resolveCarrierPhone(order),
     codAmount: Number(order.codAmount || 0),
     claimAt: claim.at,
   });
-  if (!match) return null;
+  if (result.status === "none") return null;
+  if (result.status === "ambiguous") {
+    return NextResponse.json(
+      {
+        success: false,
+        category: "UNCERTAIN",
+        code: "SPX_RECONCILE_AMBIGUOUS",
+        retryable: false,
+        uncertain: true,
+        error: `Có ${result.candidateCount} vận đơn SPX cùng khớp số điện thoại/COD quanh lần tạo trước nên chưa rõ vận đơn nào của đơn này. App không tạo lại để tránh trùng COD.`,
+        userAction: "Đối chiếu mã đơn/số điện thoại/COD trên SPX và gắn đúng mã vận đơn vào đơn trước khi đẩy lại.",
+      },
+      { status: 409 }
+    );
+  }
+  const match = result;
   const attached = await getPrisma().order.findFirst({
     where: { carrierTrackingCode: match.trackingNo, id: { not: order.id } },
     select: { id: true, code: true },
@@ -382,7 +457,7 @@ async function handleSpxCookieAction(
     const products = await getProductsForOrderItems(order.items || []);
     const grams = await resolveWeightGrams(order, products);
     const pickupTime = nextPickupTimestamp();
-    const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
+    const { codAmount, isCod } = codForOrder(order);
     const items = await resolveOrderItemsWithWeight(order, products);
     const checked = await spxCookieCheckFee(
       {
@@ -393,10 +468,11 @@ async function handleSpxCookieAction(
         deliverCity: d.city,
         deliverDistrict: d.district,
         deliverDetail: d.detail,
+        deliverOriginalAddress: d.originalAddress,
         deliverInstruction: order.printNote || order.internalNote || undefined,
         items,
         totalWeightGrams: grams,
-        codAmount: Number(order.codAmount || 0),
+        codAmount,
         isCod,
         allowMutualCheck: mutualCheck.value,
       },
@@ -434,7 +510,11 @@ async function handleSpxCookieAction(
     if (decision.action === "reconcile") {
       // Lan tao truoc ket qua chua ro: doi chieu danh sach don SPX
       // truoc, chi tao lai khi danh sach khong co van don cua don nay.
-      const reconciled = await reconcileSpxCreate(order, await spxCookieListRecentOrders(100));
+      const claim = parseSpxCreateClaim(order.carrierStatus);
+      const reconciled = await reconcileSpxCreate(
+        order,
+        await fetchSpxOrdersForReconcile(claim?.at || Date.now())
+      );
       if (reconciled) return reconciled;
     }
     const check = validateOrderForCarrier(order, { strictAddress: true });
@@ -443,6 +523,10 @@ async function handleSpxCookieAction(
         {
           success: false,
           error: `Đơn ${order.orderCode || order.code || order.id} chưa đủ thông tin để tạo vận đơn: thiếu ${check.missingLabels.join(", ")}.`,
+          category: "DATA",
+          code: "ORDER_DATA_INCOMPLETE",
+          retryable: false,
+          userAction: "Bổ sung đúng thông tin còn thiếu trên đơn rồi đẩy lại.",
           missing: check.missing,
         },
         { status: 400 }
@@ -453,7 +537,7 @@ async function handleSpxCookieAction(
     const products = await getProductsForOrderItems(order.items || []);
     const grams = await resolveWeightGrams(order, products);
     const pickupTime = nextPickupTimestamp();
-    const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
+    const { codAmount, isCod } = codForOrder(order);
     const items = await resolveOrderItemsWithWeight(order, products);
     // Claim truoc khi goi SPX (moi validate xong het o tren).
     const claim = await claimSpxCreate(order);
@@ -469,10 +553,11 @@ async function handleSpxCookieAction(
           deliverCity: d.city,
           deliverDistrict: d.district,
           deliverDetail: d.detail,
+        deliverOriginalAddress: d.originalAddress,
           deliverInstruction: order.printNote || order.internalNote || undefined,
           items,
           totalWeightGrams: grams,
-          codAmount: Number(order.codAmount || 0),
+          codAmount,
           isCod,
           allowMutualCheck: mutualCheck.value,
         },
@@ -641,6 +726,9 @@ async function handleSpxCookieAction(
       success: false,
       error: `Đường cookie tạm chỉ hỗ trợ tạo đơn / tra hành trình / hủy đơn / kiểm tra phiên. Thao tác "${action}" cần API chính thức SPX.`,
       code: "SPX_COOKIE_LIMITED",
+      category: "CONFIG",
+      retryable: false,
+      userAction: "Thao tác này cần API chính thức SPX; đường cookie chỉ tạo/tra/hủy vận đơn.",
     },
     { status: 400 }
   );
@@ -673,7 +761,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             success: false,
-            error: "Chưa đủ địa chỉ kho/lấy hàng SPX: cần tên người gửi, SĐT, tỉnh, quận/huyện và số nhà/đường.",
+            error: "Chưa đủ địa chỉ kho/lấy hàng SPX: cần tên người gửi, SĐT, tỉnh, xã/phường (địa chỉ mới) hoặc quận/huyện + xã/phường (địa chỉ cũ), và số nhà/đường.",
           },
           { status: 400 }
         );
@@ -754,7 +842,7 @@ export async function POST(req: NextRequest) {
       const s = await senderOrThrow();
       const d = resolveDeliverAddress(order);
       const grams = await resolveWeightGrams(order, await getProductsForOrderItems(order.items || []));
-      const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
+      const { codAmount, isCod } = codForOrder(order);
       // API tính phí chính thức hiện dùng không có trường đồng kiểm nên
       // không bịa trường gửi đi; chỉ trả lại lựa chọn + phí đồng kiểm
       // nếu SPX tự trả trong kết quả.
@@ -828,7 +916,7 @@ export async function POST(req: NextRequest) {
       const products = await getProductsForOrderItems(order.items || []);
       const grams = await resolveWeightGrams(order, products);
       const pickupTime = nextPickupTimestamp();
-      const isCod = order.paymentMethod === "COD" && Number(order.codAmount || 0) > 0;
+      const { codAmount, isCod } = codForOrder(order);
       const items = await resolveOrderItemsWithWeight(order, products);
       const claim = await claimSpxCreate(order);
       if (claim instanceof NextResponse) return claim;
@@ -842,10 +930,11 @@ export async function POST(req: NextRequest) {
           deliverCity: d.city,
           deliverDistrict: d.district,
           deliverDetail: d.detail,
+        deliverOriginalAddress: d.originalAddress,
           deliverInstruction: order.printNote || order.internalNote || undefined,
           items,
           totalWeightGrams: grams,
-          codAmount: Number(order.codAmount || 0),
+          codAmount,
           isCod,
           allowMutualCheck: mutualCheck.value,
         }, pickupTime);
@@ -972,8 +1061,12 @@ export async function POST(req: NextRequest) {
       const items = await resolveOrderItemsWithWeight(order, products);
       const itemNames = items.map((it: any) => `${it.name} x${it.quantity}`).join(", ");
       const newCod = body.codAmount !== undefined ? Number(body.codAmount) : Number(order.codAmount || 0);
-      const newIsCod =
-        body.isCod !== undefined ? !!body.isCod : order.paymentMethod === "COD" && newCod > 0;
+      const codError = validateSpxCodAmount(newCod, order.totalAmount);
+      if (codError) throw new Error(codError);
+      if (body.isCod === false && newCod > 0) {
+        throw new Error("Số tiền thu hộ COD vẫn lớn hơn 0 nên không thể tắt thu hộ. Đặt COD về 0 nếu khách đã thanh toán đủ.");
+      }
+      const newIsCod = newCod > 0;
       const result = await spxUpdateOrderV2({
         trackingNo,
         orderId: order.orderCode || order.code || order.id,
@@ -984,13 +1077,13 @@ export async function POST(req: NextRequest) {
           state: body.deliverState || d.state,
           city: body.deliverCity || d.city,
           district: body.deliverDistrict || d.district,
-          detailAddress: body.deliverDetail || d.detail,
+          detailAddress: body.deliverDetail || d.originalAddress,
           instruction: order.printNote || order.internalNote || undefined,
         },
         parcelWeightKg: grams / 1000,
         parcelItemName: itemNames || "Hàng hóa",
-        parcelItemQuantity: items.reduce((sum: number, it: any) => sum + (it.quantity || 1), 0),
-        itemList: items.length > 0 && items.every((it: any) => it.weightGrams > 0) ? items : undefined,
+        parcelItemQuantity: items.reduce((sum: number, it: any) => sum + it.quantity, 0),
+        itemList: items,
         paymentRole: config?.payer === "SHOP" ? 1 : 2,
         codCollection: newIsCod ? 1 : 0,
         codAmount: newCod,
@@ -1019,41 +1112,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: false, error: "Action không hỗ trợ" }, { status: 400 });
   } catch (error: any) {
-    if (isSpxUncertainOutcome(error) || isSpxApiUncertainOutcome(error)) {
-      console.error("[spx] ket qua chua ro:", error?.message || error);
-      return NextResponse.json(
-        {
-          success: false,
-          uncertain: true,
-          code: "SPX_OUTCOME_UNKNOWN",
-          error:
-            error?.message ||
-            "Chưa rõ SPX đã xử lý yêu cầu hay chưa. Kiểm tra lại trên SPX trước khi thử lại.",
-        },
-        { status: 502 }
-      );
-    }
-    if (error instanceof SpxApiError) {
-      // L4 (dot Vercel 04/12): khong forward debugMsg cua SPX ve frontend.
-      return NextResponse.json(
-        { success: false, error: error.message, retCode: error.retCode },
-        { status: 502 }
-      );
-    }
-    console.error("[spx] loi xu ly:", error);
-    const rawMessage = String(error?.message || "");
-    const isTechnical =
-      /prisma|invalid .*invocation|database|connection|econn|timeout|stack/i.test(
-        rawMessage
-      );
-    return NextResponse.json(
-      {
-        success: false,
-        error: isTechnical
-          ? "Chưa xử lý được yêu cầu SPX. Vui lòng thử lại."
-          : rawMessage || "Chưa xử lý được yêu cầu SPX. Vui lòng thử lại.",
-      },
-      { status: 500 }
-    );
+    const classified = classifySpxPushError(error);
+    console.error("[spx] loi xu ly:", classified.category, classified.code, classified.message);
+    return NextResponse.json(spxPushErrorBody(error), { status: classified.status });
   }
 }

@@ -1,8 +1,12 @@
 import {
   findDistrictInProvince,
   findWardInProvince,
+  findWardInDistrict,
   canonicalDistrictName,
   canonicalWardName,
+  canonicalDistrictNameAnyProvince,
+  canonicalWardNameAnyProvince,
+  wardBelongsToDistrict,
   findUniqueDistrictNationwide,
   listProvinces,
 } from "./vietnamAddressGazetteer";
@@ -24,6 +28,11 @@ export interface ParsedAddress {
   ward: string;
   district: string;
   province: string;
+  // Original address portion exactly as entered, after cutting order
+  // chatter/phone. This is the source of truth for SPX detail; split
+  // fields below are only internal routing hints.
+  addressText: string;
+  // Back-compat alias for addressText (not a reconstruction).
   fullText: string;
 }
 
@@ -366,6 +375,85 @@ function removeSpan(text: string, span: Pick<SpanMatch, "start" | "end">): strin
 }
 
 /**
+ * Regex admin-name patterns stop before honorifics (ba/co/chu/anh/chi...)
+ * so a recipient name is not swallowed. That also truncates real place
+ * names such as "Thi tran Cat Ba". Reconcile the regex span with the
+ * gazetteer: extend by following words only when the longer phrase is a
+ * real district/ward in the known province (and, for a ward, belongs to
+ * the already-parsed district). Likewise trim an over-captured suffix
+ * when only a shorter phrase is a real unit. The original address text
+ * is never rewritten here; this only chooses the correct internal span.
+ */
+function reconcileAdminMatch(
+  text: string,
+  match: SpanMatch,
+  kind: "district" | "ward",
+  province: string,
+  district = ""
+): SpanMatch {
+  const canonical = (candidate: string): string | null => {
+    const name = province
+      ? kind === "district"
+        ? canonicalDistrictName(province, candidate)
+        : canonicalWardName(province, candidate)
+      : kind === "district"
+        ? canonicalDistrictNameAnyProvince(candidate)
+        : canonicalWardNameAnyProvince(candidate);
+    if (!name) return null;
+    if (
+      kind === "ward" &&
+      province &&
+      district &&
+      !wardBelongsToDistrict(province, district, name)
+    ) {
+      return null;
+    }
+    return name;
+  };
+
+  let best: SpanMatch | null = canonical(match.value)
+    ? { ...match, value: canonical(match.value) as string }
+    : null;
+
+  const following = text.slice(match.end);
+  const words: Array<{ word: string; end: number }> = [];
+  let cursor = 0;
+  while (words.length < 3) {
+    const m = following.slice(cursor).match(/^\s+([A-Za-zÀ-ỹ]+)/);
+    if (!m) break;
+    cursor += m[0].length;
+    words.push({ word: m[1], end: match.end + cursor });
+  }
+  for (let count = 1; count <= words.length; count++) {
+    const candidate = `${match.value} ${words.slice(0, count).map((w) => w.word).join(" ")}`;
+    const name = canonical(candidate);
+    if (name) {
+      best = {
+        value: name,
+        start: match.start,
+        end: words[count - 1].end,
+      };
+    }
+  }
+  if (best) return best;
+
+  // Over-capture: "Xa Tan Phong Nguyen" where only "Xa Tan Phong" is a
+  // real ward. Trim whole trailing words, never partial words.
+  const parts = match.value.trim().split(/\s+/);
+  for (let count = parts.length - 1; count >= 2; count--) {
+    const candidate = parts.slice(0, count).join(" ");
+    const name = canonical(candidate);
+    if (name) {
+      const tokens = [...match.value.matchAll(/\S+/g)];
+      const last = tokens[count - 1];
+      const end = match.start + (last ? last.index + last[0].length : candidate.length);
+      return { value: name, start: match.start, end };
+    }
+  }
+  return match;
+}
+
+/**
  * Boc tach va chuan hoa dia chi khach gui trong tin nhan.
  * Vi du: "Nha do 15 duong 218 cao lo f4 q8"
  * -> Detail: "Nhà đỏ 15 đường 218 Cao Lỗ"
@@ -384,7 +472,8 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
   const clean = text.trim();
   if (!clean || clean.length < 8) return null;
 
-  let working = extractAddressPortion(clean);
+  const addressText = extractAddressPortion(clean);
+  let working = addressText;
 
   // 0. Xom/thon/ap (hamlet): lay cac doan dau tien co tien to hamlet,
   // giu nguyen van ban goc, noi bang dau phay. Doan so nha dung truoc
@@ -439,17 +528,26 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
     /(?<![A-Za-zÀ-ỹ])(?:q\.?|quan|quận)\s*([0-9]{1,2})\b/i,
     /\b(?:q\.?|quan|quận)\s*(bình thạnh|binh thanh|gò vấp|go vap|tân bình|tan binh|thủ đức|thu duc|bình tân|binh tan|phú nhuận|phu nhuan|tân phú|tan phu)\b/i,
     /\b(?:huyen|huyện)\s*([A-Za-zÀ-ỹ]+(?:\s+(?!huyện|huyen|quận|quan|tỉnh|tinh|thành phố|phường|phuong|xã|xa|ấp|ap|thị xã|thi xa|thị trấn|thi tran|cô|chú|bác|anh|chị|em|ông|bà|co|chu|bac|chi|ong|ba|số|so|điện thoại|dien thoai)[A-Za-zÀ-ỹ]+){0,2})/i,
-    /\b(?:thi xa|thị xã)\s*([A-Za-zÀ-ỹ]+(?:\s+(?!huyện|huyen|quận|quan|tỉnh|tinh|thành phố|phường|phuong|xã|xa|ấp|ap|thị xã|thi xa|thị trấn|thi tran|cô|chú|bác|anh|chị|em|ông|bà|co|chu|bac|chi|ong|ba|số|so|điện thoại|dien thoai)[A-Za-zÀ-ỹ]+){0,2})/i,
+    /\b(?:thi xa|thị xã|tx\.)\s*([A-Za-zÀ-ỹ]+(?:\s+(?!huyện|huyen|quận|quan|tỉnh|tinh|thành phố|phường|phuong|xã|xa|ấp|ap|thị xã|thi xa|thị trấn|thi tran|cô|chú|bác|anh|chị|em|ông|bà|co|chu|bac|chi|ong|ba|số|so|điện thoại|dien thoai)[A-Za-zÀ-ỹ]+){0,2})/i,
+    /\b(?:thanh pho|thành phố|tp\.)\s*([A-Za-zÀ-ỹ]+(?:\s+(?!huyện|huyen|quận|quan|tỉnh|tinh|thành phố|phường|phuong|xã|xa|ấp|ap|thị xã|thi xa|thị trấn|thi tran|cô|chú|bác|anh|chị|em|ông|bà|co|chu|bac|chi|ong|ba|số|so|điện thoại|dien thoai)[A-Za-zÀ-ỹ]+){0,2})/i,
   ];
   let district = "";
-  const districtMatch = earliestMatch(working, DISTRICT_PATTERNS);
+  const districtMatchRaw = earliestMatch(working, DISTRICT_PATTERNS);
+  const districtMatch = districtMatchRaw
+    ? reconcileAdminMatch(working, districtMatchRaw, "district", province)
+    : null;
   if (districtMatch) {
     const raw = districtMatch.value;
+    const canonicalDistrict = province
+      ? canonicalDistrictName(province, raw)
+      : canonicalDistrictNameAnyProvince(raw);
     const num = raw.match(/([0-9]{1,2})/);
     const named = raw.match(
       /(bình thạnh|binh thanh|gò vấp|go vap|tân bình|tan binh|thủ đức|thu duc|bình tân|binh tan|phú nhuận|phu nhuan|tân phú|tan phu)/i
     );
-    if (num && /^(?:q\.?|quan|quận)\s*[0-9]{1,2}$/i.test(raw)) {
+    if (canonicalDistrict) {
+      district = canonicalDistrict;
+    } else if (num && /^(?:q\.?|quan|quận)\s*[0-9]{1,2}$/i.test(raw)) {
       district = `Quận ${num[1]}`;
     } else if (named) {
       const dName = named[1].toLowerCase();
@@ -462,8 +560,13 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
       else if (dName.includes("tan phu")) district = "Quận Tân Phú";
     } else if (/^huyen|huyện/i.test(raw)) {
       district = "Huyện " + capitalizeWords(raw.replace(/^(huyen|huyện)\s*/i, "").trim());
+    } else if (/^(thanh pho|thành phố|tp\.)/i.test(raw)) {
+      // A province-level city phrase that is not a proven district-level
+      // city in the gazetteer is not a district; leave it for province/
+      // ward fallback instead of inventing a routing district.
+      district = "";
     } else {
-      district = "Thị xã " + capitalizeWords(raw.replace(/^(thi xa|thị xã)\s*/i, "").trim());
+      district = "Thị xã " + capitalizeWords(raw.replace(/^(thi xa|thị xã|tx\.)\s*/i, "").trim());
     }
     working = removeSpan(working, districtMatch);
     for (const re of DISTRICT_PATTERNS) {
@@ -481,19 +584,27 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
     /(?<![A-Za-zÀ-ỹ])(?:f\.?|p\.?|phuong|phường)\s*([0-9]{1,2})\b/i,
     /\b(?:phuong|phường)\s*([A-Za-zÀ-ỹ]+(?:\s+(?!huyện|huyen|quận|quan|tỉnh|tinh|thành phố|phường|phuong|xã|xa|ấp|ap|thị xã|thi xa|thị trấn|thi tran|cô|chú|bác|anh|chị|em|ông|bà|co|chu|bac|chi|ong|ba|số|so|điện thoại|dien thoai)[A-Za-zÀ-ỹ]+){0,2})/i,
     /\b(?:xa|xã)\s*([A-Za-zÀ-ỹ]+(?:\s+(?!huyện|huyen|quận|quan|tỉnh|tinh|thành phố|phường|phuong|xã|xa|ấp|ap|thị xã|thi xa|thị trấn|thi tran|cô|chú|bác|anh|chị|em|ông|bà|co|chu|bac|chi|ong|ba|số|so|điện thoại|dien thoai)[A-Za-zÀ-ỹ]+)?)/i,
-    /\b(?:thi tran|thị trấn)\s*([A-Za-zÀ-ỹ]+(?:\s+(?!huyện|huyen|quận|quan|tỉnh|tinh|thành phố|phường|phuong|xã|xa|ấp|ap|thị xã|thi xa|thị trấn|thi tran|cô|chú|bác|anh|chị|em|ông|bà|co|chu|bac|chi|ong|ba|số|so|điện thoại|dien thoai)[A-Za-zÀ-ỹ]+){0,2})/i,
+    /\b(?:thi tran|thị trấn|tt\.)\s*([A-Za-zÀ-ỹ]+(?:\s+(?!huyện|huyen|quận|quan|tỉnh|tinh|thành phố|phường|phuong|xã|xa|ấp|ap|thị xã|thi xa|thị trấn|thi tran|cô|chú|bác|anh|chị|em|ông|bà|co|chu|bac|chi|ong|ba|số|so|điện thoại|dien thoai)[A-Za-zÀ-ỹ]+){0,2})/i,
   ];
   let ward = "";
-  const wardMatch = earliestMatch(working, WARD_PATTERNS);
+  const wardMatchRaw = earliestMatch(working, WARD_PATTERNS);
+  const wardMatch = wardMatchRaw
+    ? reconcileAdminMatch(working, wardMatchRaw, "ward", province, district)
+    : null;
   if (wardMatch) {
     const raw = wardMatch.value;
+    const canonicalWard = province
+      ? canonicalWardName(province, raw)
+      : canonicalWardNameAnyProvince(raw);
     const num = raw.match(/([0-9]{1,2})/);
-    if (num && /^(?:f\.?|p\.?|phuong|phường)\s*[0-9]{1,2}$/i.test(raw)) {
+    if (canonicalWard) {
+      ward = canonicalWard;
+    } else if (num && /^(?:f\.?|p\.?|phuong|phường)\s*[0-9]{1,2}$/i.test(raw)) {
       ward = `Phường ${num[1]}`;
     } else if (/^xa|xã/i.test(raw)) {
       ward = "Xã " + capitalizeWords(raw.replace(/^(xa|xã)\s*/i, "").trim());
-    } else if (/^thi tran|thị trấn/i.test(raw)) {
-      ward = "Thị trấn " + capitalizeWords(raw.replace(/^(thi tran|thị trấn)\s*/i, "").trim());
+    } else if (/^(thi tran|thị trấn|tt\.)/i.test(raw)) {
+      ward = "Thị trấn " + capitalizeWords(raw.replace(/^(thi tran|thị trấn|tt\.)\s*/i, "").trim());
     } else {
       ward = "Phường " + capitalizeWords(raw.replace(/^(phuong|phường)\s*/i, "").trim());
     }
@@ -543,7 +654,10 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
     }
   }
   if (!ward) {
-    const wm = findWardInProvince(province, stripAccents(working));
+    const wm =
+      (district
+        ? findWardInDistrict(province, district, stripAccents(working))
+        : null) || findWardInProvince(province, stripAccents(working));
     if (wm) {
       ward = wm.name;
       working = removeSpan(working, wm);
@@ -555,7 +669,7 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
   }
   if (ward) {
     const c = canonicalWardName(province, ward);
-    if (c) ward = c;
+    if (c && (!district || wardBelongsToDistrict(province, district, c))) ward = c;
   }
 
   // 4. Phan so nha & ten duong con lai
@@ -588,9 +702,6 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
     return null;
   }
 
-  const parts = [detail, hamlet, ward, district, province].filter(Boolean);
-  const fullText = parts.join(", ");
-
   return {
     original: text,
     detail,
@@ -598,6 +709,7 @@ export function parseVietnameseAddress(text: string): ParsedAddress | null {
     ward,
     district,
     province,
-    fullText,
+    addressText,
+    fullText: addressText,
   };
 }

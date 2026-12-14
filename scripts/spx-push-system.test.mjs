@@ -1,0 +1,549 @@
+// Whole-system SPX push/address regression tests.
+// Pure logic + source contracts; no DB/network/real shipments.
+import { register } from "node:module";
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+register(
+  "data:text/javascript," +
+    encodeURIComponent(`
+      export async function resolve(specifier, context, next) {
+        if (specifier === "@prisma/client") {
+          return {
+            url: "data:text/javascript," + encodeURIComponent(
+              "export class PrismaClient {} export const Prisma = {};"
+            ),
+            shortCircuit: true,
+          };
+        }
+        if (specifier.startsWith("@/")) {
+          const base = "file://" + process.cwd() + "/src/" + specifier.slice(2);
+          try { return await next(base + ".ts", context); } catch {}
+          try { return await next(base + "/index.ts", context); } catch {}
+          return next(base, context);
+        }
+        if ((specifier.startsWith("./") || specifier.startsWith("../")) && !/\\.[a-z]+$/i.test(specifier)) {
+          try { return await next(specifier + ".ts", context); } catch {}
+        }
+        return next(specifier, context);
+      }
+      export async function load(url, context, next) {
+        if (url.endsWith(".json")) {
+          return next(url, { ...context, importAttributes: { type: "json" } });
+        }
+        return next(url, context);
+      }
+    `)
+);
+
+const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+const { parseVietnameseAddress } = await import("../src/lib/vietnameseAddressParser.ts");
+const {
+  resolveCarrierAddress,
+  validateOrderForCarrier,
+  repairStructuredAddressFields,
+} = await import("../src/lib/orderShippingValidation.ts");
+const {
+  convertLegacyAddress,
+  AmbiguousLegacyAddressError,
+  splitLegacyAddressCandidates,
+  legacyDistrictRouteCandidates,
+  matchSplitLegacyAddressCandidate,
+  sameAddressUnitName,
+  tokenContainsAddressPhrase,
+} = await import("../src/lib/vietnamAddressConversion.ts");
+const {
+  buildWebCreatePayload,
+  buildSpxAddressSearchBodies,
+  findExactSpxAddressId,
+  findContainedSpxAddressId,
+  isVoucherError,
+  isSpxLegacyAddressFallbackError,
+} = await import("../src/lib/spxCookieClient.ts");
+const {
+  buildSpxOrderPayload,
+  buildSpxUpdateV2Payload,
+  validateSpxOfficialRouteAddress,
+} = await import("../src/lib/spxClient.ts");
+const {
+  classifySpxPushError,
+  validateSpxCodAmount,
+  scrubSpxPushMessage,
+} = await import("../src/lib/spxPushErrors.ts");
+const { findSpxListMatchResult, normalizeAddressPatch } = await import(
+  "../src/lib/orderApi.ts"
+);
+const { buildFullAddress } = await import(
+  "../src/components/orders/addressPickerValue.ts"
+);
+
+const sender = {
+  name: "Gia Vị Kinh Môn",
+  phone: "0900000009",
+  state: "Hải Dương",
+  city: "Huyện Nam Sách",
+  district: "Xã Nam Chính",
+  detailAddress: "An Thượng",
+};
+
+test("parser keeps Cát Bà and original address text verbatim", () => {
+  const entered =
+    "Số 66 đường 1/4, Thị trấn Cát Bà, Huyện Cát Hải, TP. Hải Phòng";
+  const parsed = parseVietnameseAddress(entered);
+  assert.ok(parsed);
+  assert.match(parsed.ward, /Cát Bà/);
+  assert.match(parsed.district, /Cát Hải/);
+  assert.equal(parsed.addressText, entered);
+  assert.equal(parsed.fullText, entered);
+
+  const noAccent = parseVietnameseAddress(
+    "So 66 duong 1/4, Thi tran Cat Ba, Huyen Cat Hai, TP Hai Phong"
+  );
+  assert.ok(noAccent);
+  assert.match(noAccent.ward, /Cát Bà|Cat Ba/);
+});
+
+test("stored truncated Cát Bà fields are repaired from entered detail", () => {
+  const repaired = repairStructuredAddressFields({
+    detail: "Số 66 đường 1/4, Bà",
+    ward: "Thị trấn Cát",
+    district: "Huyện Cát Hải",
+    province: "TP. Hải Phòng",
+    fullAddress:
+      "Số 66 đường 1/4, Thị trấn Cát Bà, Huyện Cát Hải, TP. Hải Phòng",
+  });
+  assert.match(repaired.ward, /Cát Bà/);
+  assert.match(repaired.originalAddress, /Thị trấn Cát Bà/);
+
+  const carrier = resolveCarrierAddress({
+    customerPhone: "0900000001",
+    address: "Số 66 đường 1/4, Bà",
+    ward: "Thị trấn Cát",
+    district: "Huyện Cát Hải",
+    province: "TP. Hải Phòng",
+    fullAddress:
+      "Số 66 đường 1/4, Thị trấn Cát Bà, Huyện Cát Hải, TP. Hải Phòng",
+    items: [{ quantity: 1 }],
+  });
+  assert.ok(carrier);
+  assert.match(carrier.district, /Cát Bà/);
+  assert.match(carrier.originalAddress, /Số 66 đường 1\/4, Thị trấn Cát Bà/);
+});
+
+test("full entered detail wins over wrong split fields", () => {
+  const entered =
+    "Ấp Long Hòa A1, xã Long Thạnh, huyện Phụng Hiệp, tỉnh Hậu Giang";
+  const carrier = resolveCarrierAddress({
+    customerPhone: "0900000001",
+    address: entered,
+    ward: "Xã Long Thạnh",
+    district: "Huyện Thủ Thừa",
+    province: "Tỉnh Long An",
+    fullAddress: entered,
+    items: [{ quantity: 1 }],
+  });
+  assert.ok(carrier);
+  assert.equal(carrier.originalAddress, entered);
+  assert.match(carrier.city, /Phụng Hiệp/);
+  assert.match(carrier.state, /Hậu Giang/);
+});
+
+test("new 2-level, old province+ward, and district+detail addresses pass gate", () => {
+  const base = { customerPhone: "0900000001", items: [{ quantity: 1 }] };
+  assert.ok(
+    resolveCarrierAddress({
+      ...base,
+      address: "Số 148/C tổ 3 khu phố 1",
+      ward: "Phường Bình Cơ",
+      district: "",
+      province: "TP. Hồ Chí Minh",
+      fullAddress:
+        "Số 148/C tổ 3 khu phố 1, Phường Bình Cơ, TP. Hồ Chí Minh",
+    })
+  );
+  assert.ok(
+    resolveCarrierAddress({
+      ...base,
+      address: "Ấp Long Hòa A1",
+      ward: "Xã Long Thạnh",
+      district: "",
+      province: "Tỉnh Hậu Giang",
+      fullAddress: "Ấp Long Hòa A1, Xã Long Thạnh, Tỉnh Hậu Giang",
+    })
+  );
+  assert.ok(
+    resolveCarrierAddress({
+      ...base,
+      address: "Số 66 đường 1/4",
+      ward: "",
+      district: "Huyện Cát Hải",
+      province: "TP. Hải Phòng",
+      fullAddress: "Số 66 đường 1/4, Huyện Cát Hải, TP. Hải Phòng",
+    })
+  );
+});
+
+test("same-named ward conversion keeps old district/province context", () => {
+  assert.deepEqual(
+    convertLegacyAddress({
+      province: "Hậu Giang",
+      district: "Huyện Phụng Hiệp",
+      ward: "Xã Long Thạnh",
+    }),
+    { province: "Thành phố Cần Thơ", ward: "Xã Thạnh Hòa", converted: true }
+  );
+  assert.throws(
+    () =>
+      convertLegacyAddress({
+        province: "Hậu Giang",
+        district: "Huyện Châu Thành",
+        ward: "Xã Long Thạnh",
+      }),
+    AmbiguousLegacyAddressError
+  );
+  assert.equal(sameAddressUnitName("Xã An", "Phường An"), false);
+  assert.equal(tokenContainsAddressPhrase("Số 10 đường A", "Số 1"), false);
+});
+
+test("split ward candidates only accept same old district evidence", () => {
+  const p4 = splitLegacyAddressCandidates({
+    province: "TP. Hồ Chí Minh",
+    district: "Quận 4",
+    ward: "Phường 4",
+  });
+  assert.ok(p4?.some((c) => /Khánh Hội/.test(c.ward)));
+  assert.ok(
+    matchSplitLegacyAddressCandidate(
+      p4,
+      {
+        province: "Thành phố Hồ Chí Minh",
+        ward: "Phường Khánh Hội",
+        detailedAddress: "Số 1, Phường 4, Quận 4, TP. Hồ Chí Minh",
+      },
+      "Phường 4"
+    )
+  );
+  assert.equal(
+    matchSplitLegacyAddressCandidate(
+      p4,
+      {
+        province: "Thành phố Hồ Chí Minh",
+        ward: "Phường Khánh Hội",
+        detailedAddress: "Số 1, Phường 14, Quận 4, TP. Hồ Chí Minh",
+      },
+      "Phường 4"
+    ),
+    null
+  );
+
+  const quangTrung = splitLegacyAddressCandidates({
+    province: "TP. Hà Nội",
+    district: "Quận Đống Đa",
+    ward: "Phường Quang Trung",
+  });
+  assert.ok(quangTrung?.some((c) => /Đống Đa/.test(c.ward)));
+
+  const tanPhong = legacyDistrictRouteCandidates({
+    province: "Tỉnh Tây Ninh",
+    district: "Huyện Tân Biên",
+    ward: "Xã Tân Phong",
+  });
+  assert.ok(tanPhong?.some((c) => /Tân Biên/.test(c.ward) && /Tây Ninh/.test(c.province)));
+  assert.equal(
+    matchSplitLegacyAddressCandidate(
+      tanPhong,
+      {
+        province: "Tỉnh Sơn La",
+        ward: "Xã Tân Phong",
+        detailedAddress: "Xã Tân Phong, Huyện Tân Biên, Tỉnh Tây Ninh",
+      },
+      "Xã Tân Phong"
+    ),
+    null
+  );
+});
+
+test("address book search uses contact_phone and 100-row pages", () => {
+  const bodies = buildSpxAddressSearchBodies(2, "0900000001", 3);
+  assert.equal(bodies[0].contact_phone, "900000001");
+  assert.equal(bodies[0].count, 100);
+  assert.deepEqual(
+    bodies.slice(1).map((b) => b.pageno),
+    [1, 2, 3]
+  );
+  const expected = {
+    phone: "0900000001",
+    detailAddress: "Số 1, Đường A, Phường Bình Cơ, Thành phố Hồ Chí Minh",
+    state: "Thành phố Hồ Chí Minh",
+    city: "Phường Bình Cơ",
+    type: 2,
+  };
+  const row = {
+    address_id: "a1",
+    type: 2,
+    contact_phone: "84900000001",
+    province: "Thành phố Hồ Chí Minh",
+    district: "Phường Bình Cơ",
+    detail: expected.detailAddress,
+  };
+  assert.equal(findExactSpxAddressId([row], expected)?.addressId, "a1");
+  assert.equal(
+    findExactSpxAddressId([{ ...row, detail: expected.detailAddress.replace("Số 1", "Số 10") }], expected),
+    null
+  );
+  assert.equal(
+    findContainedSpxAddressId(
+      [{ ...row, detail: "Số 1, Đường A" }],
+      expected
+    )?.addressId,
+    "a1"
+  );
+});
+
+test("cookie payload keeps original detail, partial COD, quantity and mutual check", () => {
+  const original =
+    "Số 66 đường 1/4, Thị trấn Cát Bà, Huyện Cát Hải, TP. Hải Phòng";
+  const payload = buildWebCreatePayload(
+    {
+      orderCode: "0127",
+      customerName: "Phạm Thảo",
+      customerPhone: "0900000001",
+      deliverState: "TP. Hải Phòng",
+      deliverCity: "Huyện Cát Hải",
+      deliverDistrict: "Thị trấn Cát Bà",
+      deliverDetail: "Số 66 đường 1/4",
+      deliverOriginalAddress: original,
+      items: [
+        { name: "HANH 100g", sku: "HANH-100", weightGrams: 100, price: 50000, quantity: 2 },
+        { name: "HANH 200g", sku: "HANH-200", weightGrams: 200, price: 90000, quantity: 1 },
+      ],
+      totalWeightGrams: 400,
+      codAmount: 40000,
+      isCod: false,
+    },
+    sender
+  );
+  assert.equal(payload.deliver_info.deliver_detail_address, original);
+  assert.equal(payload.parcel_info.customer_tracking_no, "0127");
+  assert.equal(payload.parcel_info.parcel_item_quantity, 3);
+  assert.equal(payload.fulfillment_info.cod_collection, 1);
+  assert.equal(payload.fulfillment_info.cod_amount, 40000);
+  assert.equal(payload.fulfillment_info.allow_mutual_check, 1);
+  assert.equal(payload.fulfillment_info.allow_try_on, 0);
+});
+
+test("official payload validates route/items and always sends COD/item_list", () => {
+  const config = { sender, payer: "SHOP" };
+  const input = {
+    orderCode: "0127",
+    customerName: "Phạm Thảo",
+    customerPhone: "0900000001",
+    deliverState: "TP. Hải Phòng",
+    deliverCity: "Huyện Cát Hải",
+    deliverDistrict: "Thị trấn Cát Bà",
+    deliverDetail: "Số 66 đường 1/4",
+    deliverOriginalAddress:
+      "Số 66 đường 1/4, Thị trấn Cát Bà, Huyện Cát Hải, TP. Hải Phòng",
+    items: [
+      { name: "HANH 100g", sku: "HANH-100", weightGrams: 100, price: 50000, quantity: 1 },
+      { name: "HANH 200g", sku: "HANH-200", weightGrams: 200, price: 90000, quantity: 1 },
+    ],
+    totalWeightGrams: 300,
+    codAmount: 0,
+    isCod: true,
+  };
+  const payload = buildSpxOrderPayload(input, config);
+  assert.equal(payload.fulfillment_info.cod_collection, 0);
+  assert.equal(payload.fulfillment_info.cod_amount, 0);
+  assert.equal(payload.parcel_info.item_list.length, 2);
+  assert.equal(payload.return_info.return_phone, "900000009");
+  assert.match(payload.deliver_info.deliver_detail_address, /Cát Bà/);
+
+  assert.throws(
+    () =>
+      buildSpxOrderPayload(
+        { ...input, items: [{ ...input.items[0], quantity: 0 }] },
+        config
+      ),
+    /số lượng/
+  );
+  assert.throws(
+    () =>
+      buildSpxOrderPayload(
+        { ...input, items: [{ ...input.items[0], weightGrams: 0 }] },
+        config
+      ),
+    /cân nặng/
+  );
+  assert.throws(
+    () =>
+      validateSpxOfficialRouteAddress(
+        { state: "TP. Hồ Chí Minh", city: "Quận 4", district: "Phường 4" },
+        "nhận hàng"
+      ),
+    /bị chia|địa chỉ mới 2 cấp/
+  );
+
+  const update = buildSpxUpdateV2Payload({
+    trackingNo: "SPXVN00000000000C",
+    orderId: "0127",
+    sender,
+    deliver: {
+      name: "Phạm Thảo",
+      phone: "0900000001",
+      state: "TP. Hải Phòng",
+      city: "Huyện Cát Hải",
+      district: "Thị trấn Cát Bà",
+      detailAddress: input.deliverOriginalAddress,
+    },
+    parcelWeightKg: 0.3,
+    parcelItemName: "HANH",
+    parcelItemQuantity: 2,
+    itemList: input.items,
+    paymentRole: 1,
+    codCollection: 0,
+    codAmount: 40000,
+    pickupTime: 1,
+    allowMutualCheck: true,
+  });
+  assert.equal(update.cod_collection, 1);
+  assert.equal(update.cod_amount, 40000);
+  assert.equal(update.item_list.length, 2);
+});
+
+test("voucher and legacy fallback require definite retcodes", () => {
+  assert.equal(isVoucherError({ retcode: 20402, message: "voucher" }), true);
+  assert.equal(isVoucherError({ message: "voucher info invalid" }), false);
+  assert.equal(isSpxLegacyAddressFallbackError({ retcode: 120023 }), true);
+  assert.equal(isSpxLegacyAddressFallbackError({ retcode: 2501 }), true);
+  assert.equal(isSpxLegacyAddressFallbackError({ message: "120023" }), false);
+  assert.equal(
+    isSpxLegacyAddressFallbackError({ retcode: 120023, uncertain: true }),
+    false
+  );
+});
+
+test("error classifier separates data/config/SPX/app/uncertain and scrubs phone", () => {
+  assert.equal(
+    classifySpxPushError(new Error("Địa chỉ nhận hàng chưa đủ tỉnh và xã/phường")).category,
+    "DATA"
+  );
+  assert.equal(
+    classifySpxPushError(Object.assign(new Error("expired"), { code: "SPX_COOKIE_EXPIRED" })).category,
+    "CONFIG"
+  );
+  assert.equal(
+    classifySpxPushError(Object.assign(new Error("bank not verified"), { retcode: 123 })).category,
+    "CONFIG"
+  );
+  assert.equal(
+    classifySpxPushError(Object.assign(new Error("Duplicated item name"), { retcode: 20712 })).category,
+    "APP"
+  );
+  assert.equal(
+    classifySpxPushError(Object.assign(new Error("location not found"), { retcode: 2501 })).category,
+    "SPX"
+  );
+  const uncertain = classifySpxPushError(
+    Object.assign(new Error("timeout"), { uncertain: true, code: "SPX_OUTCOME_UNKNOWN" })
+  );
+  assert.equal(uncertain.category, "UNCERTAIN");
+  assert.equal(uncertain.retryable, false);
+  assert.doesNotMatch(scrubSpxPushMessage("gọi 0900 000 001"), /0900/);
+  assert.match(validateSpxCodAmount(200000, 100000), /lớn hơn tổng đơn/);
+  assert.match(validateSpxCodAmount(20000001, 30000000), /vượt giới hạn/);
+});
+
+test("reconcile distinguishes none, match and ambiguous", () => {
+  const target = {
+    orderCode: "0127",
+    phone: "0900000001",
+    codAmount: 100000,
+    claimAt: 1700000000000,
+  };
+  const row = (tn) => ({
+    order_info: { spx_tn: tn, ctime: 1700000000 },
+    deliver_info: { deliver_phone: "84900000001" },
+    fulfillment_info: { cod_amount: 100000 },
+  });
+  assert.equal(findSpxListMatchResult([], target).status, "none");
+  assert.equal(findSpxListMatchResult([row("SPX1")], target).status, "match");
+  assert.equal(
+    findSpxListMatchResult([row("SPX1"), row("SPX2")], target).status,
+    "ambiguous"
+  );
+});
+
+test("address patch and picker preserve entered original over stale split fields", () => {
+  const entered =
+    "Số 66 đường 1/4, Thị trấn Cát Bà, Huyện Cát Hải, TP. Hải Phòng";
+  const normalized = normalizeAddressPatch(
+    {
+      province: "Tỉnh Long An",
+      district: "Huyện Thủ Thừa",
+      ward: "Xã Long Thạnh",
+      detailAddress: "Ấp cũ",
+      fullAddress: "Ấp cũ, Xã Long Thạnh, Huyện Thủ Thừa, Tỉnh Long An",
+      customerAddress: "Ấp cũ, Xã Long Thạnh, Huyện Thủ Thừa, Tỉnh Long An",
+    },
+    {
+      fullAddress: entered,
+      province: "Tỉnh Long An",
+      district: "Huyện Thủ Thừa",
+      ward: "Xã Long Thạnh",
+      detailAddress: "Ấp cũ",
+    },
+    parseVietnameseAddress
+  );
+  assert.equal(normalized.fullAddress, entered);
+  assert.match(normalized.shippingWard, /Cát Bà/);
+
+  assert.equal(
+    buildFullAddress({
+      era: "old",
+      province: "TP. Hải Phòng",
+      district: "Huyện Cát Hải",
+      ward: "Thị trấn Cát Bà",
+      detail: "Số 66 đường 1/4",
+      originalAddress: entered,
+    }),
+    entered
+  );
+  assert.match(read("src/components/orders/AddressPicker.tsx"), /originalAddress/);
+});
+
+test("carrier gate reports concrete missing data", () => {
+  const check = validateOrderForCarrier(
+    {
+      customerPhone: "",
+      address: "",
+      ward: "",
+      district: "",
+      province: "",
+      fullAddress: "",
+      items: [],
+    },
+    { strictAddress: true }
+  );
+  assert.equal(check.ok, false);
+  assert.ok(check.missing.includes("phone"));
+  assert.ok(check.missing.includes("address"));
+  assert.ok(check.missing.includes("products"));
+});
+
+test("source contracts: fuzzy full address, find-before-save, classified UI errors", () => {
+  const cookie = read("src/lib/spxCookieClient.ts");
+  assert.match(cookie, /legacyDistrictRouteCandidates/);
+  assert.match(cookie, /spxWebFuzzyAddress\(cookie, withContact\)/);
+  assert.match(cookie, /spxWebFuzzyAddress\(cookie, addressOnly\)/);
+  assert.match(cookie, /Find-before-save/);
+  assert.match(cookie, /verifyMismatch/);
+  const route = read("src/app/api/spx/route.ts");
+  assert.match(route, /codForOrder/);
+  assert.match(route, /findSpxListMatchResult/);
+  assert.match(route, /fetchSpxOrdersForReconcile/);
+  const store = read("src/stores/useCrmStore.ts");
+  assert.match(store, /userAction/);
+  assert.match(store, /uncertain/);
+});

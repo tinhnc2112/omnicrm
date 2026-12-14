@@ -35,6 +35,7 @@ import {
   findNewWard,
 } from "@/lib/vietnamAddressGazetteerNew";
 import { toNewProvince, OLD_PROVINCE_SPLIT } from "@/lib/vietnamAddressMerger2025";
+import { repairStructuredAddressFields } from "@/lib/orderShippingValidation";
 import {
   formatAddressCandidateTime,
   type AddressCandidate,
@@ -92,12 +93,30 @@ export function addressPickerValueFromParts(parts?: {
   ward?: string;
   detail?: string;
   detailAddress?: string;
+  fullAddress?: string;
+  customerAddress?: string;
+  originalAddress?: string;
   era?: AddressEra;
 } | null): AddressPickerValue {
-  const era = inferAddressEra(parts);
-  const rawProvince = (parts?.province || "").trim();
-  const rawDistrict = era === "new" ? "" : (parts?.district || "").trim();
-  const rawWard = (parts?.ward || "").trim();
+  const repaired = repairStructuredAddressFields({
+    province: parts?.province,
+    district: parts?.district,
+    ward: parts?.ward,
+    detail: parts?.detail,
+    detailAddress: parts?.detailAddress,
+    fullAddress: parts?.originalAddress || parts?.fullAddress,
+    customerAddress: parts?.customerAddress,
+  });
+  const repairedParts = {
+    province: repaired.province,
+    district: repaired.district,
+    ward: repaired.ward,
+    era: parts?.era,
+  };
+  const era = inferAddressEra(repairedParts);
+  const rawProvince = repaired.province.trim();
+  const rawDistrict = era === "new" ? "" : repaired.district.trim();
+  const rawWard = repaired.ward.trim();
   let province = rawProvince;
   let district = rawDistrict;
   let ward = rawWard;
@@ -117,7 +136,11 @@ export function addressPickerValueFromParts(parts?: {
     province,
     district,
     ward,
-    detail: parts?.detail || parts?.detailAddress || "",
+    detail: repaired.detail || "",
+    originalAddress:
+      parts?.originalAddress || parts?.customerAddress || parts?.fullAddress
+        ? repaired.originalAddress
+        : undefined,
   };
 }
 
@@ -204,12 +227,13 @@ export function rankAddressOptions(options: GazUnit[], query: string): GazUnit[]
 
 function fillOldAddressValue(
   parsed: { province: string; district: string; ward: string },
-  detail: string
+  detail: string,
+  originalAddress?: string
 ): { next: AddressPickerValue; note: string | null; wardOther: boolean } {
   const provCode = parsed.province ? provinceCodeFromDisplay(parsed.province) : null;
   if (parsed.province && !provCode) {
     return {
-      next: { era: "old", province: "", district: "", ward: "", detail },
+      next: { era: "old", province: "", district: "", ward: "", detail, originalAddress },
       note: `Không tìm thấy tỉnh “${parsed.province}” trong địa giới cũ — kiểm tra lại tên tỉnh.`,
       wardOther: false,
     };
@@ -223,6 +247,7 @@ function fillOldAddressValue(
         district: parsed.district || "",
         ward: parsed.ward || "",
         detail,
+        originalAddress,
       },
       note: hasAny
         ? "Địa chỉ chưa có tỉnh/thành — bổ sung tỉnh để đủ điều kiện đẩy đơn."
@@ -279,7 +304,7 @@ function fillOldAddressValue(
     }
   }
   return {
-    next: { era: "old", province, district, ward, detail },
+    next: { era: "old", province, district, ward, detail, originalAddress },
     note: noteText,
     wardOther: wardFreeText,
   };
@@ -298,6 +323,9 @@ export function addressPickerValueFromParsed(parsed: {
   ward?: string;
   detail?: string;
   hamlet?: string;
+  addressText?: string;
+  fullText?: string;
+  originalAddress?: string;
 }): AddressPickerValue {
   const detail = [parsed.hamlet, parsed.detail].filter(Boolean).join(", ");
   const province = parsed.province || "";
@@ -315,10 +343,11 @@ export function addressPickerValueFromParsed(parsed: {
         district: "",
         ward: wardHit.name,
         detail,
+        originalAddress: parsed.originalAddress || parsed.addressText || parsed.fullText,
       };
     }
   }
-  return fillOldAddressValue({ province, district, ward }, detail).next;
+  return fillOldAddressValue({ province, district, ward }, detail, parsed.originalAddress || parsed.addressText || parsed.fullText).next;
 }
 
 
@@ -448,6 +477,7 @@ export function addressPickerValueFromAdminSegments(text: string): AddressPicker
     district: era === "old" ? district?.name || "" : "",
     ward: ward?.name || "",
     detail,
+    originalAddress: text.trim(),
   };
 }
 
@@ -587,7 +617,13 @@ export function AddressPicker({ value, onChange, onAddressFocus, onAdminPickerOp
   const mappedNewDisplay = mappedNew ? fullToDisplayProvince(mappedNew) : null;
   const sameName = mappedNewDisplay === value.province;
 
-  const set = (patch: Partial<AddressPickerValue>) => onChange({ ...value, ...patch });
+  const set = (patch: Partial<AddressPickerValue>) =>
+    onChange({
+      ...value,
+      ...patch,
+      originalAddress:
+        patch.originalAddress !== undefined ? patch.originalAddress : undefined,
+    });
 
   const adminSummaryOf = (v: AddressPickerValue) =>
     [v.ward, v.district, v.province].filter(Boolean).join(", ");
@@ -623,7 +659,13 @@ export function AddressPicker({ value, onChange, onAddressFocus, onAdminPickerOp
       setNote("Không tách được tỉnh/thành phố, quận/huyện, phường/xã từ địa chỉ vừa nhập — kiểm tra lại hoặc chọn tay từng cấp.");
       return false;
     }
-    if (!next.detail && options.preserveDetailIfEmpty) next.detail = value.detail;
+    if (!next.detail && options.preserveDetailIfEmpty) {
+      next.detail = value.detail;
+      if (value.detail) {
+        next.originalAddress = [value.detail, raw].filter(Boolean).join(", ");
+      }
+    }
+    if (!next.originalAddress) next.originalAddress = parsed?.addressText || raw;
     const successor = parsed
       ? KNOWN_WARD_SUCCESSORS[`${bareOf(parsed.province)}|${bareOf(parsed.ward)}`]
       : undefined;
@@ -650,7 +692,7 @@ export function AddressPicker({ value, onChange, onAddressFocus, onAdminPickerOp
   }
 
   function clearAdminAddress() {
-    const next = { ...value, province: "", district: "", ward: "" };
+    const next = { ...value, province: "", district: "", ward: "", originalAddress: undefined };
     setWardOther(false);
     setNote(null);
     setAdminDraft("");

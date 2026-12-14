@@ -473,8 +473,19 @@ export default function OrdersPage() {
       trackingCode?: string;
       allowMutualCheck?: boolean;
       mutualCheckFee?: number;
+      verifyMismatch?: string;
     }>;
-    blocked: Array<{ orderId: string; code: string; missing: string[]; missingLabels: string[] }>;
+    blocked: Array<{
+      orderId: string;
+      code: string;
+      missing: string[];
+      missingLabels: string[];
+      category?: string;
+      errorCode?: string;
+      retryable?: boolean;
+      userAction?: string;
+      uncertain?: boolean;
+    }>;
   } | null>(null);
   // Hop thong bao ket qua day don (so don thanh cong / that bai).
   const [isPushResultOpen, setIsPushResultOpen] = useState(false);
@@ -605,7 +616,7 @@ export default function OrdersPage() {
         body: JSON.stringify({ action: "track", orderId: order.id, trackingNo }),
       });
       const j = await res.json();
-      if (!j.success) throw new Error(j.error || "SPX báo lỗi");
+      if (!j.success) throw new Error([j.error, j.userAction].filter(Boolean).join(" "));
       const events = normalizeJourneyEvents(j.data);
       if (events.length === 0) {
         journeyFailedAtRef.current.set(order.id, Date.now());
@@ -1018,10 +1029,15 @@ export default function OrdersPage() {
                 .reduce((sum, f) => sum + f, 0)
                 .toLocaleString("vi-VN")}đ/${created.length} đơn.`
             : "";
+        const verifyText = created
+          .map((p) => p.verifyMismatch)
+          .filter(Boolean)
+          .join(" ");
         showToast(
-          spxMutualCheck
-            ? `Đã bật Đồng kiểm SPX cho ${created.length} đơn: khách được xem hàng, không cho thử.${feeText}`
-            : `Đã tắt Đồng kiểm SPX cho ${created.length} đơn: khách không xem hàng trước khi nhận.`
+          (spxMutualCheck
+            ? `Đã gửi yêu cầu Đồng kiểm SPX cho ${created.length} đơn: khách được xem hàng, không cho thử.${feeText}`
+            : `Đã gửi yêu cầu tắt Đồng kiểm SPX cho ${created.length} đơn: khách không xem hàng trước khi nhận.`) +
+            (verifyText ? ` ${verifyText}` : "")
         );
       }
     }
@@ -3214,11 +3230,12 @@ export default function OrdersPage() {
                     <p key={p.orderId} className="text-xs text-muted-foreground">
                       Đơn {p.code}: Đồng kiểm SPX{" "}
                       {p.allowMutualCheck
-                        ? "BẬT — cho khách xem hàng, không cho thử"
-                        : "TẮT — khách không xem hàng trước khi nhận"}
+                        ? "đã gửi yêu cầu BẬT — cho khách xem hàng, không cho thử"
+                        : "đã gửi yêu cầu TẮT — khách không xem hàng trước khi nhận"}
                       {typeof p.mutualCheckFee === "number"
                         ? ` · phí đồng kiểm SPX trả về ${p.mutualCheckFee.toLocaleString("vi-VN")}đ`
                         : ""}
+                      {p.verifyMismatch ? ` · ${p.verifyMismatch}` : ""}
                       .
                     </p>
                   ))}
@@ -3231,11 +3248,11 @@ export default function OrdersPage() {
                       className="p-2 bg-card border border-destructive/20 rounded-lg text-xs"
                     >
                       <span className="font-medium text-foreground">{b.code}</span>
-                      {b.missing?.includes("spx") || b.missing?.includes("error") ? (
-                        <span className="text-destructive"> — Lỗi: {b.missingLabels.join(", ")}</span>
-                      ) : (
-                        <span className="text-destructive"> — Thiếu: {b.missingLabels.join(", ")}</span>
-                      )}
+                      <span className="text-destructive">
+                        {" "}— {b.uncertain ? "Chưa rõ kết quả" : b.category === "DATA" ? "Lỗi dữ liệu đơn" : b.category === "CONFIG" ? "Lỗi cấu hình" : b.category === "SPX" ? "SPX từ chối" : "Lỗi app/kết nối"}: {b.missingLabels.join(", ")}
+                        {b.userAction ? ` ${b.userAction}` : ""}
+                        {b.uncertain ? " Không bấm đẩy lại như lỗi thường." : ""}
+                      </span>
                     </div>
                   ))}
                 </div>

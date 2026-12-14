@@ -46,6 +46,32 @@ export function bareAddressName(name: string): string {
   return n.trim();
 }
 
+export function normalizeAddressTokens(value: string): string {
+  return normalizeVietnamese(value || "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function tokenContainsAddressPhrase(haystack: string, phrase: string): boolean {
+  const h = normalizeAddressTokens(haystack);
+  const n = normalizeAddressTokens(phrase);
+  return !!n && ` ${h} `.includes(` ${n} `);
+}
+
+function addressTypeWord(value: string): string {
+  const n = normalizeVietnamese(value || "").trim().replace(/^tp\.?\s+/, "thanh pho ");
+  for (const t of TYPE_WORDS) if (n === t || n.startsWith(t + " ")) return t;
+  return "";
+}
+
+export function sameAddressUnitName(a: string, b: string): boolean {
+  if (bareAddressName(a) !== bareAddressName(b)) return false;
+  const ta = addressTypeWord(a);
+  const tb = addressTypeWord(b);
+  return !ta || !tb || ta === tb;
+}
+
 export interface ConvertedAddress {
   province: string;
   ward: string;
@@ -199,9 +225,8 @@ export function assertSpxResolvedAddressMatches(
   expected: { province: string; ward: string },
   resolved: { state: string; city: string }
 ): void {
-  const provinceOk =
-    bareAddressName(expected.province) === bareAddressName(resolved.state);
-  const wardOk = bareAddressName(expected.ward) === bareAddressName(resolved.city);
+  const provinceOk = sameAddressUnitName(expected.province, resolved.state);
+  const wardOk = sameAddressUnitName(expected.ward, resolved.city);
   if (!provinceOk || !wardOk) {
     throw new Error(
       `SPX phân giải địa chỉ lệch tuyến: địa chỉ đúng là "${expected.ward}, ${expected.province}" nhưng SPX trả "${resolved.city}, ${resolved.state}". App đã chặn đẩy đơn để tránh sai tuyến; hãy kiểm tra lại địa chỉ rồi thử lại.`
@@ -254,6 +279,61 @@ export function splitLegacyAddressCandidates(input: {
 }
 
 /**
+ * Every proven new-ward route target inside one legacy district. Used as
+ * an allow-list when the split/legacy tables cannot choose a ward from
+ * the split fields alone (truncated ward, unknown ward spelling, split
+ * ward): SPX fuzzy-searches the complete entered address like spx.vn,
+ * and only a result inside this same old district may be accepted.
+ */
+export function legacyDistrictRouteCandidates(input: {
+  province: string;
+  district?: string;
+  ward?: string;
+}): ConvertedAddress[] | null {
+  const province = (input.province || "").trim();
+  const district = (input.district || "").trim();
+  const ward = (input.ward || "").trim();
+  if (!province) return null;
+  const p = bareAddressName(province);
+  const d = bareAddressName(district);
+  const w = bareAddressName(ward);
+  const byTarget = new Map<string, ConvertedAddress>();
+  for (const r of UNIQUE) {
+    const provinceMatches = r[0] === p || bareAddressName(r[3]) === p;
+    if (!provinceMatches) continue;
+    if (d && r[1] !== d) continue;
+    if (!d && w && r[2] !== w) continue;
+    byTarget.set(`${r[3]}|${r[4]}`, {
+      province: r[3],
+      ward: r[4],
+      converted: true,
+    });
+  }
+  const candidates = [...byTarget.values()];
+  return candidates.length > 0 ? candidates : null;
+}
+
+export function legacyProvinceWardCandidates(input: {
+  province: string;
+  ward: string;
+}): ConvertedAddress[] | null {
+  return legacyDistrictRouteCandidates({
+    province: input.province,
+    ward: input.ward,
+  });
+}
+
+export function expectedNewProvincesForLegacyProvince(province: string): string[] {
+  const p = bareAddressName(province || "");
+  if (!p) return [];
+  const out = new Set<string>();
+  for (const r of UNIQUE) {
+    if (r[0] === p || bareAddressName(r[3]) === p) out.add(r[3]);
+  }
+  return [...out];
+}
+
+/**
  * Accept an SPX fuzzy result for a split legacy ward only when:
  * - the resolved province/ward is one of the proven candidates from the
  *   same old district (never a same-named ward in another district), and
@@ -267,17 +347,21 @@ export function matchSplitLegacyAddressCandidate(
 ): ConvertedAddress | null {
   const candidate = candidates.find(
     (c) =>
-      bareAddressName(c.province) === bareAddressName(resolved.province) &&
-      bareAddressName(c.ward) === bareAddressName(resolved.ward)
+      sameAddressUnitName(c.province, resolved.province) &&
+      sameAddressUnitName(c.ward, resolved.ward)
   );
   if (!candidate) return null;
-  const detailed = normalizeVietnamese(resolved.detailedAddress || "");
-  const legacyPhrase = normalizeVietnamese(legacyWard || "").trim();
+  const legacyPhrase = (legacyWard || "").trim();
   const legacyBare = bareAddressName(legacyWard || "");
+  const detailed = resolved.detailedAddress || "";
   if (
     !legacyPhrase ||
-    (!detailed.includes(legacyPhrase) &&
-      !(legacyBare.length >= 3 && detailed.includes(legacyBare)))
+    (!tokenContainsAddressPhrase(detailed, legacyPhrase) &&
+      !(
+        legacyBare.length >= 3 &&
+        !/^\d+$/.test(legacyBare) &&
+        tokenContainsAddressPhrase(detailed, legacyBare)
+      ))
   ) {
     return null;
   }

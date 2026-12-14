@@ -17,7 +17,8 @@ test("create order screens hide sent-address suggestions but keep auto-fill", ()
 
 test("SPX routing validates location ids and uncertain fuzzy results", () => {
   const cookieClient = read("src/lib/spxCookieClient.ts");
-  assert.match(cookieClient, /parentMatches/);
+  assert.match(cookieClient, /parent_id/);
+  assert.match(cookieClient, /sameAddressUnitName/);
   assert.match(cookieClient, /address_uncertain_tag/);
   assert.match(cookieClient, /buildSpxDeliverFallbackPayload/);
   const officialClient = read("src/lib/spxClient.ts");

@@ -1,5 +1,14 @@
 import crypto from "crypto";
 import { getSpxConfig, type SpxCarrierConfig, type SpxSenderInfo } from "./spxConfig";
+import {
+  AmbiguousLegacyAddressError,
+  convertLegacyAddress,
+  tokenContainsAddressPhrase,
+} from "./vietnamAddressConversion";
+import {
+  findNewWard,
+  newProvinceCodeFromDisplay,
+} from "./vietnamAddressGazetteerNew";
 
 // Client SPX Open API — CHỈ chạy phía server (dùng Secret Key + App Secret).
 // Tài liệu: SPX Open API, trang Create Order 1.2 (cập nhật 16/07/2026).
@@ -240,6 +249,8 @@ async function spxPost(path: string, body: Record<string, any>): Promise<any> {
 export interface SpxCreateItem {
   name: string;
   sku?: string;
+  variantId?: string;
+  productId?: string;
   weightGrams: number;
   price: number;
   quantity: number;
@@ -253,6 +264,8 @@ export interface SpxCreateInput {
   deliverCity: string; // quận/huyện
   deliverDistrict: string; // phường/xã (address_version 0: Province/District/Ward)
   deliverDetail: string; // số nhà, đường
+  // Toàn bộ địa chỉ gốc đã điền; trường tách chỉ để định tuyến nội bộ.
+  deliverOriginalAddress?: string;
   deliverInstruction?: string;
   items: SpxCreateItem[];
   totalWeightGrams: number;
@@ -286,6 +299,94 @@ export function normalizeSpxOfficialAddress(input: {
   return { state, city, district, addressVersion: 0 };
 }
 
+function joinOfficialDetail(parts: string[]): string {
+  const out: string[] = [];
+  for (const part of parts) {
+    const t = (part || "").trim();
+    if (!t) continue;
+    if (out.length && tokenContainsAddressPhrase(out.join(", "), t)) continue;
+    out.push(t);
+  }
+  return out.join(", ");
+}
+
+export function validateSpxItems(items: SpxCreateItem[]): void {
+  if (!items.length) {
+    throw new Error("Đơn chưa có sản phẩm nên chưa đẩy được SPX. Thêm sản phẩm rồi đẩy lại.");
+  }
+  const names = new Set<string>();
+  for (const item of items) {
+    if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
+      throw new Error(`Sản phẩm "${item.name}" có số lượng không hợp lệ (${item.quantity}). Số lượng phải là số nguyên dương.`);
+    }
+    if (!Number.isFinite(item.weightGrams) || item.weightGrams <= 0) {
+      throw new Error(`Sản phẩm "${item.name}" chưa có cân nặng nên chưa đẩy được SPX. Bổ sung cân nặng biến thể rồi đẩy lại.`);
+    }
+    if (!Number.isFinite(item.price) || item.price < 0) {
+      throw new Error(`Sản phẩm "${item.name}" có giá không hợp lệ. Kiểm tra lại giá bán/giảm giá rồi đẩy lại.`);
+    }
+    if (names.has(item.name)) {
+      throw new Error(`Tên món SPX "${item.name}" bị trùng trong payload. Đây là lỗi đóng gói biến thể của app; kiểm tra SKU/biến thể rồi đẩy lại.`);
+    }
+    names.add(item.name);
+  }
+}
+
+/**
+ * Official API has no fuzzy address endpoint, so it must not silently
+ * lose the anti-wrong-route layer when app keys are configured. Old
+ * addresses are proven through the same legacy conversion as cookie
+ * mode; split/contradictory/unknown addresses block with a concrete
+ * data error instead of being sent for SPX to guess. Display fields
+ * keep the entered old address; conversion is proof only.
+ */
+export function validateSpxOfficialRouteAddress(
+  input: { state: string; city?: string; district?: string },
+  role: "lấy hàng" | "nhận hàng"
+): { state: string; city: string; district: string; addressVersion: 0 | 2 } {
+  const state = (input.state || "").trim().replace(/^TP\.?\s+/i, "Thành phố ");
+  const city = (input.city || "").trim();
+  const district = (input.district || "").trim();
+  let province = state;
+  let districtName = "";
+  let ward = "";
+  if (city && district) {
+    districtName = city;
+    ward = district;
+  } else if (district) {
+    ward = district;
+  } else if (city) {
+    const newProvinceCode = newProvinceCodeFromDisplay(state);
+    if (newProvinceCode && findNewWard(newProvinceCode, city)) ward = city;
+    else districtName = city;
+  }
+  if (!province || !ward) {
+    throw new Error(
+      `Địa chỉ ${role} chưa đủ tỉnh và xã/phường để đẩy SPX. Kiểm tra lại địa chỉ ${role} rồi đẩy lại.`
+    );
+  }
+  try {
+    const converted = convertLegacyAddress({
+      province,
+      district: districtName,
+      ward,
+    });
+    if (!converted) {
+      throw new Error(
+        `Địa chỉ ${role} "${[ward, districtName, province].filter(Boolean).join(", ")}" không khớp tuyến tỉnh/xã đã chứng minh được. App đã chặn đẩy để tránh sai tuyến; kiểm tra lại xã/phường, quận/huyện và tỉnh, hoặc nhập địa chỉ mới 2 cấp.`
+      );
+    }
+  } catch (e) {
+    if (e instanceof AmbiguousLegacyAddressError) {
+      throw new Error(
+        `Địa chỉ ${role} "${[ward, districtName, province].filter(Boolean).join(", ")}" thuộc phường/xã cũ bị chia nên API chính thức SPX không tự chọn tuyến an toàn được. Nhập địa chỉ mới 2 cấp theo số nhà/đường rồi đẩy lại.`
+      );
+    }
+    throw e;
+  }
+  return normalizeSpxOfficialAddress({ state, city, district });
+}
+
 // Giờ lấy hàng mặc định: 10:00 sáng ngày hôm sau (giờ máy chủ, tức giờ shop).
 // Route tạo đơn lưu lại giá trị này vào đơn để lúc sửa đơn V2 gửi lại đúng giờ gốc.
 export function nextPickupTimestamp(): number {
@@ -306,14 +407,24 @@ export function buildSpxOrderPayload(
   if (!input.totalWeightGrams || input.totalWeightGrams <= 0) {
     throw new Error("Đơn chưa có cân nặng nên chưa tạo được vận đơn SPX.");
   }
-  const senderAddress = normalizeSpxOfficialAddress(sender);
-  const deliverAddress = normalizeSpxOfficialAddress({
-    state: input.deliverState,
-    city: input.deliverCity,
-    district: input.deliverDistrict,
-  });
+  validateSpxItems(input.items);
+  const senderAddress = validateSpxOfficialRouteAddress(sender, "lấy hàng");
+  const deliverAddress = validateSpxOfficialRouteAddress(
+    {
+      state: input.deliverState,
+      city: input.deliverCity,
+      district: input.deliverDistrict,
+    },
+    "nhận hàng"
+  );
   const itemNames = input.items.map((it) => `${it.name} x${it.quantity}`).join(", ").slice(0, 256);
-  const allWeighted = input.items.length > 0 && input.items.every((it) => it.weightGrams > 0);
+  const senderOriginal = joinOfficialDetail([
+    sender.detailAddress,
+    sender.district || "",
+    sender.city,
+    sender.state,
+  ]);
+  const useCod = Number(input.codAmount || 0) > 0;
   const payload: any = {
     order_id: input.orderCode.slice(0, 32),
     base_info: { service_type: 1 },
@@ -323,13 +434,13 @@ export function buildSpxOrderPayload(
       sender_district: senderAddress.district,
       sender_name: sender.name,
       sender_phone: normalizeVnPhone(sender.phone),
-      sender_detail_address: sender.detailAddress,
+      sender_detail_address: senderOriginal,
       sender_address_version: senderAddress.addressVersion,
     },
     fulfillment_info: {
       payment_role: config.payer === "SHOP" ? 1 : 2,
-      cod_collection: input.isCod ? 1 : 0,
-      ...(input.isCod ? { cod_amount: Math.round(input.codAmount) } : {}),
+      cod_collection: useCod ? 1 : 0,
+      cod_amount: useCod ? Math.round(input.codAmount) : 0,
       high_value_processing_collection: 0,
       collect_type: 1,
       pickup_time: pickupTime ?? nextPickupTimestamp(),
@@ -343,33 +454,29 @@ export function buildSpxOrderPayload(
       deliver_district: deliverAddress.district,
       deliver_name: input.customerName,
       deliver_phone: normalizeVnPhone(input.customerPhone),
-      deliver_detail_address: input.deliverDetail,
+      deliver_detail_address: input.deliverOriginalAddress || input.deliverDetail,
       ...(input.deliverInstruction ? { deliver_instruction: input.deliverInstruction.slice(0, 256) } : {}),
       deliver_address_version: deliverAddress.addressVersion,
     },
     parcel_info: {
       parcel_weight: input.totalWeightGrams / 1000,
       parcel_item_name: itemNames || "Hàng hóa",
-      parcel_item_quantity: input.items.reduce((s, it) => s + (it.quantity || 1), 0),
-      ...(allWeighted
-        ? {
-            item_list: input.items.map((it) => ({
-              item_name: it.name,
-              ...(it.sku ? { item_code: it.sku } : {}),
-              item_weight: String(it.weightGrams),
-              item_price: String(Math.round(it.price)),
-              item_quantity: it.quantity,
-            })),
-          }
-        : {}),
+      parcel_item_quantity: input.items.reduce((s, it) => s + it.quantity, 0),
+      item_list: input.items.map((it) => ({
+        item_name: it.name,
+        ...(it.sku ? { item_code: it.sku } : {}),
+        item_weight: String(Math.round(it.weightGrams)),
+        item_price: String(Math.round(it.price)),
+        item_quantity: it.quantity,
+      })),
     },
     return_info: {
       return_state: senderAddress.state,
       return_city: senderAddress.city,
       return_district: senderAddress.district,
       return_name: sender.name,
-      return_phone: sender.phone,
-      return_detail_address: sender.detailAddress,
+      return_phone: normalizeVnPhone(sender.phone),
+      return_detail_address: senderOriginal,
       return_address_version: senderAddress.addressVersion,
     },
   };
@@ -388,11 +495,19 @@ export async function spxCreateOrder(
     pickupTime
   );
   const data = await spxPost("/open/api/v1/order/batch_create_order", { orders: [payload] });
-  const fail = Array.isArray(data.fail_list) && data.fail_list[0];
-  if (fail) {
-    throw new SpxApiError(fail.ret_code || 4000, fail.message || "Tạo đơn SPX thất bại", fail.debug_msg);
+  const created =
+    (Array.isArray(data.orders) ? data.orders : []).find(
+      (row: any) => row?.tracking_no && (!row?.order_id || String(row.order_id) === payload.order_id)
+    ) || null;
+  if (!created) {
+    const failList = Array.isArray(data.fail_list) ? data.fail_list : [];
+    const fail =
+      failList.find((row: any) => !row?.order_id || String(row.order_id) === payload.order_id) ||
+      (failList.length === 1 ? failList[0] : undefined);
+    if (fail) {
+      throw new SpxApiError(fail.ret_code || 4000, fail.message || "Tạo đơn SPX thất bại", fail.debug_msg);
+    }
   }
-  const created = Array.isArray(data.orders) && data.orders[0];
   if (!created || !created.tracking_no) {
     throw uncertainSpxError(
       "SPX không trả về mã vận đơn và cũng không báo lỗi rõ ràng nên chưa rõ vận đơn đã được tạo hay chưa. Kiểm tra lại trên SPX trước khi tạo lại."
@@ -434,16 +549,22 @@ export async function spxCheckFee(input: {
   isCod: boolean;
   parcelCategory: number;
 }) {
-  const pickupAddress = normalizeSpxOfficialAddress({
-    state: input.pickupState,
-    city: input.pickupCity,
-    district: input.pickupDistrict,
-  });
-  const deliverAddress = normalizeSpxOfficialAddress({
-    state: input.deliverState,
-    city: input.deliverCity,
-    district: input.deliverDistrict,
-  });
+  const pickupAddress = validateSpxOfficialRouteAddress(
+    {
+      state: input.pickupState,
+      city: input.pickupCity,
+      district: input.pickupDistrict,
+    },
+    "lấy hàng"
+  );
+  const deliverAddress = validateSpxOfficialRouteAddress(
+    {
+      state: input.deliverState,
+      city: input.deliverCity,
+      district: input.deliverDistrict,
+    },
+    "nhận hàng"
+  );
   const data = await spxPost("/open/api/v1/order/get_order_fee", {
     pickup_info: {
       pickup_mode: 0,
@@ -589,8 +710,15 @@ export interface SpxUpdateV2Input {
 }
 
 export function buildSpxUpdateV2Payload(input: SpxUpdateV2Input) {
-  const senderAddress = normalizeSpxOfficialAddress(input.sender);
-  const deliverAddress = normalizeSpxOfficialAddress(input.deliver);
+  if (input.itemList) validateSpxItems(input.itemList);
+  const senderAddress = validateSpxOfficialRouteAddress(input.sender, "lấy hàng");
+  const deliverAddress = validateSpxOfficialRouteAddress(input.deliver, "nhận hàng");
+  const senderOriginal = joinOfficialDetail([
+    input.sender.detailAddress,
+    input.sender.district,
+    input.sender.city,
+    input.sender.state,
+  ]);
   const order: any = {
     tracking_no: input.trackingNo,
     order_id: input.orderId.slice(0, 32),
@@ -600,7 +728,7 @@ export function buildSpxUpdateV2Payload(input: SpxUpdateV2Input) {
     sender_district: senderAddress.district,
     sender_name: input.sender.name,
     sender_phone: normalizeVnPhone(input.sender.phone),
-    sender_detail_address: input.sender.detailAddress,
+    sender_detail_address: senderOriginal,
     deliver_state: deliverAddress.state,
     deliver_city: deliverAddress.city,
     deliver_district: deliverAddress.district,
@@ -625,8 +753,8 @@ export function buildSpxUpdateV2Payload(input: SpxUpdateV2Input) {
         }
       : {}),
     payment_role: input.paymentRole,
-    cod_collection: input.codCollection,
-    ...(input.codCollection === 1 ? { cod_amount: Math.round(input.codAmount) } : {}),
+    cod_collection: Number(input.codAmount || 0) > 0 ? 1 : 0,
+    cod_amount: Number(input.codAmount || 0) > 0 ? Math.round(input.codAmount) : 0,
     high_value_processing_collection: 0,
     collect_type: 1,
     pickup_time: input.pickupTime,

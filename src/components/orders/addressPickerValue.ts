@@ -10,6 +10,10 @@ export interface AddressPickerValue {
   district: string;
   ward: string;
   detail: string;
+  // Complete entered address exactly as typed/pasted. Split fields are
+  // routing hints; buildFullAddress must not reconstruct/lose landmarks
+  // or order while the split fields have not been manually edited.
+  originalAddress?: string;
 }
 
 export const EMPTY_ADDRESS: AddressPickerValue = {
@@ -21,13 +25,14 @@ export const EMPTY_ADDRESS: AddressPickerValue = {
 };
 
 export function buildFullAddress(v: AddressPickerValue): string {
+  if ((v.originalAddress || "").trim()) return (v.originalAddress || "").trim();
   return [v.detail, v.ward, v.district, v.province].filter(Boolean).join(", ");
 }
 
 export function hasAddressPickerValue(
   v?: Partial<AddressPickerValue> | null
 ): boolean {
-  return !!(v?.province || v?.district || v?.ward || v?.detail);
+  return !!(v?.province || v?.district || v?.ward || v?.detail || v?.originalAddress);
 }
 
 export function sameAddressPickerValue(
@@ -40,6 +45,7 @@ export function sameAddressPickerValue(
     norm(a?.province) === norm(b?.province) &&
     norm(a?.district) === norm(b?.district) &&
     norm(a?.ward) === norm(b?.ward) &&
-    norm(a?.detail) === norm(b?.detail)
+    norm(a?.detail) === norm(b?.detail) &&
+    norm(a?.originalAddress) === norm(b?.originalAddress)
   );
 }

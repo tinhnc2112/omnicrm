@@ -50,6 +50,7 @@ const {
   isUnsupportedCodDeliverAddressError,
   isSpxLegacyAddressFallbackError,
   findExactSpxAddressId,
+  findContainedSpxAddressId,
 } = await import("../src/lib/spxCookieClient.ts");
 const { resolveCarrierAddress } = await import(
   "../src/lib/orderShippingValidation.ts"
@@ -111,7 +112,10 @@ test("official and cookie payloads keep SPX pickup sender config", () => {
     payer: "SHOP",
     sender: spxPickupSender,
   });
-  assert.equal(official.sender_info.sender_detail_address, "An Thượng");
+  assert.equal(
+    official.sender_info.sender_detail_address,
+    "An Thượng, Xã Nam Chính, Huyện Nam Sách, Hải Dương"
+  );
   assert.equal(official.sender_info.sender_district, "Xã Nam Chính");
   assert.equal(official.sender_info.sender_city, "Huyện Nam Sách");
   assert.equal(official.sender_info.sender_state, "Hải Dương");
@@ -258,6 +262,8 @@ test("new Ho Chi Minh address ignores stale Tan Uyen district", () => {
       city: "",
       district: "Phường Bình Cơ",
       detail: "Số 148/C, tổ 3, khu phố 1",
+      originalAddress:
+        "Số 148/C, tổ 3, khu phố 1, Phường Bình Cơ, Thành phố Hồ Chí Minh",
     }
   );
 });
@@ -311,7 +317,7 @@ test("SPX item names distinguish 100g/200g variants of one product", () => {
   // HANH 100g + HANH 200g must not reach SPX as two "HANH" items
   // (retcode 20712 Duplicated item name is not allowed).
   assert.match(route, /\$\{baseName\} \$\{weightGrams\}g/);
-  assert.match(route, /sku: String\(it\.sku/);
+  assert.match(route, /sku = String\(it\.sku/);
   const cookie = fs.readFileSync(
     new URL("../src/lib/spxCookieClient.ts", import.meta.url),
     "utf8"
@@ -337,12 +343,15 @@ test("address_id reuse accepts unique token-contained detail, never So 1 vs So 1
     district: "Phường Chợ Lớn",
     detail: "Số 25 đường Học Lạc",
   };
-  assert.deepEqual(findExactSpxAddressId([row], expected), {
+  // Ordinary find-before-save reuse is exact-only.
+  assert.equal(findExactSpxAddressId([row], expected), null);
+  // Token-contained reuse is only the SPX 30010 already-exists fallback.
+  assert.deepEqual(findContainedSpxAddressId([row], expected), {
     addressId: "addr-9",
     addressPkId: 9,
   });
   assert.equal(
-    findExactSpxAddressId(
+    findContainedSpxAddressId(
       [{ ...row, detail: "Số 250 đường Học Lạc" }],
       expected
     ),
@@ -350,7 +359,7 @@ test("address_id reuse accepts unique token-contained detail, never So 1 vs So 1
   );
   // Two different contained records are ambiguous: never guess.
   assert.equal(
-    findExactSpxAddressId(
+    findContainedSpxAddressId(
       [row, { ...row, address_id: "addr-10", id: 10 }],
       expected
     ),

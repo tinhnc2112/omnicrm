@@ -119,6 +119,7 @@ export interface Message {
       province: string;
     };
     fullText: string;
+    addressText?: string;
   };
 }
 

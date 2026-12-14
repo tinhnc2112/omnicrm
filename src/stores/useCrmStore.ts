@@ -391,12 +391,18 @@ interface CrmStore {
       // Chỉ có ở đơn vừa tạo vận đơn SPX trong lần đẩy này.
       allowMutualCheck?: boolean;
       mutualCheckFee?: number;
+      verifyMismatch?: string;
     }>;
     blocked: Array<{
       orderId: string;
       code: string;
       missing: string[];
       missingLabels: string[];
+      category?: string;
+      errorCode?: string;
+      retryable?: boolean;
+      userAction?: string;
+      uncertain?: boolean;
     }>;
   }>;
 }
@@ -3291,7 +3297,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           body: JSON.stringify({ action: "cancel", orderId }),
         });
         const j = await res.json();
-        if (!j.success) throw new Error(j.error || "SPX báo lỗi");
+        if (!j.success) throw new Error([j.error, j.userAction].filter(Boolean).join(" "));
         spxOk = true;
       } catch (e: any) {
         spxError = e.message || "Gọi SPX thất bại";
@@ -3345,6 +3351,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         code: order.code || order.orderCode || order.id,
         missing: check.missing,
         missingLabels: check.missingLabels,
+        category: "DATA",
+        errorCode: "ORDER_DATA_INCOMPLETE",
+        retryable: false,
+        userAction: "Bổ sung đúng thông tin còn thiếu trên đơn rồi đẩy lại.",
+        uncertain: false,
       }));
     const pushableIds = orderIds.filter((id) => !blocked.some((b) => b.orderId === id));
     let pushed: Array<{
@@ -3353,18 +3364,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       trackingCode?: string;
       allowMutualCheck?: boolean;
       mutualCheckFee?: number;
+      verifyMismatch?: string;
     }> = [];
     const trackingByOrderId = new Map<string, string>();
     const mutualCheckByOrderId = new Map<
       string,
-      { allowMutualCheck: boolean; mutualCheckFee?: number }
+      { allowMutualCheck: boolean; mutualCheckFee?: number; verifyMismatch?: string }
     >();
-    let serverBlocked: Array<{
-      orderId: string;
-      code: string;
-      missing: string[];
-      missingLabels: string[];
-    }> = blocked;
+    let serverBlocked: Array<any> = blocked;
     // SPX: phai tao van don THAT truoc khi danh dau da day. Chi SPX co API
     // that (duong cookie); cac hang khac khong co API nen giu nguyen chi
     // doi trang thai (nghia la giao hang offline cho DVVC).
@@ -3373,12 +3380,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     // trang thai, khong danh dau la da day.
     let idsToMark = pushableIds;
     if (carrier === "SPX" && pushableIds.length > 0) {
-      const spxFailed: Array<{
-        orderId: string;
-        code: string;
-        missing: string[];
-        missingLabels: string[];
-      }> = [];
+      const spxFailed: Array<any> = [];
       idsToMark = [];
       for (const id of pushableIds) {
         const o: any = findOrder(id);
@@ -3412,6 +3414,9 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               ...(typeof j.data?.mutualCheckFee === "number"
                 ? { mutualCheckFee: j.data.mutualCheckFee }
                 : {}),
+              ...(j.data?.verifyMismatch
+                ? { verifyMismatch: String(j.data.verifyMismatch) }
+                : {}),
             });
             idsToMark.push(id);
             // Route /api/spx da luu ma van don + spxStatusText vao DB;
@@ -3431,8 +3436,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             spxFailed.push({
               orderId: id,
               code,
-              missing: ["spx"],
+              missing: [j?.uncertain ? "uncertain" : "spx"],
               missingLabels: [j?.error || "Không tạo được vận đơn SPX"],
+              category: j?.category,
+              errorCode: j?.code,
+              retryable: j?.retryable,
+              userAction: j?.userAction,
+              uncertain: Boolean(j?.uncertain),
             });
           }
         } catch (e) {
@@ -3441,7 +3451,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             orderId: id,
             code,
             missing: ["error"],
-            missingLabels: ["Lỗi kết nối máy chủ"],
+            missingLabels: ["Lỗi kết nối máy chủ khi gọi tạo vận đơn SPX"],
+            category: "APP",
+            errorCode: "SPX_PUSH_CONNECTION_ERROR",
+            retryable: true,
+            userAction: "Kiểm tra lại đơn/vận đơn trên SPX trước khi đẩy lại để tránh trùng.",
+            uncertain: false,
           });
         }
       }

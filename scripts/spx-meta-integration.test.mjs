@@ -415,6 +415,7 @@ test("SPX clients have timeouts and uncertain classification", () => {
     assert.match(src, /uncertain/, file);
   }
   const route = read("src/app/api/spx/route.ts");
-  assert.match(route, /SPX_OUTCOME_UNKNOWN/);
+  assert.match(route, /classifySpxPushError/);
+  assert.match(route, /spxPushErrorBody/);
   assert.match(route, /isSpxUncertainOutcome/);
 });

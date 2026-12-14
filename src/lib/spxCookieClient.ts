@@ -106,10 +106,20 @@ import {
   assertSpxResolvedAddressMatches,
   bareAddressName,
   convertLegacyAddress,
+  expectedNewProvincesForLegacyProvince,
+  legacyDistrictRouteCandidates,
+  legacyProvinceWardCandidates,
   matchSplitLegacyAddressCandidate,
+  sameAddressUnitName,
   splitLegacyAddressCandidates,
+  tokenContainsAddressPhrase,
   type ConvertedAddress,
 } from "./vietnamAddressConversion";
+import { normalizeVietnamese } from "./vietnamAddressGazetteer";
+import {
+  findNewWard,
+  newProvinceCodeFromDisplay,
+} from "./vietnamAddressGazetteerNew";
 
 export class SpxCookieSessionExpiredError extends Error {
   code = "SPX_COOKIE_EXPIRED";
@@ -458,28 +468,38 @@ async function spxWebGetLocationIds(cookie: string, provinceName: string, cityNa
   });
   const data = await spxWebFetch(`${getSpxWebEndpoint("locationId")}?${q.toString()}`, { method: "GET", cookie });
   const list = Array.isArray(data) ? data : data?.list || [];
-  // SPX getLocationId (address_version=2) chi nhan ten day du cap tinh
-  // ("Thanh pho Ho Chi Minh", "Tinh Hung Yen") + phuong/xa moi, tra
-  // level 0 = tinh, level 1 = phuong/xa kem parent_id. Khong lay ID mu:
-  // doi chieu ten, cap cha va version de xa trung ten khong lot tuyen.
-  const stateItem = list.find((it: any) => it?.level === 0 && it?.location_id);
-  const cityItem = list.find((it: any) => it?.level === 1 && it?.location_id);
-  const stateLocationId = Number(stateItem?.location_id || 0);
-  const cityLocationId = Number(cityItem?.location_id || 0);
-  const namesMatch =
-    bareAddressName(String(stateItem?.name || "")) === bareAddressName(provinceName) &&
-    bareAddressName(String(cityItem?.name || "")) === bareAddressName(cityName);
-  const parentMatches =
-    !cityItem?.parent_id || Number(cityItem.parent_id) === stateLocationId;
-  const versionsMatch = [stateItem, cityItem].every(
-    (it: any) => it?.address_version === undefined || Number(it.address_version) === 2
+  // Choose by exact name + unit type + parent + version among ALL
+  // candidates. Taking the first level-0/level-1 row can pick a
+  // same-named ward in another province or block a valid route.
+  const versionOk = (it: any) =>
+    it?.address_version === undefined || Number(it.address_version) === 2;
+  const stateCandidates = list.filter(
+    (it: any) =>
+      Number(it?.level) === 0 &&
+      Number(it?.location_id) > 0 &&
+      versionOk(it) &&
+      sameAddressUnitName(String(it?.name || ""), provinceName)
   );
-  if (!stateLocationId || !cityLocationId || !namesMatch || !parentMatches || !versionsMatch) {
+  const pairs: Array<{ stateLocationId: number; cityLocationId: number }> = [];
+  for (const stateItem of stateCandidates) {
+    const stateLocationId = Number(stateItem.location_id);
+    for (const cityItem of list) {
+      if (Number(cityItem?.level) !== 1 || !(Number(cityItem?.location_id) > 0)) continue;
+      if (!versionOk(cityItem)) continue;
+      if (!sameAddressUnitName(String(cityItem?.name || ""), cityName)) continue;
+      if (cityItem?.parent_id && Number(cityItem.parent_id) !== stateLocationId) continue;
+      pairs.push({ stateLocationId, cityLocationId: Number(cityItem.location_id) });
+    }
+  }
+  const uniquePairs = [
+    ...new Map(pairs.map((x) => [`${x.stateLocationId}|${x.cityLocationId}`, x])).values(),
+  ];
+  if (uniquePairs.length !== 1) {
     throw new Error(
-      `Mã địa giới SPX không khớp tuyến "${cityName}, ${provinceName}". App đã chặn đẩy đơn để tránh sai tuyến; hãy kiểm tra lại địa chỉ.`
+      `Mã địa giới SPX không khớp duy nhất tuyến "${cityName}, ${provinceName}". App đã chặn đẩy đơn để tránh sai tuyến; hãy kiểm tra lại địa chỉ.`
     );
   }
-  return { stateLocationId, cityLocationId };
+  return uniquePairs[0];
 }
 
 // Chuẩn hóa chi tiết địa chỉ để so khớp CHÍNH XÁC: bỏ dấu/case/dấu câu
@@ -503,42 +523,27 @@ export function findExactSpxAddressId(
   list: unknown,
   expected: { phone: string; detailAddress: string; state: string; city: string; type?: 1 | 2 }
 ): { addressId: string; addressPkId?: number } | null {
-  const phone9 = last9Digits(expected.phone);
-  const detail = normalizeSpxDetailAddress(expected.detailAddress);
-  const state = bareAddressName(expected.state || "");
-  const city = bareAddressName(expected.city || "");
-  if (!phone9 || phone9.length !== 9 || !detail || !state || !city) return null;
-  const candidates: { addressId: string; addressPkId?: number; detail: string }[] = [];
-  for (const it of Array.isArray(list) ? list : []) {
-    if (!it?.address_id) continue;
-    if (expected.type !== undefined && it?.type !== undefined && Number(it.type) !== expected.type) {
-      continue;
-    }
-    if (last9Digits(String(it?.contact_phone || "")) !== phone9) continue;
-    const itState = String(it?.province || it?.state || "");
-    const itCity = String(it?.district || it?.city || "");
-    if (!itState || !itCity) continue;
-    if (bareAddressName(itState) !== state) continue;
-    if (bareAddressName(itCity) !== city) continue;
-    candidates.push({
-      addressId: String(it.address_id),
-      addressPkId: it?.id ? Number(it.id) : undefined,
-      detail: normalizeSpxDetailAddress(String(it?.detail || "")),
-    });
-  }
-  const exact = candidates.find((c) => c.detail === detail);
-  if (exact) return { addressId: exact.addressId, addressPkId: exact.addressPkId };
-  // Sổ địa chỉ tạo từ app SPX/Pancake thường chỉ lưu phần số nhà/đường,
-  // trong khi OmniCRM lưu detail kèm toàn bộ địa chỉ cũ. Khi SPX báo địa
-  // chỉ đã tồn tại (30010), khớp chính xác tuyệt đối làm app không lấy
-  // được address_id dù SPX app tạo được. Chỉ tái dùng khi duy nhất một
-  // bản ghi cùng SĐT/tỉnh/xã và detail của nó nằm trọn theo ranh giới
-  // token trong detail kỳ vọng (hoặc ngược lại): "so 1 duong a" khớp,
-  // "so 10" không bao giờ khớp "so 1".
+  const candidates = spxAddressBookCandidates(list, expected);
+  const exact = candidates.find((c) => c.detail === candidates.expectedDetail);
+  return exact ? { addressId: exact.addressId, addressPkId: exact.addressPkId } : null;
+}
+
+/**
+ * Fallback only after SPX itself says the address already exists
+ * (30010): a unique same-phone/province/ward record whose detail is
+ * token-contained in the entered original (or vice versa). This is not
+ * used for ordinary find-before-save reuse.
+ */
+export function findContainedSpxAddressId(
+  list: unknown,
+  expected: { phone: string; detailAddress: string; state: string; city: string; type?: 1 | 2 }
+): { addressId: string; addressPkId?: number } | null {
+  const candidates = spxAddressBookCandidates(list, expected);
+  const detail = candidates.expectedDetail;
   const tokenContains = (haystack: string, needle: string) =>
     needle.split(" ").filter(Boolean).length >= 3 &&
     ` ${haystack} `.includes(` ${needle} `);
-  const contained = candidates.filter(
+  const contained = candidates.rows.filter(
     (c) => tokenContains(detail, c.detail) || tokenContains(c.detail, detail)
   );
   const uniqueIds = new Set(contained.map((c) => c.addressId));
@@ -548,29 +553,132 @@ export function findExactSpxAddressId(
   return null;
 }
 
+function spxAddressBookCandidates(
+  list: unknown,
+  expected: { phone: string; detailAddress: string; state: string; city: string; type?: 1 | 2 }
+): {
+  expectedDetail: string;
+  rows: Array<{ addressId: string; addressPkId?: number; detail: string }>;
+  find: (fn: (c: { detail: string }) => boolean) => { addressId: string; addressPkId?: number; detail: string } | undefined;
+} {
+  const phone9 = last9Digits(expected.phone);
+  const detail = normalizeSpxDetailAddress(expected.detailAddress);
+  const rows: Array<{ addressId: string; addressPkId?: number; detail: string }> = [];
+  if (phone9.length === 9 && detail && expected.state && expected.city) {
+    for (const it of Array.isArray(list) ? list : []) {
+      if (!it?.address_id) continue;
+      if (expected.type !== undefined && it?.type !== undefined && Number(it.type) !== expected.type) continue;
+      if (last9Digits(String(it?.contact_phone || "")) !== phone9) continue;
+      const itState = String(it?.province || it?.state || "");
+      const itCity = String(it?.district || it?.city || "");
+      if (!itState || !itCity) continue;
+      if (!sameAddressUnitName(itState, expected.state)) continue;
+      if (!sameAddressUnitName(itCity, expected.city)) continue;
+      rows.push({
+        addressId: String(it.address_id),
+        addressPkId: it?.id ? Number(it.id) : undefined,
+        detail: normalizeSpxDetailAddress(String(it?.detail || "")),
+      });
+    }
+  }
+  return {
+    expectedDetail: detail,
+    rows,
+    find: (fn) => rows.find(fn),
+  };
+}
+
+export function buildSpxAddressSearchBodies(
+  type: 1 | 2,
+  phone: string,
+  pageCount: number
+): Array<Record<string, unknown>> {
+  const phone9 = last9Digits(phone);
+  const bodies: Array<Record<string, unknown>> = [];
+  if (phone9.length === 9) {
+    bodies.push({
+      type,
+      query_type: 2,
+      pageno: 1,
+      count: 100,
+      contact_phone: phone9,
+    });
+  }
+  for (let pageno = 1; pageno <= Math.max(1, pageCount); pageno++) {
+    bodies.push({ type, query_type: 2, pageno, count: 100 });
+  }
+  return bodies;
+}
+
 // Tìm address_id đã lưu trong sổ địa chỉ (khớp chính xác SĐT + chi tiết
 // + tỉnh + xã; xem findExactSpxAddressId).
 // type: 1 = địa chỉ người gửi, 2 = địa chỉ người nhận.
+//
+// Sổ địa chỉ của shop đã có hơn 100 bản ghi. Bản cũ chỉ gọi
+// condition_search không phân trang nên SPX chỉ trả 20 dòng đầu; địa chỉ
+// đúng nằm ngoài 20 dòng đó thì app báo không lấy được address_id dù
+// spx.vn tạo đơn bình thường (ca 0093). Nay tìm theo contact_phone
+// trước, rồi phân trang toàn bộ sổ (100/trang) và chỉ kết luận sau khi
+// đã gom đủ ứng viên để kiểm tra tính duy nhất.
 async function spxWebFindAddressId(
   cookie: string,
   type: 1 | 2,
   phone9: string,
   detailAddress: string,
-  expected?: { state: string; city: string }
+  expected?: { state: string; city: string },
+  allowContained = false
 ): Promise<{ addressId: string; addressPkId?: number } | null> {
   if (!expected) return null;
-  const data = await spxWebFetch(getSpxWebEndpoint("addressSearch"), {
-    method: "POST",
-    body: { type, query_type: 2 },
-    cookie,
-  });
-  return findExactSpxAddressId(data?.list, {
+  const search = async (body: Record<string, unknown>) =>
+    spxWebFetch(getSpxWebEndpoint("addressSearch"), {
+      method: "POST",
+      body,
+      cookie,
+    });
+  const byId = new Map<string, any>();
+  const collect = (data: any) => {
+    for (const row of Array.isArray(data?.list) ? data.list : []) {
+      const id = String(row?.address_id || row?.id || "");
+      if (id && !byId.has(id)) byId.set(id, row);
+    }
+  };
+  const expectedMatch = {
     phone: phone9,
     detailAddress,
     state: expected.state,
     city: expected.city,
     type,
-  });
+  };
+
+  if (last9Digits(phone9).length === 9) {
+    collect(
+      await search({
+        type,
+        query_type: 2,
+        pageno: 1,
+        count: 100,
+        contact_phone: last9Digits(phone9),
+      })
+    );
+    const foundByPhone =
+      findExactSpxAddressId([...byId.values()], expectedMatch) ||
+      (allowContained ? findContainedSpxAddressId([...byId.values()], expectedMatch) : null);
+    if (foundByPhone) return foundByPhone;
+  }
+
+  const pageSize = 100;
+  const maxPages = 50;
+  for (let pageno = 1; pageno <= maxPages; pageno++) {
+    const data = await search({ type, query_type: 2, pageno, count: pageSize });
+    const list = Array.isArray(data?.list) ? data.list : [];
+    collect(data);
+    const total = Number(data?.total || 0);
+    if (list.length < pageSize || (total > 0 && pageno * pageSize >= total)) break;
+  }
+  return (
+    findExactSpxAddressId([...byId.values()], expectedMatch) ||
+    (allowContained ? findContainedSpxAddressId([...byId.values()], expectedMatch) : null)
+  );
 }
 
 // Lưu địa chỉ vào sổ địa chỉ, trả address_id. Nếu đã tồn tại (30010)
@@ -623,13 +731,23 @@ async function spxWebSaveAddress(
       type,
       phone9,
       resolved.detailAddress,
-      resolved
+      resolved,
+      true
     );
     if (found) return found;
-    if (!alreadyExists) throw e;
+    if (!alreadyExists) {
+      // Saving an address-book row is not creating a waybill. An
+      // uncertain save must not lock the order as an uncertain shipment.
+      const err = new Error(
+        "Chưa rõ SPX đã lưu địa chỉ vào sổ địa chỉ hay chưa, nhưng chưa tạo vận đơn. Thử đẩy lại; app sẽ tìm lại địa chỉ khớp chính xác trước khi tạo."
+      ) as Error & { code?: string; uncertain?: boolean };
+      err.code = "SPX_ADDRESS_SAVE_UNKNOWN";
+      err.uncertain = false;
+      throw err;
+    }
     return null;
   }
-  return spxWebFindAddressId(cookie, type, phone9, resolved.detailAddress, resolved);
+  return spxWebFindAddressId(cookie, type, phone9, resolved.detailAddress, resolved, true);
 }
 
 // Phân giải 1 địa chỉ text thô thành địa chỉ SPX đầy đủ (có address_id +
@@ -648,48 +766,47 @@ async function spxWebFuzzyAddress(cookie: string, rawText: string): Promise<any>
   });
 }
 
-export async function spxWebResolveAddress(
+async function spxWebResolveRouteAddress(
   cookie: string,
-  rawText: string,
-  type: 1 | 2,
-  contactName: string,
-  isDefault: boolean,
-  expected?: { province: string; ward: string },
-  displayAddress?: SpxDisplayAddress
-): Promise<SpxResolvedAddress> {
-  const data = await spxWebFuzzyAddress(cookie, rawText);
-  const d = data || {};
-  const state = String(d.province || "").trim();
-  const city = String(d.city || "").trim();
-  const fuzzyDetailAddress = String(d.detailed_address || "").trim();
-  // Sổ địa chỉ SPX bắt buộc province/district theo địa giới mới để định
-  // tuyến, nhưng detail phải giữ toàn bộ địa chỉ gốc anh đã điền.
-  const detailAddress = displayAddress?.detailAddress || fuzzyDetailAddress;
-  const phone = normalizePortalPhone(String(d.phone || ""));
-  if (!state || !city || !fuzzyDetailAddress || !detailAddress) {
-    throw new Error(`Portal SPX không phân giải được địa chỉ: "${rawText}". Kiểm tra lại địa chỉ.`);
+  input: {
+    route: { province: string; ward: string };
+    displayAddress: SpxDisplayAddress;
+    phone: string;
+    contactName: string;
+    type: 1 | 2;
+    isDefault: boolean;
+    addressUncertainTag?: number;
   }
-  // Fuzzy SPX co the chon xa trung ten o tinh khac va bo qua ngu canh
-  // huyen/tinh cu. Lech tinh/xa thi chan truoc khi luu so dia chi/tao don.
-  if (expected) {
-    assertSpxResolvedAddressMatches(expected, { state, city });
-    // address_uncertain_tag=1 chỉ còn ý nghĩa cảnh báo khi fuzzy lệch
-    // tuyến. Ở đây tỉnh/xã fuzzy trả về đã khớp CHÍNH XÁC địa giới mới
-    // tương đương suy từ tỉnh+huyện+xã cũ, và getLocationId còn đối
-    // chiếu tên/cấp cha bên dưới — chặn thêm vì uncertain làm nhiều địa
-    // chỉ cũ hợp lệ không đẩy được dù app SPX tạo được. Lệch tỉnh/xã
-    // vẫn bị assert ở trên chặn, nên trùng tên xã sai tuyến không lọt.
+): Promise<SpxResolvedAddress> {
+  const state = input.route.province;
+  const city = input.route.ward;
+  const detailAddress = input.displayAddress.detailAddress;
+  const phone = normalizePortalPhone(input.phone);
+  if (!state || !city || !detailAddress || last9Digits(phone).length !== 9) {
+    throw new Error(
+      `Địa chỉ ${input.type === 1 ? "lấy hàng" : "nhận hàng"} chưa đủ tỉnh/xã/số điện thoại để lấy mã tuyến SPX. Kiểm tra lại địa chỉ và số điện thoại.`
+    );
   }
   const { stateLocationId, cityLocationId } = await spxWebGetLocationIds(cookie, state, city);
-  const saved = await spxWebSaveAddress(
+  const route = { state, stateLocationId, city, cityLocationId, detailAddress, phone };
+  // Find-before-save: reuse only an exact phone + new province + new
+  // ward + exact detail record. Fee checks therefore do not rewrite the
+  // address book when the exact record already exists, and never set a
+  // sender default (caller passes isDefault=false for fee mode).
+  const existing = await spxWebFindAddressId(
     cookie,
-    type,
-    { state, stateLocationId, city, cityLocationId, detailAddress, phone },
-    contactName,
-    isDefault
+    input.type,
+    last9Digits(phone),
+    detailAddress,
+    { state, city }
   );
+  const saved =
+    existing ||
+    (await spxWebSaveAddress(cookie, input.type, route, input.contactName, input.isDefault));
   if (!saved) {
-    throw new Error(`Không lấy được mã địa chỉ SPX (address_id) cho "${detailAddress}, ${city}, ${state}".`);
+    throw new Error(
+      `Không lấy được mã địa chỉ SPX (address_id) cho tuyến "${city}, ${state}". Sổ địa chỉ SPX không có bản ghi khớp chính xác số điện thoại, tỉnh/xã và chi tiết; thử lại hoặc kiểm tra địa chỉ trên SPX.`
+    );
   }
   return {
     addressId: saved.addressId,
@@ -699,10 +816,74 @@ export async function spxWebResolveAddress(
     city,
     cityLocationId,
     detailAddress,
-    displayAddress,
+    displayAddress: input.displayAddress,
     phone,
-    addressUncertainTag: expected ? 0 : Number(d.address_uncertain_tag || 0),
+    addressUncertainTag: Number(input.addressUncertainTag || 0),
   };
+}
+
+export async function spxWebResolveAddress(
+  cookie: string,
+  rawText: string,
+  type: 1 | 2,
+  contactName: string,
+  isDefault: boolean,
+  expected?: { province: string; ward: string; phone?: string; detail?: string },
+  displayAddress?: SpxDisplayAddress
+): Promise<SpxResolvedAddress> {
+  const data = await spxWebFuzzyAddress(cookie, rawText);
+  const d = data || {};
+  const state = String(d.province || "").trim();
+  const city = String(d.city || "").trim();
+  const fuzzyDetailAddress = String(d.detailed_address || "").trim();
+  const detailAddress = displayAddress?.detailAddress || fuzzyDetailAddress;
+  const fuzzyPhone = normalizePortalPhone(String(d.phone || ""));
+  const phone = expected?.phone ? normalizePortalPhone(expected.phone) : fuzzyPhone;
+  if (!state || !city || !fuzzyDetailAddress || !detailAddress) {
+    throw new Error(
+      "Portal SPX không phân giải được địa chỉ đã nhập. Kiểm tra lại số nhà/đường, xã/phường, quận/huyện và tỉnh rồi thử lại."
+    );
+  }
+  if (expected) assertSpxResolvedAddressMatches(expected, { state, city });
+  if (
+    expected?.phone &&
+    fuzzyPhone &&
+    last9Digits(fuzzyPhone) !== last9Digits(expected.phone)
+  ) {
+    throw new Error(
+      "SPX phân giải địa chỉ sang số điện thoại khác với đơn. App đã chặn đẩy để tránh giao nhầm; kiểm tra lại số điện thoại và địa chỉ."
+    );
+  }
+  if (expected?.detail) {
+    const detailTokens = normalizeVietnamese(expected.detail)
+      .split(" ")
+      .filter((t) => /^\d+$/.test(t) || t.length >= 3);
+    const detailedNorm = normalizeVietnamese(fuzzyDetailAddress);
+    if (
+      detailTokens.length &&
+      !detailTokens.some((t) => ` ${detailedNorm} `.includes(` ${t} `))
+    ) {
+      throw new Error(
+        "SPX phân giải địa chỉ nhưng chi tiết số nhà/đường không khớp địa chỉ đã nhập. App đã chặn đẩy để tránh sai tuyến; kiểm tra lại địa chỉ chi tiết."
+      );
+    }
+  }
+  return spxWebResolveRouteAddress(cookie, {
+    route: { province: state, ward: city },
+    displayAddress: displayAddress || {
+      state,
+      city,
+      detailAddress,
+      addressVersion: 2,
+    },
+    phone,
+    contactName,
+    type,
+    isDefault,
+    // Preserve SPX's own uncertainty signal; do not force it to zero
+    // merely because the route matched an expectation.
+    addressUncertainTag: Number(d.address_uncertain_tag || 0),
+  });
 }
 
 // ---------- Kiểm tra + ước tính phí (batch_check_order) ----------
@@ -902,8 +1083,7 @@ export function pickBestSpxVoucher(list: SpxVoucher[]): SpxVoucher | null {
 
 // Lỗi có liên quan tới mã giảm không (mã hết hạn/không hợp lệ: 20402).
 export function isVoucherError(e: any): boolean {
-  const s = String((e as any)?.message || e || "");
-  return s.includes("20402") || /voucher/i.test(s);
+  return Number((e as any)?.retcode ?? (e as any)?.retCode) === 20402 && !isSpxUncertainOutcome(e);
 }
 
 // Khối phí check có thực sự được giảm không (tránh trường hợp check echo
@@ -973,8 +1153,7 @@ function joinDetail(parts: string[]): string {
   for (const p of parts) {
     const t = (p || "").trim();
     if (!t) continue;
-    const lower = t.toLowerCase();
-    if (out.some((o) => o.toLowerCase().includes(lower) || lower.includes(o.toLowerCase()))) continue;
+    if (out.length && tokenContainsAddressPhrase(out.join(", "), t)) continue;
     out.push(t);
   }
   return out.join(", ");
@@ -985,6 +1164,7 @@ function originalDisplayAddress(input: {
   city: string;
   district?: string;
   detail: string;
+  originalAddress?: string;
 }): SpxDisplayAddress {
   const state = (input.state || "").trim();
   const city = (input.city || "").trim();
@@ -997,20 +1177,26 @@ function originalDisplayAddress(input: {
       state,
       city,
       district,
-      detailAddress: joinDetail([detail, district, city, state]),
+      detailAddress: (input.originalAddress || "").trim() || joinDetail([detail, district, city, state]),
       addressVersion: 0,
     };
   }
   return {
     state,
     city: district || city,
-    detailAddress: joinDetail([detail, district || city, state]),
+    detailAddress: (input.originalAddress || "").trim() || joinDetail([detail, district || city, state]),
     addressVersion: 2,
   };
 }
 
 function displayAddressForConverted(
-  input: { state: string; city: string; district?: string; detail: string },
+  input: {
+    state: string;
+    city: string;
+    district?: string;
+    detail: string;
+    originalAddress?: string;
+  },
   converted: { province: string; ward: string; converted: boolean } | null
 ): SpxDisplayAddress {
   // Địa chỉ đã theo địa giới mới: city là phường/xã mới, không giữ huyện
@@ -1019,7 +1205,9 @@ function displayAddressForConverted(
     return {
       state: converted.province,
       city: converted.ward,
-      detailAddress: joinDetail([input.detail, converted.ward, converted.province]),
+      detailAddress:
+        (input.originalAddress || "").trim() ||
+        joinDetail([input.detail, converted.ward, converted.province]),
       addressVersion: 2,
     };
   }
@@ -1028,14 +1216,16 @@ function displayAddressForConverted(
 
 export function buildSpxDeliverFallbackPayload(
   payload: any,
-  converted: { province: string; ward: string; converted: boolean },
+  converted: { province: string; ward: string; converted: boolean } | null,
   senderConverted?: { province: string; ward: string; converted: boolean } | null
 ): any {
   const out = JSON.parse(JSON.stringify(payload));
-  out.deliver_info.deliver_state = converted.province;
-  out.deliver_info.deliver_city = converted.ward;
-  delete out.deliver_info.deliver_district;
-  out.deliver_info.deliver_address_version = 2;
+  if (converted?.converted) {
+    out.deliver_info.deliver_state = converted.province;
+    out.deliver_info.deliver_city = converted.ward;
+    delete out.deliver_info.deliver_district;
+    out.deliver_info.deliver_address_version = 2;
+  }
   // Địa chỉ lấy hàng cũng là địa chỉ cũ; nếu SPX từ chối trường địa chỉ
   // cũ thì đổi riêng trường tuyến người gửi tương tự, detail giữ nguyên.
   if (senderConverted?.converted && out.sender_info) {
@@ -1082,7 +1272,9 @@ export function buildWebCreatePayload(
     0
   );
   const parcelValue = insuredValue > 0 ? insuredValue : Math.round(input.codAmount || 0);
-  const useCod = SPX_COD_SUPPORTED && input.isCod && Number(input.codAmount || 0) > 0;
+  // Remaining collectable amount is the source of truth, regardless of
+  // the payment-method label (partial transfer still leaves COD).
+  const useCod = SPX_COD_SUPPORTED && Number(input.codAmount || 0) > 0;
   // Trường hiển thị giữ nguyên địa chỉ gốc anh điền. Địa giới mới tương
   // đương chỉ nằm ở location_id/address_id để SPX định tuyến đúng; không
   // ghi đè state/city/district/detail_address thành tỉnh/xã mới.
@@ -1101,6 +1293,7 @@ export function buildWebCreatePayload(
       city: input.deliverCity,
       district: input.deliverDistrict,
       detail: input.deliverDetail,
+      originalAddress: input.deliverOriginalAddress,
     });
   return {
     base_info: {
@@ -1166,8 +1359,8 @@ export function buildWebCreatePayload(
     parcel_info: {
       parcel_category: 0,
       parcel_weight: input.totalWeightGrams / 1000,
-      parcel_item_quantity: 1,
-      customer_tracking_no: "",
+      parcel_item_quantity: input.items.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0),
+      customer_tracking_no: input.orderCode || "",
       parcel_item_name: firstItemName,
       express_insured_value: parcelValue,
       item_list: input.items.map((it) => ({
@@ -1175,7 +1368,7 @@ export function buildWebCreatePayload(
         // Portal gửi item_weight dạng chuỗi SỐ NGUYÊN "100" (không ".0").
         item_weight: String(Math.round(it.weightGrams)),
         item_price: String(Math.round(it.price)),
-        item_quantity: Number(it.quantity) || 1,
+        item_quantity: Number(it.quantity),
         item_picture: "",
         item_code: it.sku || "",
       })),
@@ -1198,6 +1391,7 @@ export interface SpxCookieCreateResult {
   // batch_check (undefined khi SPX không trả trường phí — không bịa).
   allowMutualCheck: boolean;
   mutualCheckFee?: number;
+  verifyMismatch?: string;
   raw: any;
 }
 
@@ -1211,160 +1405,292 @@ export interface SpxCookieFeeResult {
 
 // Phân giải địa chỉ + dựng payload tạo đơn (dùng chung cho tạo đơn và
 // ước tính phí — để 2 đường không lệch nhau).
+type ConvertedForSpx = ConvertedAddress & { addressUncertainTag: number };
+
+interface NormalizedSpxAddressInput {
+  province: string;
+  district: string;
+  ward: string;
+  detail: string;
+  originalAddress: string;
+  displayAddress: SpxDisplayAddress;
+}
+
 /**
- * SPX web creates orders for split legacy wards by resolving the full
- * street address, while the legacy map alone cannot choose a new ward.
- * Mirror that: fuzzy-search the complete old address (detail + old ward +
- * old district + province), then accept only a proven candidate ward from
- * the same old district whose detailed address still contains the old
- * ward. Uncertain fuzzy results must agree on a second address-only query.
- * Display payload still keeps the old address; only routing uses the
- * resolved new ward.
+ * Recipient fields are province/district/ward (district may be empty
+ * for new 2-level). Sender config is province/city/district where city
+ * is district for old addresses and ward for new 2-level addresses.
+ * Normalize both without rewriting the entered original address.
+ */
+function normalizeSpxAddressInput(input: {
+  state: string;
+  city?: string;
+  district?: string;
+  detail: string;
+  originalAddress?: string;
+}): NormalizedSpxAddressInput {
+  const province = (input.state || "").trim();
+  const city = (input.city || "").trim();
+  const districtField = (input.district || "").trim();
+  const detail = (input.detail || "").trim();
+  let district = "";
+  let ward = "";
+  if (city && districtField) {
+    district = city;
+    ward = districtField;
+  } else if (districtField) {
+    ward = districtField;
+  } else if (city) {
+    const newProvinceCode = newProvinceCodeFromDisplay(province);
+    if (newProvinceCode && findNewWard(newProvinceCode, city)) {
+      ward = city;
+    } else {
+      district = city;
+    }
+  }
+  const originalAddress =
+    (input.originalAddress || "").trim() ||
+    joinDetail([detail, ward, district, province]);
+  const displayAddress: SpxDisplayAddress =
+    district && ward
+      ? { state: province, city: district, district: ward, detailAddress: originalAddress, addressVersion: 0 }
+      : ward
+        ? { state: province, city: ward, detailAddress: originalAddress, addressVersion: 2 }
+        : district
+          ? { state: province, city: district, detailAddress: originalAddress, addressVersion: 0 }
+          : { state: province, city: "", detailAddress: originalAddress, addressVersion: 2 };
+  return { province, district, ward, detail, originalAddress, displayAddress };
+}
+
+/**
+ * Exact legacy conversion is deterministic. Every other case mirrors
+ * spx.vn: fuzzy-search the complete entered address, but accept only a
+ * proven route candidate from the entered old district/province whose
+ * detailed address still evidences the entered ward/district/province
+ * and detail. Two queries (with contact and address-only) must agree.
+ * Same-named wards in another district/province are blocked with the
+ * concrete returned route, never guessed.
  */
 async function convertAddressForSpx(
   cookie: string,
-  input: {
-    province: string;
-    district?: string;
-    ward: string;
-    detail: string;
+  input: NormalizedSpxAddressInput & {
     contactName: string;
     contactPhone: string;
+    role: "lấy hàng" | "nhận hàng";
   }
-): Promise<ConvertedAddress | null> {
-  try {
-    return convertLegacyAddress(input);
-  } catch (e) {
-    if (!(e instanceof AmbiguousLegacyAddressError)) throw e;
-    const candidates = splitLegacyAddressCandidates(input);
-    if (!candidates || !input.detail.trim()) throw e;
-    const addressOnly = [input.detail, input.ward, input.district, input.province]
-      .filter(Boolean)
-      .join(", ");
-    const withContact = [input.contactName, input.contactPhone, addressOnly]
-      .filter(Boolean)
-      .join(", ");
-    const first = await spxWebFuzzyAddress(cookie, withContact);
-    const matched = matchSplitLegacyAddressCandidate(
-      candidates,
-      {
-        province: String(first?.province || ""),
-        ward: String(first?.city || ""),
-        detailedAddress: String(first?.detailed_address || ""),
-      },
-      input.ward
+): Promise<ConvertedForSpx> {
+  if (input.ward) {
+    try {
+      const exact = convertLegacyAddress({
+        province: input.province,
+        district: input.district,
+        ward: input.ward,
+      });
+      if (exact) return { ...exact, addressUncertainTag: 0 };
+    } catch (e) {
+      if (!(e instanceof AmbiguousLegacyAddressError)) throw e;
+      // Split ward: fall through to full-address fuzzy below.
+    }
+  }
+
+  const candidates = (input.ward && input.district
+    ? splitLegacyAddressCandidates({
+        province: input.province,
+        district: input.district,
+        ward: input.ward,
+      }) ||
+      legacyDistrictRouteCandidates({
+        province: input.province,
+        district: input.district,
+        ward: input.ward,
+      })
+    : input.ward
+      ? legacyProvinceWardCandidates({ province: input.province, ward: input.ward })
+      : input.district
+        ? legacyDistrictRouteCandidates({
+            province: input.province,
+            district: input.district,
+          })
+        : []) || [];
+
+  const enteredAdmin = [input.ward, input.district, input.province]
+    .filter(Boolean)
+    .join(", ");
+  if (!candidates.length) {
+    throw new Error(
+      `Địa chỉ ${input.role} "${enteredAdmin}" không khớp một tuyến tỉnh/xã nào đã chứng minh được (có thể sai xã, huyện hoặc tỉnh, hoặc thiếu xã). App đã chặn đẩy để tránh sai tuyến; kiểm tra lại xã/phường, quận/huyện và tỉnh, hoặc nhập địa chỉ mới 2 cấp.`
     );
-    if (!matched) throw e;
-    if (Number(first?.address_uncertain_tag || 0) !== 0) {
-      const second = await spxWebFuzzyAddress(cookie, addressOnly);
-      const secondMatched = matchSplitLegacyAddressCandidate(
-        candidates,
-        {
-          province: String(second?.province || ""),
-          ward: String(second?.city || ""),
-          detailedAddress: String(second?.detailed_address || ""),
-        },
+  }
+
+  const addressOnly = input.originalAddress;
+  const withContact = [input.contactName, input.contactPhone, addressOnly]
+    .filter(Boolean)
+    .join(", ");
+  const [first, second] = await Promise.all([
+    spxWebFuzzyAddress(cookie, withContact),
+    spxWebFuzzyAddress(cookie, addressOnly),
+  ]);
+
+  const evaluate = (data: any): { route: ConvertedAddress; uncertain: number } | { error: string } => {
+    const province = String(data?.province || "").trim();
+    const ward = String(data?.city || "").trim();
+    const detailed = String(data?.detailed_address || "").trim();
+    const returned = [ward, province].filter(Boolean).join(", ") || "không rõ tuyến";
+    const candidate = candidates.find(
+      (c) => sameAddressUnitName(c.province, province) && sameAddressUnitName(c.ward, ward)
+    );
+    if (!candidate) {
+      return {
+        error: `SPX trả tuyến "${returned}", không thuộc các tuyến đã chứng minh của "${enteredAdmin}"`,
+      };
+    }
+    if (input.ward) {
+      const matched = matchSplitLegacyAddressCandidate(
+        [candidate],
+        { province, ward, detailedAddress: detailed },
         input.ward
       );
-      if (
-        !secondMatched ||
-        bareAddressName(secondMatched.province) !== bareAddressName(matched.province) ||
-        bareAddressName(secondMatched.ward) !== bareAddressName(matched.ward)
-      ) {
-        throw e;
+      if (!matched) {
+        return {
+          error: `địa chỉ SPX trả về không còn chứa xã/phường cũ "${input.ward}"`,
+        };
       }
     }
-    return matched;
+    if (
+      input.district &&
+      !tokenContainsAddressPhrase(detailed, input.district) &&
+      !tokenContainsAddressPhrase(detailed, bareAddressName(input.district))
+    ) {
+      return {
+        error: `địa chỉ SPX trả về không còn chứa quận/huyện cũ "${input.district}"`,
+      };
+    }
+    const provinceEvidence =
+      tokenContainsAddressPhrase(detailed, input.province) ||
+      tokenContainsAddressPhrase(detailed, bareAddressName(input.province)) ||
+      tokenContainsAddressPhrase(detailed, candidate.province) ||
+      tokenContainsAddressPhrase(detailed, bareAddressName(candidate.province));
+    if (!provinceEvidence) {
+      return {
+        error: `địa chỉ SPX trả về không còn chứa tỉnh cũ "${input.province}" hoặc tỉnh mới tương đương "${candidate.province}"`,
+      };
+    }
+    const fuzzyPhone = String(data?.phone || "");
+    if (fuzzyPhone && last9Digits(fuzzyPhone) !== last9Digits(input.contactPhone)) {
+      return { error: "SPX phân giải sang số điện thoại khác với đơn" };
+    }
+    if (input.detail) {
+      const detailTokens = normalizeVietnamese(input.detail)
+        .split(" ")
+        .filter((t) => /^\d+$/.test(t) || t.length >= 3);
+      const detailedNorm = normalizeVietnamese(detailed);
+      if (
+        detailTokens.length &&
+        !detailTokens.some((t) => ` ${detailedNorm} `.includes(` ${t} `))
+      ) {
+        return { error: "chi tiết số nhà/đường SPX trả về không khớp địa chỉ đã nhập" };
+      }
+    }
+    return {
+      route: candidate,
+      uncertain: Number(data?.address_uncertain_tag || 0),
+    };
+  };
+
+  const a = evaluate(first);
+  const b = evaluate(second);
+  if ("error" in a || "error" in b) {
+    const reason = "error" in a ? a.error : (b as { error: string }).error;
+    throw new Error(
+      `Địa chỉ ${input.role} "${enteredAdmin}" chưa xác định được tuyến an toàn: ${reason}. App đã chặn đẩy để tránh trùng tên xã sai tuyến; kiểm tra lại số nhà/đường, xã/phường, quận/huyện và tỉnh, hoặc nhập địa chỉ mới 2 cấp.`
+    );
   }
+  if (
+    !sameAddressUnitName(a.route.province, b.route.province) ||
+    !sameAddressUnitName(a.route.ward, b.route.ward)
+  ) {
+    throw new Error(
+      `Địa chỉ ${input.role} "${enteredAdmin}" cho hai kết quả tuyến SPX khác nhau ("${a.route.ward}, ${a.route.province}" và "${b.route.ward}, ${b.route.province}"). App đã chặn đẩy để tránh sai tuyến; bổ sung số nhà/đường hoặc nhập địa chỉ mới 2 cấp.`
+    );
+  }
+  return {
+    ...a.route,
+    addressUncertainTag: Math.max(a.uncertain, b.uncertain),
+  };
 }
 
 async function resolveAndBuildPayload(
   cookie: string,
   input: SpxCreateInput,
   sender: SpxSenderInfo,
-  pickupTime?: number
+  pickupTime?: number,
+  mode: "fee" | "create" = "create"
 ): Promise<{ payload: any; fallbackPayload?: any }> {
-  // Địa giới mới tương đương chỉ dùng nội bộ để hỏi fuzzy/lấy mã định
-  // tuyến đúng ngữ cảnh tỉnh + huyện + xã cũ. Payload hiển thị vẫn giữ
-  // nguyên địa chỉ cũ; fuzzy gửi thẳng địa chỉ cũ có thể chọn xã trùng tên
-  // ở tỉnh khác (Long Thanh/Phung Hiep/Hau Giang -> An Giang).
+  const senderInput = normalizeSpxAddressInput({
+    state: sender.state,
+    city: sender.city,
+    district: sender.district,
+    detail: sender.detailAddress,
+  });
+  const deliverInput = normalizeSpxAddressInput({
+    state: input.deliverState,
+    city: input.deliverCity,
+    district: input.deliverDistrict,
+    detail: input.deliverDetail,
+    originalAddress: input.deliverOriginalAddress,
+  });
   const [senderConverted, deliverConverted] = await Promise.all([
     convertAddressForSpx(cookie, {
-      province: sender.state,
-      district: sender.city,
-      ward: sender.district,
-      detail: sender.detailAddress,
+      ...senderInput,
       contactName: sender.name,
       contactPhone: sender.phone,
+      role: "lấy hàng",
     }),
     convertAddressForSpx(cookie, {
-      province: input.deliverState,
-      district: input.deliverCity,
-      ward: input.deliverDistrict,
-      detail: input.deliverDetail,
+      ...deliverInput,
       contactName: input.customerName,
       contactPhone: input.customerPhone,
+      role: "nhận hàng",
     }),
   ]);
-  if (!senderConverted) {
-    throw new Error(
-      `Không xác định được tuyến SPX tương đương cho địa chỉ lấy hàng "${[sender.district, sender.city, sender.state].filter(Boolean).join(", ")}". App đã chặn đẩy đơn để tránh sai tuyến lấy hàng; hãy kiểm tra cấu hình người gửi SPX.`
-    );
-  }
-  if (!deliverConverted) {
-    throw new Error(
-      `Không xác định được tuyến SPX tương đương cho địa chỉ nhận "${[input.deliverDistrict, input.deliverCity, input.deliverState].filter(Boolean).join(", ")}". App đã chặn đẩy đơn để tránh sai tuyến; hãy kiểm tra lại xã/huyện/tỉnh.`
-    );
-  }
-  const senderRaw = [sender.name, sender.phone, sender.detailAddress, senderConverted.ward, senderConverted.province]
-    .filter(Boolean)
-    .join(", ");
-  const deliverRaw = [
-    input.customerName,
-    input.customerPhone,
-    input.deliverDetail,
-    deliverConverted.ward,
-    deliverConverted.province,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  const senderDisplay = displayAddressForConverted(
-    {
-      state: sender.state,
-      city: sender.city,
-      district: sender.district,
-      detail: sender.detailAddress,
-    },
-    senderConverted
-  );
-  const deliverDisplay = displayAddressForConverted(
-    {
-      state: input.deliverState,
-      city: input.deliverCity,
-      district: input.deliverDistrict,
-      detail: input.deliverDetail,
-    },
-    deliverConverted
-  );
+
+  const displayFor = (
+    normalized: NormalizedSpxAddressInput,
+    converted: ConvertedForSpx
+  ): SpxDisplayAddress =>
+    converted.converted
+      ? normalized.displayAddress
+      : {
+          state: converted.province,
+          city: converted.ward,
+          detailAddress: normalized.originalAddress,
+          addressVersion: 2,
+        };
+
+  // Exact converted routes no longer fuzzy-search a synthetic address
+  // and assert it against itself. Location IDs + exact address-book
+  // matching prove the route; phone/detail come from the order/config.
   const [senderResolved, deliverResolved] = await Promise.all([
-    spxWebResolveAddress(
-      cookie,
-      senderRaw,
-      1,
-      sender.name,
-      true,
-      senderConverted,
-      senderDisplay
-    ),
-    spxWebResolveAddress(
-      cookie,
-      deliverRaw,
-      2,
-      input.customerName,
-      false,
-      deliverConverted,
-      deliverDisplay
-    ),
+    spxWebResolveRouteAddress(cookie, {
+      route: senderConverted,
+      displayAddress: displayFor(senderInput, senderConverted),
+      phone: sender.phone,
+      contactName: sender.name,
+      type: 1,
+      // A fee quote must not silently change the shop's default pickup
+      // address. Creating a real waybill may set the configured sender.
+      isDefault: mode === "create",
+      addressUncertainTag: senderConverted.addressUncertainTag,
+    }),
+    spxWebResolveRouteAddress(cookie, {
+      route: deliverConverted,
+      displayAddress: displayFor(deliverInput, deliverConverted),
+      phone: input.customerPhone,
+      contactName: input.customerName,
+      type: 2,
+      isDefault: false,
+      addressUncertainTag: deliverConverted.addressUncertainTag,
+    }),
   ]);
   const payload = buildWebCreatePayload(input, sender, pickupTime, {
     sender: senderResolved,
@@ -1372,13 +1698,10 @@ async function resolveAndBuildPayload(
   });
   return {
     payload,
-    // Một số địa chỉ cũ (vd Hội Nghĩa/Tân Uyên/Bình Dương) bị SPX
-    // batch_check trả 120023 NotSupportCodDeliverAddressErrorCode dù
-    // location/address_id đã đúng tuyến Bình Cơ/Hồ Chí Minh. Chỉ khi gặp
-    // đúng lỗi này mới thử lại với trường tỉnh/xã mới, detail vẫn giữ cũ.
-    fallbackPayload: deliverConverted.converted
-      ? buildSpxDeliverFallbackPayload(payload, deliverConverted, senderConverted)
-      : undefined,
+    fallbackPayload:
+      senderConverted.converted || deliverConverted.converted
+        ? buildSpxDeliverFallbackPayload(payload, deliverConverted, senderConverted)
+        : undefined,
   };
 }
 
@@ -1464,7 +1787,7 @@ export async function spxCookieCheckFee(
   const cfg = getSpxCookieConfig();
   if (!cfg) throw new SpxCookieNotConfiguredError();
   const cookie = cfg.cookie;
-  const resolved = await resolveAndBuildPayload(cookie, input, sender, pickupTime);
+  const resolved = await resolveAndBuildPayload(cookie, input, sender, pickupTime, "fee");
   const { fee, voucher } = await checkOrderWithVoucher(
     cookie,
     resolved.payload,
@@ -1505,7 +1828,7 @@ export async function spxCookieCreateOrder(
   if (!cfg) throw new SpxCookieNotConfiguredError();
   const cookie = cfg.cookie;
   // 1) Phân giải địa chỉ (dạng text thô như portal dán vào form).
-  const resolved = await resolveAndBuildPayload(cookie, input, sender, pickupTime);
+  const resolved = await resolveAndBuildPayload(cookie, input, sender, pickupTime, "create");
   // 2) Kiểm tra + lấy khối phí CÓ MÃ GIẢM (bắt buộc — thiếu là create 2002).
   const { fee, voucher, payload } = await checkOrderWithVoucher(
     cookie,
@@ -1540,18 +1863,53 @@ export async function spxCookieCreateOrder(
   let created = await createOnce(fullPayload);
   let usedVoucher = voucher;
   let finalFee = fee;
-  // Create báo lỗi mã giảm (20402) → tạo lại 1 lần không mã (check lại
-  // không mã để có khối phí sạch, rồi tạo). Lỗi khác thì báo thẳng.
-  if (usedVoucher && !created?.spx_tn && !created?.tracking_no) {
-    const code = Number(created?.retcode);
-    const msg = String(created?.message || created?.detail || "");
-    if (code === 20402 || /voucher/i.test(msg)) {
-      console.warn("[SPX voucher] tạo có mã lỗi 20402, tạo lại không mã.");
+  let finalPayload = payload;
+  const entryRetcode = () => Number(created?.retcode);
+  const hasTracking = () => Boolean(created?.spx_tn || created?.tracking_no);
+  // Retry without voucher only on SPX's definite 20402 rejection with
+  // no tracking/order_sn. A message merely mentioning "voucher" is not
+  // proof the shipment was not created.
+  if (usedVoucher && !hasTracking() && !created?.order_sn && entryRetcode() === 20402) {
+    console.warn("[SPX voucher] tạo có mã bị SPX từ chối chắc chắn 20402, tạo lại không mã.");
+    usedVoucher = null;
+    finalFee = await spxWebCheckOrder(cookie, finalPayload);
+    created = await createOnce(mergeSpxFeeIntoPayload(finalPayload, finalFee));
+  }
+  // Legacy routing fields can pass batch_check but be rejected at
+  // create with definite 120023/2501. Fall back once to new routing
+  // fields (detail unchanged) only when no tracking/order_sn exists.
+  if (
+    !hasTracking() &&
+    !created?.order_sn &&
+    resolved.fallbackPayload &&
+    finalPayload !== resolved.fallbackPayload &&
+    (entryRetcode() === 120023 || entryRetcode() === 2501)
+  ) {
+    const checkedFallback = await checkOrderWithVoucher(
+      cookie,
+      resolved.fallbackPayload
+    );
+    finalPayload = checkedFallback.payload;
+    finalFee = checkedFallback.fee;
+    usedVoucher = checkedFallback.voucher;
+    const fallbackWithVoucher = usedVoucher
+      ? {
+          ...finalPayload,
+          voucher_code: usedVoucher.voucherCode,
+          account_voucher_id: usedVoucher.accountVoucherId,
+        }
+      : finalPayload;
+    const fallbackFull = mergeSpxFeeIntoPayload(fallbackWithVoucher, finalFee);
+    if (usedVoucher) {
+      fallbackFull.voucher_code = usedVoucher.voucherCode;
+      fallbackFull.account_voucher_id = usedVoucher.accountVoucherId;
+      if (usedVoucher.instanceId) fallbackFull.voucher_instance_id = usedVoucher.instanceId;
+    }
+    created = await createOnce(fallbackFull);
+    if (usedVoucher && !hasTracking() && !created?.order_sn && entryRetcode() === 20402) {
       usedVoucher = null;
-      const fee2 = await spxWebCheckOrder(cookie, payload);
-      finalFee = fee2;
-      const fullPayload2 = mergeSpxFeeIntoPayload(payload, fee2);
-      created = await createOnce(fullPayload2);
+      finalFee = await spxWebCheckOrder(cookie, finalPayload);
+      created = await createOnce(mergeSpxFeeIntoPayload(finalPayload, finalFee));
     }
   }
   const trackingNo = created?.spx_tn || created?.tracking_no || "";
@@ -1559,18 +1917,56 @@ export async function spxCookieCreateOrder(
   if (!trackingNo) {
     const entryCode = Number(created?.retcode);
     if (Number.isFinite(entryCode) && entryCode !== 0) {
-      // SPX explicitly rejected this order entry: definite failure.
       throw new SpxWebCheckError(
         entryCode,
         created?.message || created?.detail || `Portal SPX từ chối tạo vận đơn (retcode ${entryCode}).`
       );
     }
-    // No tracking number and no explicit rejection: the shipment may
-    // already exist. Report an uncertain outcome so the caller
-    // reconciles against the SPX order list before creating again.
     throw new SpxUncertainOutcomeError(
       "Portal SPX không trả về mã vận đơn và cũng không báo lỗi rõ ràng nên chưa rõ vận đơn đã được tạo hay chưa. Kiểm tra danh sách đơn trên SPX trước khi tạo lại."
     );
+  }
+  // Best-effort read-back verification. A mismatch is reported while
+  // keeping the real tracking number; never auto-cancel/recreate.
+  let verifyMismatch: string | undefined;
+  try {
+    const tracked = await spxCookieTrackOrder(String(trackingNo));
+    const raw = tracked.raw || {};
+    const containers = [raw, raw.order_info, raw.deliver_info, raw.fulfillment_info, created].filter(Boolean);
+    const pick = (...keys: string[]) => {
+      for (const c of containers) {
+        for (const k of keys) if (c?.[k] !== undefined && c?.[k] !== "") return c[k];
+      }
+      return undefined;
+    };
+    const warnings: string[] = [];
+    const readPhone = pick("deliver_phone", "contact_phone", "phone");
+    if (readPhone && last9Digits(String(readPhone)) !== last9Digits(input.customerPhone)) {
+      warnings.push("số điện thoại người nhận SPX lưu khác đơn");
+    }
+    const readCod = pick("cod_amount");
+    const expectedCod = Number(input.codAmount || 0) > 0 ? Math.round(input.codAmount) : 0;
+    if (readCod !== undefined && Number(readCod) !== expectedCod) {
+      warnings.push(`COD SPX lưu ${Number(readCod).toLocaleString("vi-VN")}đ khác COD đơn ${expectedCod.toLocaleString("vi-VN")}đ`);
+    }
+    const readMutual = pick("allow_mutual_check");
+    const expectedMutual = input.allowMutualCheck === false ? 0 : 1;
+    if (readMutual !== undefined && Number(readMutual) !== expectedMutual) {
+      warnings.push("trạng thái Đồng kiểm SPX lưu khác lựa chọn trên đơn");
+    }
+    const readState = pick("deliver_state");
+    const readCity = pick("deliver_city");
+    if (
+      (readState && !sameAddressUnitName(String(readState), finalPayload.deliver_info.deliver_state)) ||
+      (readCity && !sameAddressUnitName(String(readCity), finalPayload.deliver_info.deliver_city))
+    ) {
+      warnings.push("tỉnh/xã định tuyến SPX lưu khác payload đã gửi");
+    }
+    if (warnings.length) {
+      verifyMismatch = `Đã tạo vận đơn ${trackingNo} nhưng đọc lại SPX thấy lệch: ${warnings.join("; ")}. Không tự hủy/tạo lại; kiểm tra vận đơn trên SPX.`;
+    }
+  } catch {
+    verifyMismatch = `Đã tạo vận đơn ${trackingNo} nhưng chưa đọc lại được từ SPX để đối chiếu COD/Đồng kiểm/tuyến. Kiểm tra lại vận đơn trên SPX.`;
   }
   const feeValue =
     created?.estimated_shipping_fee ?? created?.total_shipping_fee ?? created?.basic_shipping_fee;
@@ -1589,6 +1985,7 @@ export async function spxCookieCreateOrder(
     allowMutualCheck: input.allowMutualCheck !== false,
     mutualCheckFee:
       extractSpxMutualCheckFee(finalFee) ?? extractSpxMutualCheckFee(created),
+    verifyMismatch,
     raw: created,
   };
 }
@@ -1789,12 +2186,12 @@ export async function spxCookieGetSortCode(trackingNo: string): Promise<string> 
 // cho route doi chieu sau mot lan tao van don ket qua chua ro, tranh tao
 // trung. Tra nguyen mang item cua portal; route tu khop va khong tra raw
 // ve frontend.
-export async function spxCookieListRecentOrders(limit = 100): Promise<any[]> {
+export async function spxCookieListRecentOrders(limit = 100, offset = 0): Promise<any[]> {
   const cfg = getSpxCookieConfig();
   if (!cfg) throw new SpxCookieNotConfiguredError();
   const data = await spxWebFetch(getSpxWebEndpoint("list"), {
     method: "POST",
-    body: { offset: 0, page_size: Math.min(Math.max(limit, 1), 100), date_range_list: [] },
+    body: { offset: Math.max(0, offset), page_size: Math.min(Math.max(limit, 1), 100), date_range_list: [] },
     cookie: cfg.cookie,
   });
   return Array.isArray((data as any)?.list) ? (data as any).list : [];

@@ -267,6 +267,30 @@ export interface ParsedAddressParts {
   ward: string;
   district: string;
   province: string;
+  addressText?: string;
+  fullText?: string;
+}
+
+function normalizeAddressTokens(value: string): string {
+  return (value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokenContainsAddressPhrase(haystack: string, phrase: string): boolean {
+  const h = normalizeAddressTokens(haystack);
+  const n = normalizeAddressTokens(phrase);
+  return !!n && ` ${h} `.includes(` ${n} `);
+}
+
+function sameAddressText(a?: string | null, b?: string | null): boolean {
+  return normalizeAddressTokens(a || "") === normalizeAddressTokens(b || "");
 }
 
 function composeFullAddress(parts: {
@@ -275,14 +299,11 @@ function composeFullAddress(parts: {
   district: string;
   province: string;
 }): string {
-  const seen = new Set<string>();
   const out: string[] = [];
   for (const part of [parts.detail, parts.ward, parts.district, parts.province]) {
     const v = (part || "").trim();
     if (!v) continue;
-    const key = v.toLocaleLowerCase("vi-VN");
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (out.length && tokenContainsAddressPhrase(out.join(", "), v)) continue;
     out.push(v);
   }
   return out.join(", ");
@@ -325,7 +346,7 @@ export function normalizeAddressPatch(
   parseAddress?: (text: string) => ParsedAddressParts | null
 ): NormalizedAddress | null {
   if (!hasAddressPatch(patch)) return null;
-  const rawText =
+  let rawText =
     typeof patch.fullAddress === "string" && patch.fullAddress.trim()
       ? patch.fullAddress.trim()
       : typeof patch.customerAddress === "string"
@@ -335,13 +356,9 @@ export function normalizeAddressPatch(
     typeof patch.detailAddress === "string" ? patch.detailAddress.trim() : undefined;
   const hasAdminPatch =
     patch.province !== undefined || patch.district !== undefined || patch.ward !== undefined;
-  // Man sua thong tin khach gui detailAddress = nguyen chuoi dia chi day
-  // du (khong phai phan chi tiet) — coi nhu chi gui chuoi tho.
   const detailIsRawCopy =
     detailPatch !== undefined && rawText !== null && detailPatch === rawText && !hasAdminPatch;
 
-  // Truong cau truc gui len nhung rong het (picker chua chon) ma co
-  // chuoi tho thi chuoi tho thang — tranh xoa mat dia chi khach gui.
   const structuredHasValue = [patch.province, patch.district, patch.ward, patch.detailAddress].some(
     (v) => typeof v === "string" && v.trim() !== ""
   );
@@ -350,15 +367,80 @@ export function normalizeAddressPatch(
     !detailIsRawCopy &&
     (structuredHasValue || !rawText)
   ) {
-    const province =
+    let province =
       patch.province !== undefined ? textField(patch.province, 200) : (existing.province || "").trim();
-    const district =
+    let district =
       patch.district !== undefined ? textField(patch.district, 200) : (existing.district || "").trim();
-    const ward =
+    let ward =
       patch.ward !== undefined ? textField(patch.ward, 200) : (existing.ward || "").trim();
-    const detail =
+    let detail =
       detailPatch !== undefined ? detailPatch : (existing.detailAddress || "").trim();
-    const full = composeFullAddress({ detail, ward, district, province });
+
+    const adminChanged =
+      (patch.province !== undefined && !sameAddressText(province, existing.province)) ||
+      (patch.district !== undefined && !sameAddressText(district, existing.district)) ||
+      (patch.ward !== undefined && !sameAddressText(ward, existing.ward));
+    const detailChanged =
+      detailPatch !== undefined && !sameAddressText(detail, existing.detailAddress);
+    const rawChanged =
+      !!rawText &&
+      !sameAddressText(rawText, existing.fullAddress) &&
+      !sameAddressText(rawText, existing.customerAddress);
+
+    // Detail field containing the whole entered address: extract house
+    // detail from it and keep the whole text as the original.
+    if (
+      detail &&
+      detail.length > 20 &&
+      parseAddress &&
+      ((province && tokenContainsAddressPhrase(detail, province)) ||
+        (ward && tokenContainsAddressPhrase(detail, ward)) ||
+        (district && tokenContainsAddressPhrase(detail, district)))
+    ) {
+      const parsedDetail = parseAddress(detail);
+      if (parsedDetail && (parsedDetail.province || parsedDetail.ward || parsedDetail.district)) {
+        if (!rawText) rawText = detail;
+        detail = [parsedDetail.hamlet, parsedDetail.detail].filter(Boolean).join(", ");
+      }
+    }
+
+    // A new complete entered address with unchanged split fields means
+    // the split fields are stale (customer sent a new address). The
+    // entered address wins; split fields are re-derived from it.
+    if (rawText && rawChanged && !adminChanged && !detailChanged && parseAddress) {
+      const parsed = parseAddress(rawText);
+      if (parsed && parsed.province) {
+        const full = parsed.addressText || parsed.fullText || rawText;
+        return {
+          shippingProvince: parsed.province.trim(),
+          shippingDistrict: parsed.district.trim(),
+          shippingWard: parsed.ward.trim(),
+          shippingAddress: [parsed.hamlet, parsed.detail].filter(Boolean).join(", "),
+          fullAddress: full,
+          customerAddress: full,
+        };
+      }
+      return {
+        shippingProvince: "",
+        shippingDistrict: "",
+        shippingWard: "",
+        shippingAddress: rawText,
+        fullAddress: rawText,
+        customerAddress: rawText,
+      };
+    }
+
+    const composed = composeFullAddress({ detail, ward, district, province });
+    // Preserve the entered original (landmarks/order) when it already
+    // contains the current split fields. A manual admin/detail edit that
+    // is not reflected in rawText wins via the composed address.
+    const rawContainsCurrent =
+      !!rawText &&
+      (!detail || tokenContainsAddressPhrase(rawText, detail)) &&
+      (!ward || tokenContainsAddressPhrase(rawText, ward)) &&
+      (!district || tokenContainsAddressPhrase(rawText, district)) &&
+      (!province || tokenContainsAddressPhrase(rawText, province));
+    const full = rawContainsCurrent ? (rawText as string) : composed;
     return {
       shippingProvince: province,
       shippingDistrict: district,
@@ -370,6 +452,22 @@ export function normalizeAddressPatch(
   }
 
   const raw = rawText ?? "";
+  const parsed = raw && parseAddress ? parseAddress(raw) : null;
+  if (parsed && parsed.province) {
+    const detail = [parsed.hamlet, parsed.detail]
+      .map((p) => (p || "").trim())
+      .filter(Boolean)
+      .join(", ");
+    const full = parsed.addressText || parsed.fullText || raw;
+    return {
+      shippingProvince: parsed.province.trim(),
+      shippingDistrict: parsed.district.trim(),
+      shippingWard: parsed.ward.trim(),
+      shippingAddress: detail,
+      fullAddress: full,
+      customerAddress: full,
+    };
+  }
   const unchanged =
     raw !== "" &&
     (raw === (existing.fullAddress || "").trim() ||
@@ -380,21 +478,6 @@ export function normalizeAddressPatch(
       shippingDistrict: (existing.district || "").trim(),
       shippingWard: (existing.ward || "").trim(),
       shippingAddress: (existing.detailAddress || "").trim(),
-      fullAddress: raw,
-      customerAddress: raw,
-    };
-  }
-  const parsed = raw && parseAddress ? parseAddress(raw) : null;
-  if (parsed && parsed.province) {
-    const detail = [parsed.hamlet, parsed.detail]
-      .map((p) => (p || "").trim())
-      .filter(Boolean)
-      .join(", ");
-    return {
-      shippingProvince: parsed.province.trim(),
-      shippingDistrict: parsed.district.trim(),
-      shippingWard: parsed.ward.trim(),
-      shippingAddress: detail,
       fullAddress: raw,
       customerAddress: raw,
     };
@@ -856,10 +939,15 @@ function phoneTail(v: unknown): string {
  * nhan khi duy nhat 1 ung vien va ma do chua gan cho don local nao khac
  * (route kiem tra them) — mo ho thi tra null de khong gan nham.
  */
-export function findSpxListMatch(
+export type SpxListMatchResult =
+  | { status: "match"; trackingNo: string; orderSn?: string }
+  | { status: "none" }
+  | { status: "ambiguous"; candidateCount: number };
+
+export function findSpxListMatchResult(
   list: unknown[],
   target: { orderCode: string; phone: string; codAmount: number; claimAt: number }
-): { trackingNo: string; orderSn?: string } | null {
+): SpxListMatchResult {
   const entries = (Array.isArray(list) ? list : []).map((it: any) => {
     const oi = it?.order_info || it || {};
     const di = it?.deliver_info || oi.deliver_info || {};
@@ -887,6 +975,17 @@ export function findSpxListMatch(
     if (!e.createdAtMs) return false;
     return e.createdAtMs >= target.claimAt - 5 * 60 * 1000 && e.createdAtMs <= target.claimAt + 2 * 60 * 60 * 1000;
   });
-  if (pool.length !== 1) return null;
-  return { trackingNo: pool[0].trackingNo, orderSn: pool[0].orderSn };
+  if (pool.length === 0) return { status: "none" };
+  if (pool.length > 1) return { status: "ambiguous", candidateCount: pool.length };
+  return { status: "match", trackingNo: pool[0].trackingNo, orderSn: pool[0].orderSn };
+}
+
+export function findSpxListMatch(
+  list: unknown[],
+  target: { orderCode: string; phone: string; codAmount: number; claimAt: number }
+): { trackingNo: string; orderSn?: string } | null {
+  const result = findSpxListMatchResult(list, target);
+  return result.status === "match"
+    ? { trackingNo: result.trackingNo, orderSn: result.orderSn }
+    : null;
 }
