@@ -2509,19 +2509,14 @@ export default function OrdersPage() {
                         <span
                           className="inline-flex items-center gap-1 whitespace-nowrap select-none rounded-md bg-muted px-1.5 py-0.5"
                           title={
-                            o.carrierProvider === "SPX" && o.spxMutualCheck
-                              ? `Đồng kiểm SPX: cho khách xem hàng, không cho thử${typeof o.spxMutualCheckFee === "number" ? ` · phí đồng kiểm SPX trả về ${o.spxMutualCheckFee.toLocaleString("vi-VN")}đ` : ""}${o.carrierNote ? ` · Ghi chú ĐVVC: ${o.carrierNote}` : ""}`
-                              : o.carrierNote
-                                ? `Ghi chú ĐVVC: ${o.carrierNote}`
-                                : o.carrierProvider
+                            o.carrierNote
+                              ? `Ghi chú ĐVVC: ${o.carrierNote.replace(/\s*\[SPX đồng kiểm: (BẬT|TẮT)[^\]]*\]/, "").trim() || o.carrierProvider}`
+                              : o.carrierProvider
                           }
                         >
                           <span className="font-medium text-foreground">
                             {CARRIER_SHORT_LABEL[o.carrierProvider] || o.carrierProvider}
                           </span>
-                          {o.carrierProvider === "SPX" && o.spxMutualCheck ? (
-                            <span className="font-medium text-emerald-700">Đồng kiểm</span>
-                          ) : null}
                           <span className="font-medium text-muted-foreground">✓</span>
                         </span>
                       ) : null}

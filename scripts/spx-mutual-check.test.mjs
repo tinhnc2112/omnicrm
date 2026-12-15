@@ -224,7 +224,9 @@ test("source contract: modal mặc định bật, không còn lựa chọn thử
   assert.match(ordersPage, /Tắt đồng kiểm/);
   assert.doesNotMatch(ordersPage, /Cho khách thử hàng/);
   assert.match(ordersPage, /allowMutualCheck: spxMutualCheck/);
-  assert.match(ordersPage, /phí đồng kiểm SPX trả về/);
+  // Anh yêu cầu bỏ nhãn Đồng kiểm khỏi danh sách đơn cho đỡ rối mắt;
+  // chức năng/checkbox ở modal đẩy đơn vẫn giữ nguyên.
+  assert.doesNotMatch(ordersPage, /text-emerald-700">Đồng kiểm</);
 
   const store = read("src/stores/useCrmStore.ts");
   assert.match(store, /allowMutualCheck: opts\?\.allowMutualCheck !== false/);
