@@ -39,7 +39,7 @@ import {
   SpxCookieNotConfiguredError,
   SpxCookieNotFoundError,
 } from "@/lib/spxCookieClient";
-import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
+import { resolveSpxOrderStatus, spxIndicatesCancelled } from "@/lib/spxOrderStatus";
 import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
 import {
   ORDER_PUSHABLE_STATUSES,
@@ -724,6 +724,15 @@ async function handleSpxCookieAction(
         if (typeof info.orderStatus === "number") updateData.spxStatus = info.orderStatus;
         if (info.statusText) updateData.spxStatusText = info.statusText;
         if (_spxNewStatus) updateData.status = _spxNewStatus;
+        // Van don da huy tren SPX (ke ca huy tren spx.vn): danh dau ma 8
+        // va go dau cho huy de don huy/xoa local duoc. Khong tu doi
+        // trang thai don sang CANCELLED o day de tranh lech ton kho —
+        // hoan kho xay ra khi anh huy/xoa don.
+        if (spxIndicatesCancelled(info)) {
+          updateData.spxStatus = 8;
+          updateData.carrierStatus = null;
+          (order as any).spxStatus = 8;
+        }
         if (Object.keys(updateData).length > 0) {
           await getPrisma().order.update({
             where: { id: order.id },

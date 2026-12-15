@@ -13,7 +13,7 @@ import {
   ORDER_PUSHABLE_STATUSES,
 } from "@/lib/orderApi";
 import { mergeSpxMutualCheckMarker } from "@/lib/spxMutualCheck";
-import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
+import { resolveSpxOrderStatus, spxIndicatesCancelled } from "@/lib/spxOrderStatus";
 import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
 import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
 
@@ -281,6 +281,13 @@ export async function refreshSpxTracking(options?: {
         const updateData: Record<string, unknown> = {};
         if (info.statusText) updateData.spxStatusText = info.statusText;
         if (statusChanged) updateData.status = statusChanged;
+        // Van don huy tren SPX: ma 8 + go cho huy, don huy/xoa local
+        // duoc; trang thai don giu nguyen de hoan kho dung mot lan
+        // khi anh huy/xoa.
+        if (spxIndicatesCancelled(info)) {
+          updateData.spxStatus = 8;
+          updateData.carrierStatus = null;
+        }
         if (Object.keys(updateData).length > 0) {
           pendingUpdates.push({ id: o.id, data: updateData });
         }

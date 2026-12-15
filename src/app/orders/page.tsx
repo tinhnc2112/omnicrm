@@ -153,9 +153,21 @@ const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   CANCELLED: ["CANCELLED"],
 };
 const DELETABLE_STATUSES: OrderStatus[] = ["NEW", "PENDING_STOCK", "CONFIRMED", "PACKING", "CANCELLED"];
+const isSpxWaybillCancelledUi = (o: Order) => {
+  if (o.spxStatus === 8) return true;
+  const text = String((o as any).spxStatusText || "").trim().toLowerCase();
+  return (
+    /^cancelled\b/.test(text) ||
+    /^canceled\b/.test(text) ||
+    text.includes("— cancelled") ||
+    text.includes("- cancelled") ||
+    text.includes("đã hủy")
+  );
+};
 const canDeleteOrder = (o: Order) =>
-  DELETABLE_STATUSES.includes(o.status) &&
-  !(o.carrierProvider === "SPX" && o.carrierTrackingCode && o.spxStatus !== 8);
+  !(o.carrierProvider === "SPX" && o.carrierTrackingCode && !isSpxWaybillCancelledUi(o)) &&
+  (DELETABLE_STATUSES.includes(o.status) ||
+    (o.status === "WAITING_SHIPPER" && isSpxWaybillCancelledUi(o)));
 
 // Badge variant trang thai (shadcn, dang NHAT) — mau ngu nghia dinh nghia
 // 1 lan duy nhat o tailwind.config (colors.status: soft = nen, fg = chu).

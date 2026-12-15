@@ -191,3 +191,37 @@ test("luu variant khong reset available xoa reserved", () => {
     [["wh2", 10, 7]]
   );
 });
+
+test("van don SPX da huy (ma 8 hoac chu Cancelled) thi huy/xoa local duoc", async () => {
+  const { spxIndicatesCancelled } = await import("../src/lib/spxOrderStatus.ts");
+  // Ca don 0130: huy tren SPX, dong bo ve chu Cancelled, ma so van 3.
+  const dup = {
+    status: "WAITING_SHIPPER",
+    carrierProvider: "SPX",
+    carrierTrackingCode: "SPXVN06327649544C",
+    spxStatus: 3,
+    spxStatusText: "Cancelled — Cancelled",
+  };
+  assert.equal(api.isSpxWaybillCancelled(dup), true);
+  assert.equal(api.hasActiveSpxWaybill(dup), false);
+  assert.equal(api.isOrderDeletable(dup), true);
+  // Ma so 8 (huy trong app) cung xoa duoc o WAITING_SHIPPER.
+  assert.equal(api.isOrderDeletable({ ...dup, spxStatus: 8, spxStatusText: "Đã hủy" }), true);
+  // Van don con song: khong xoa, ke ca trang thai NEW.
+  const live = { ...dup, spxStatusText: "Đang chờ lấy hàng" };
+  assert.equal(api.hasActiveSpxWaybill(live), true);
+  assert.equal(api.isOrderDeletable(live), false);
+  assert.equal(api.isOrderDeletable({ ...live, status: "NEW" }), false);
+  // Da giao cho DVVC thi du van don huy cung khong xoa.
+  assert.equal(api.isOrderDeletable({ ...dup, status: "SHIPPED" }), false);
+  // Don thuong chua van don van xoa duoc nhu cu.
+  assert.equal(
+    api.isOrderDeletable({ status: "NEW", carrierProvider: null, carrierTrackingCode: null }),
+    true
+  );
+  // Nhan dien huy tu hanh trinh SPX.
+  assert.equal(spxIndicatesCancelled({ canceledTime: 1797312572 }), true);
+  assert.equal(spxIndicatesCancelled({ statusText: "Cancelled — Cancelled" }), true);
+  assert.equal(spxIndicatesCancelled({ statusText: "Đang chờ lấy hàng" }), false);
+  assert.equal(spxIndicatesCancelled({}), false);
+});

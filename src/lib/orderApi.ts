@@ -782,17 +782,51 @@ export function orderStatusTransitionError(from: string, to: string): string | n
   return `Không đổi trạng thái đơn từ ${from} sang ${to} được.`;
 }
 
+/** Bang chung SPX da xac nhan huy van don: ma so 8 (duong API/huy trong
+ *  app) hoac chu trang thai portal "Cancelled" da dong bo ve (duong
+ *  cookie khong tra ma so, vd huy tren spx.vn roi dong bo). */
+export function isSpxWaybillCancelled(order: {
+  spxStatus?: number | null;
+  spxStatusText?: string | null;
+}): boolean {
+  if (order.spxStatus === 8) return true;
+  const text = String(order.spxStatusText || "").trim().toLowerCase();
+  return (
+    /^cancelled\b/.test(text) ||
+    /^canceled\b/.test(text) ||
+    text.includes("— cancelled") ||
+    text.includes("- cancelled") ||
+    text.includes("đã hủy")
+  );
+}
+
 /** Don co van don SPX dang song (chua xac nhan huy) thi khong huy/xoa local. */
 export function hasActiveSpxWaybill(order: {
   carrierProvider?: string | null;
   carrierTrackingCode?: string | null;
   spxStatus?: number | null;
+  spxStatusText?: string | null;
 }): boolean {
   return (
     order.carrierProvider === "SPX" &&
     !!(order.carrierTrackingCode || "").trim() &&
-    order.spxStatus !== 8
+    !isSpxWaybillCancelled(order)
   );
+}
+
+/** Xoa duoc: trang thai xoa duoc va khong con van don SPX song; rieng don
+ *  WAITING_SHIPPER ma van don SPX da xac nhan huy thi xoa duoc luon
+ *  (hoan kho trong DELETE nhu don chua huy). */
+export function isOrderDeletable(order: {
+  status: string;
+  carrierProvider?: string | null;
+  carrierTrackingCode?: string | null;
+  spxStatus?: number | null;
+  spxStatusText?: string | null;
+}): boolean {
+  if (hasActiveSpxWaybill(order)) return false;
+  if ((ORDER_DELETABLE_STATUSES as readonly string[]).includes(order.status)) return true;
+  return order.status === "WAITING_SHIPPER" && isSpxWaybillCancelled(order);
 }
 
 // ---------------------------------------------------------------------------

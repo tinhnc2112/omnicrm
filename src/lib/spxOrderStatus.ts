@@ -9,6 +9,7 @@ export interface SpxStatusInfo {
   pickupTime?: number;
   deliveredTime?: number;
   returnedTime?: number;
+  canceledTime?: number;
   statusText?: string;
   trackingCodeGroupName?: string;
   trackingCodeSubgroupName?: string;
@@ -22,6 +23,15 @@ export function spxIndicatesReturning(info: SpxStatusInfo): boolean {
   if (info.returnedTime) return false;
   const texts = [info.statusText, info.trackingCodeGroupName, info.trackingCodeSubgroupName, info.events?.[0]?.status, info.events?.[0]?.description].map(normalizeText);
   return texts.some((text) => /\breturning\b/.test(text) || text.includes("return to sender") || text.includes("return to seller") || text.includes("dang hoan") || text.includes("hoan hang") || text.includes("tra ve nguoi gui") || text.includes("tra hang ve") || text.includes("cho hoan"));
+}
+/** Van don SPX da huy that: co canceled_time, hoac nhom trang thai portal
+ *  la Cancelled. Duong cookie khong tra ma so trang thai nen truoc day
+ *  don 0130 (van don huy tren SPX, chu "Cancelled — Cancelled") van bi
+ *  coi la van don song va khong huy/xoa local duoc. */
+export function spxIndicatesCancelled(info: SpxStatusInfo): boolean {
+  if (info.canceledTime) return true;
+  const texts = [info.statusText, info.trackingCodeGroupName, info.trackingCodeSubgroupName].map(normalizeText);
+  return texts.some((text) => /^cancelled\b/.test(text.trim()) || /^canceled\b/.test(text.trim()) || text.includes("— cancelled") || text.includes("- cancelled") || text.includes("da huy"));
 }
 export function resolveSpxTerminalStatus(info: SpxStatusInfo, currentStatus: string): SpxTerminalStatus | null {
   if (info.returnedTime && RETURNABLE_FROM.has(currentStatus)) return "RETURNED";

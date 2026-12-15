@@ -24,6 +24,7 @@ import {
   ORDER_DELETABLE_STATUSES,
   orderStatusTransitionError,
   hasActiveSpxWaybill,
+  isOrderDeletable,
   groupInventoryItems,
   planInventoryDeduction,
   parseOrdersQuery,
@@ -1142,12 +1143,12 @@ export async function DELETE(req: NextRequest) {
       }
       if (hasActiveSpxWaybill(target)) {
         throw new OrderConflictError(
-          "Đơn còn vận đơn SPX chưa hủy nên không xóa được. Hãy hủy vận đơn SPX trước."
+          `Đơn còn vận đơn SPX ${target.carrierTrackingCode} chưa được SPX xác nhận hủy nên không xóa được. Hãy hủy vận đơn trên SPX rồi bấm Đồng bộ, hoặc hủy vận đơn trong app trước.`
         );
       }
-      if (!(ORDER_DELETABLE_STATUSES as readonly string[]).includes(target.status)) {
+      if (!isOrderDeletable(target)) {
         throw new OrderConflictError(
-          "Đơn ở trạng thái này không xóa được (chỉ xóa đơn mới/chưa giao cho đơn vị vận chuyển hoặc đã hủy)."
+          "Đơn ở trạng thái này không xóa được (chỉ xóa đơn mới/chưa giao cho đơn vị vận chuyển, đã hủy, hoặc chờ lấy hàng nhưng vận đơn SPX đã hủy)."
         );
       }
       if (!CANCELLED_OR_RETURNED.has(target.status)) {
