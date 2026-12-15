@@ -298,11 +298,14 @@ async function finalizeSpxCreate(order: any, claimValue: string, data: Record<st
 }
 
 async function failSpxCreate(order: any, claimValue: string, definite: boolean) {
-  const token = parseSpxCreateClaim(claimValue)?.token || "unknown";
+  const parsed = parseSpxCreateClaim(claimValue);
+  const token = parsed?.token || "unknown";
   await getPrisma().order.updateMany({
     where: { id: order.id, carrierStatus: claimValue, carrierTrackingCode: null },
     data: {
-      carrierStatus: definite ? null : formatSpxCreateClaim("uncertain", token, Date.now()),
+      carrierStatus: definite
+        ? null
+        : formatSpxCreateClaim("uncertain", token, parsed?.at || Date.now()),
     },
   }).catch((e: unknown) => console.error("[spx create] ghi trang thai claim loi:", e));
 }
@@ -372,6 +375,7 @@ async function reconcileSpxCreate(
       status: { in: [...ORDER_PUSHABLE_STATUSES] },
     },
     data: {
+      status: "WAITING_SHIPPER",
       carrierProvider: "SPX",
       carrierTrackingCode: match.trackingNo,
       carrierStatus: null,
@@ -569,7 +573,30 @@ async function handleSpxCookieAction(
       // keeps the UNCERTAIN claim for reconciliation. Explicit SPX
       // rejections (including 120023) and pre-create validation are
       // definite: no shipment was created.
-      await failSpxCreate(order, claim.claimValue, !isSpxUncertainOutcome(e));
+      const uncertain = isSpxUncertainOutcome(e);
+      await failSpxCreate(order, claim.claimValue, !uncertain);
+      if (uncertain) {
+        // SPX may already have created the waybill (case 0129,
+        // 15/12/2026). Reconcile against the SPX order list right
+        // away instead of leaving the order stuck for manual work:
+        // a unique phone + COD + claim-time match is adopted here.
+        try {
+          await new Promise((r) => setTimeout(r, 3000));
+          const parsed = parseSpxCreateClaim(claim.claimValue);
+          order.carrierStatus = formatSpxCreateClaim(
+            "uncertain",
+            claim.token,
+            parsed?.at || Date.now()
+          );
+          const reconciled = await reconcileSpxCreate(
+            order,
+            await fetchSpxOrdersForReconcile(parsed?.at || Date.now())
+          );
+          if (reconciled) return reconciled;
+        } catch (reconcileErr) {
+          console.error("[spx create] doi chieu sau ket qua chua ro loi:", reconcileErr);
+        }
+      }
       throw e;
     }
     const saved = await finalizeSpxCreate(order, claim.claimValue, {

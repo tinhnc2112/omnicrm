@@ -547,3 +547,22 @@ test("source contracts: fuzzy full address, find-before-save, classified UI erro
   assert.match(store, /userAction/);
   assert.match(store, /uncertain/);
 });
+
+test("uncertain SPX create reconciles immediately and on manual sync (case 0129)", () => {
+  const route = read("src/app/api/spx/route.ts");
+  // Uncertain outcome: reconcile against the SPX list in the same
+  // request instead of leaving the order stuck in NEW.
+  assert.match(route, /doi chieu sau ket qua chua ro/);
+  assert.match(route, /reconcileSpxCreate\(\s*order,\s*await fetchSpxOrdersForReconcile\(parsed\?\.at/);
+  // Uncertain claim keeps the original claim timestamp so the
+  // phone + COD match window stays anchored to the create attempt.
+  assert.match(route, /formatSpxCreateClaim\("uncertain", token, parsed\?\.at \|\| Date\.now\(\)\)/);
+  // Adopted waybill moves the order to waiting-for-pickup.
+  assert.match(route, /status: "WAITING_SHIPPER",\s*carrierProvider: "SPX",\s*carrierTrackingCode: match\.trackingNo/);
+
+  const refresh = read("src/lib/spxTrackingRefresh.ts");
+  assert.match(refresh, /reconcileUncertainSpxCreates/);
+  assert.match(refresh, /carrierStatus: \{ startsWith: "SPX_CREATE_" \}/);
+  assert.match(refresh, /findSpxListMatchResult\(list/);
+  assert.match(refresh, /adoptedUncertainCount/);
+});

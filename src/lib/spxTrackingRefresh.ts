@@ -2,9 +2,17 @@ import { randomUUID } from "crypto";
 import { getPrisma } from "@/lib/prisma";
 import {
   spxCookieTrackOrder,
+  spxCookieListRecentOrders,
   SpxCookieNotConfiguredError,
   SpxCookieSessionExpiredError,
 } from "@/lib/spxCookieClient";
+import {
+  findSpxListMatchResult,
+  parseSpxCreateClaim,
+  SPX_CREATE_CLAIM_STALE_MS,
+  ORDER_PUSHABLE_STATUSES,
+} from "@/lib/orderApi";
+import { mergeSpxMutualCheckMarker } from "@/lib/spxMutualCheck";
 import { resolveSpxOrderStatus } from "@/lib/spxOrderStatus";
 import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
 import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
@@ -36,6 +44,7 @@ export interface SpxTrackingRefreshResult {
   conversationEventsUnlinked: number;
   legacyConversationEvents: any;
   cookieExpired: boolean;
+  adoptedUncertainCount?: number;
   error: string | null;
   results: any[];
 }
@@ -59,6 +68,95 @@ async function setCfg(prisma: any, key: string, value: string) {
   });
 }
 
+
+/**
+ * Don day SPX gap ket qua chua ro (timeout/mat ket noi sau khi gui yeu
+ * cau tao) khong duoc de ket o trang thai NEW mai: moi lan Dong bo doi
+ * chieu danh sach don SPX, van don duy nhat khop SDT + COD + moc claim
+ * thi tu gan vao don. Mo ho/khong thay thi giu nguyen claim, khong tao
+ * lai de tranh trung COD. Ca 0129 (15/12/2026): SPX da co van don
+ * nhung app khong biet, anh phai len don tay tren spx.vn.
+ */
+async function reconcileUncertainSpxCreates(prisma: any): Promise<number> {
+  const pending = await prisma.order.findMany({
+    where: {
+      carrierTrackingCode: null,
+      carrierStatus: { startsWith: "SPX_CREATE_" },
+      status: { in: [...ORDER_PUSHABLE_STATUSES] as any },
+    },
+    select: {
+      id: true,
+      code: true,
+      status: true,
+      carrierStatus: true,
+      carrierNote: true,
+      customerPhone: true,
+      receiverPhone: true,
+      codAmount: true,
+    },
+    take: 20,
+  });
+  const now = Date.now();
+  const due = pending.filter((o: any) => {
+    const claim = parseSpxCreateClaim(o.carrierStatus);
+    if (!claim) return false;
+    return claim.state === "uncertain" || now - claim.at >= SPX_CREATE_CLAIM_STALE_MS;
+  });
+  if (due.length === 0) return 0;
+
+  const list: unknown[] = [];
+  for (let page = 0; page < 5; page++) {
+    const rows = await spxCookieListRecentOrders(100, page * 100);
+    list.push(...rows);
+    if (rows.length < 100) break;
+  }
+
+  let adopted = 0;
+  for (const o of due) {
+    const claim = parseSpxCreateClaim(o.carrierStatus);
+    if (!claim) continue;
+    const result = findSpxListMatchResult(list, {
+      orderCode: o.code,
+      phone: o.receiverPhone || o.customerPhone || "",
+      codAmount: Number(o.codAmount || 0),
+      claimAt: claim.at,
+    });
+    if (result.status !== "match") continue;
+    const attached = await prisma.order.findFirst({
+      where: { carrierTrackingCode: result.trackingNo, id: { not: o.id } },
+      select: { id: true },
+    });
+    if (attached) continue;
+    const row: any = (list as any[]).find(
+      (it) => String(it?.order_info?.spx_tn || it?.spx_tn || "") === result.trackingNo
+    );
+    const fee = Number(row?.order_info?.estimated_shipping_fee || 0);
+    const mutual = row?.fulfillment_info?.allow_mutual_check;
+    const updated = await prisma.order.updateMany({
+      where: {
+        id: o.id,
+        carrierTrackingCode: null,
+        carrierStatus: o.carrierStatus,
+      },
+      data: {
+        status: "WAITING_SHIPPER" as any,
+        carrierProvider: "SPX" as any,
+        carrierTrackingCode: result.trackingNo,
+        carrierStatus: null,
+        ...(fee > 0 ? { carrierFee: fee } : {}),
+        ...(mutual === 0 || mutual === 1
+          ? { carrierNote: mergeSpxMutualCheckMarker(o.carrierNote, mutual === 1) }
+          : {}),
+        spxStatus: 3,
+        spxStatusText: "Đang chờ lấy hàng",
+        syncedToCarrierAt: new Date(),
+      },
+    });
+    if (updated.count === 1) adopted += 1;
+  }
+  return adopted;
+}
+
 export async function refreshSpxTracking(options?: {
   statuses?: string[];
   includeLegacy?: boolean;
@@ -67,6 +165,20 @@ export async function refreshSpxTracking(options?: {
   const now = Date.now();
   const prisma = getPrisma();
   const statuses = options?.statuses?.filter(Boolean);
+  // Gan van don cho don day chua ro ket qua truoc khi lam moi hanh
+  // trinh, de don vua nhan van don duoc quet luon trong cung lan nay.
+  let adoptedUncertainCount = 0;
+  try {
+    adoptedUncertainCount = await reconcileUncertainSpxCreates(prisma);
+  } catch (e: any) {
+    if (
+      e instanceof SpxCookieSessionExpiredError ||
+      e instanceof SpxCookieNotConfiguredError
+    ) {
+      throw e;
+    }
+    console.error("[spx-tracking-refresh] doi chieu don chua ro loi:", e);
+  }
   const withTracking = await prisma.order.findMany({
     where: {
       carrierTrackingCode: { not: null },
@@ -329,6 +441,7 @@ export async function refreshSpxTracking(options?: {
     conversationEventsUnchanged,
     conversationEventsUnlinked,
     cookieExpired,
+    adoptedUncertainCount,
   };
   try {
     await setCfg(prisma, "spx_tracking_last_refresh_at", new Date(now).toISOString());
