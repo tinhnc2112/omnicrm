@@ -566,3 +566,54 @@ test("uncertain SPX create reconciles immediately and on manual sync (case 0129)
   assert.match(refresh, /findSpxListMatchResult\(list/);
   assert.match(refresh, /adoptedUncertainCount/);
 });
+
+test("push failures keep exact step and a durable attempt log (case 0129 root cause)", async () => {
+  const { classifySpxPushError, spxPushErrorBody } = await import(
+    "../src/lib/spxPushErrors.ts"
+  );
+  const err = Object.assign(new Error("hết thời gian chờ sau khi đã gửi"), {
+    uncertain: true,
+    code: "SPX_OUTCOME_UNKNOWN",
+    spxStep: "create",
+  });
+  const c = classifySpxPushError(err);
+  assert.equal(c.step, "create");
+  assert.match(c.message, /bước gửi yêu cầu tạo vận đơn/);
+  assert.equal(spxPushErrorBody(err).step, "create");
+
+  const {
+    appendSpxPushAttempt,
+    buildSpxPushAttempt,
+    parseSpxPushAttempts,
+    spxPushAttemptKey,
+  } = await import("../src/lib/spxPushAttemptLog.ts");
+  const attempt = buildSpxPushAttempt({
+    startedAt: Date.now() - 5000,
+    steps: { "resolve-address": 1200, "check-fee": 900, create: 2900 },
+    error: err,
+  });
+  assert.equal(attempt.result, "uncertain");
+  assert.equal(attempt.step, "create");
+  assert.equal(attempt.steps.create, 2900);
+  let log = [];
+  for (let i = 0; i < 12; i++) log = appendSpxPushAttempt(log, attempt);
+  assert.equal(log.length, 10);
+  assert.equal(parseSpxPushAttempts(JSON.stringify(log)).length, 10);
+  assert.equal(parseSpxPushAttempts("not json").length, 0);
+  assert.match(spxPushAttemptKey("order-1"), /^spx_push_attempts:/);
+
+  const cookie = read("src/lib/spxCookieClient.ts");
+  // Idempotent reads retry once; mutating calls never auto-retry.
+  assert.match(cookie, /spxWebFetchOnce/);
+  assert.match(cookie, /!opts\.mutating/);
+  // Complete phone search skips full address-book pagination.
+  assert.match(cookie, /phoneTotal <= 100 && phoneRows >= phoneTotal/);
+  // Step timings are reported out of the create flow.
+  assert.match(cookie, /onStep\?\.\(name, Date\.now\(\) - t0\)/);
+  assert.match(cookie, /e\.spxStep = name/);
+
+  const route = read("src/app/api/spx/route.ts");
+  assert.match(route, /export const maxDuration = 300/);
+  assert.match(route, /recordSpxPushAttempt/);
+  assert.match(route, /buildSpxPushAttempt\(\{ startedAt: pushStartedAt, steps: pushSteps, error: e \}\)/);
+});

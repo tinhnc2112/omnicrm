@@ -12,7 +12,17 @@ export interface ClassifiedSpxPushError {
   status: number;
   message: string;
   uncertain: boolean;
+  step?: string;
 }
+
+export const SPX_STEP_LABELS: Record<string, string> = {
+  "resolve-address": "phân giải địa chỉ/mã tuyến",
+  "check-fee": "kiểm tra phí/mã giảm (batch_check)",
+  create: "gửi yêu cầu tạo vận đơn",
+  verify: "đọc lại vận đơn để đối chiếu",
+  reconcile: "đối chiếu danh sách SPX",
+  validate: "kiểm tra dữ kiện đơn",
+};
 
 export const SPX_COD_MAX_AMOUNT = 20_000_000;
 
@@ -93,6 +103,11 @@ export function classifySpxPushError(error: unknown): ClassifiedSpxPushError {
   const code = String(e?.code || "");
   const uncertain = Boolean(e?.uncertain) || code === "SPX_OUTCOME_UNKNOWN";
   const known = knownMessage(rawMessage, retcode);
+  const step = typeof e?.spxStep === "string" ? e.spxStep : undefined;
+  const withStep = (msg: string) =>
+    step && SPX_STEP_LABELS[step] && !msg.includes(SPX_STEP_LABELS[step])
+      ? `Lỗi ở bước ${SPX_STEP_LABELS[step]}: ${msg}`
+      : msg;
 
   if (uncertain) {
     return {
@@ -103,11 +118,11 @@ export function classifySpxPushError(error: unknown): ClassifiedSpxPushError {
       userAction:
         "Chưa rõ SPX đã tạo vận đơn hay chưa. Kiểm tra danh sách đơn trên SPX và đối chiếu trong app trước khi đẩy lại để tránh trùng vận đơn/COD.",
       status: 502,
-      message:
-        known ||
+      message: withStep(known ||
         rawMessage ||
-        "Chưa rõ SPX đã xử lý yêu cầu hay chưa. Kiểm tra lại trên SPX trước khi thử lại.",
+        "Chưa rõ SPX đã xử lý yêu cầu hay chưa. Kiểm tra lại trên SPX trước khi thử lại."),
       uncertain: true,
+      step,
     };
   }
 
@@ -124,8 +139,9 @@ export function classifySpxPushError(error: unknown): ClassifiedSpxPushError {
       userAction:
         "Đăng nhập lại portal SPX và cập nhật cookie trong cấu hình app, không gửi cookie qua chat, rồi đẩy lại.",
       status: 401,
-      message: known || rawMessage || "Phiên đăng nhập SPX đã hết hạn.",
+      message: withStep(known || rawMessage || "Phiên đăng nhập SPX đã hết hạn."),
       uncertain: false,
+      step,
     };
   }
 
@@ -144,8 +160,9 @@ export function classifySpxPushError(error: unknown): ClassifiedSpxPushError {
       userAction:
         "Kiểm tra cấu hình SPX/người gửi và tài khoản ngân hàng COD trên SPX, sửa xong rồi đẩy lại.",
       status: 400,
-      message: known || rawMessage,
+      message: withStep(known || rawMessage),
       uncertain: false,
+      step,
     };
   }
 
@@ -164,8 +181,9 @@ export function classifySpxPushError(error: unknown): ClassifiedSpxPushError {
       userAction:
         "Sửa đúng dữ kiện trên đơn được nêu trong lỗi rồi đẩy lại; không tạo vận đơn thay thế khi chưa chắc tuyến.",
       status: 400,
-      message: known || rawMessage,
+      message: withStep(known || rawMessage),
       uncertain: false,
+      step,
     };
   }
 
@@ -178,8 +196,9 @@ export function classifySpxPushError(error: unknown): ClassifiedSpxPushError {
       userAction:
         "Kiểm tra dòng sản phẩm/biến thể của đơn; nếu đúng mà vẫn lỗi thì đây là lỗi app cần sửa, không sửa địa chỉ khách.",
       status: 400,
-      message: known || rawMessage,
+      message: withStep(known || rawMessage),
       uncertain: false,
+      step,
     };
   }
 
@@ -192,12 +211,12 @@ export function classifySpxPushError(error: unknown): ClassifiedSpxPushError {
       userAction:
         "SPX đã từ chối chắc chắn nên chưa có vận đơn mới. Sửa nguyên nhân SPX nêu rồi đẩy lại; nếu nguyên nhân không rõ, gửi mã đơn và mã lỗi SPX để kiểm tra app.",
       status: 502,
-      message:
-        known ||
+      message: withStep(known ||
         (rawMessage && !/^[a-z0-9 _.,:;()/-]+$/i.test(rawMessage)
           ? rawMessage
-          : `SPX từ chối yêu cầu (mã lỗi ${retcode}). Chưa tạo vận đơn mới.`),
+          : `SPX từ chối yêu cầu (mã lỗi ${retcode}). Chưa tạo vận đơn mới.`)),
       uncertain: false,
+      step,
     };
   }
 
@@ -212,10 +231,13 @@ export function classifySpxPushError(error: unknown): ClassifiedSpxPushError {
     userAction:
       "Thử lại sau ít phút. Nếu vẫn lỗi, gửi mã đơn và thời gian đẩy để kiểm tra log app/SPX; không sửa địa chỉ khách nếu địa chỉ đã đúng.",
     status: 500,
-    message: technical
-      ? "App chưa xử lý được yêu cầu SPX do lỗi kết nối/hệ thống. Chưa khẳng định đã tạo vận đơn; kiểm tra lại đơn trước khi đẩy lại."
-      : known || rawMessage || "App chưa xử lý được yêu cầu SPX. Vui lòng thử lại.",
+    message: withStep(
+      technical
+        ? "App chưa xử lý được yêu cầu SPX do lỗi kết nối/hệ thống. Chưa khẳng định đã tạo vận đơn; kiểm tra lại đơn trước khi đẩy lại."
+        : known || rawMessage || "App chưa xử lý được yêu cầu SPX. Vui lòng thử lại."
+    ),
     uncertain: false,
+    step,
   };
 }
 
@@ -230,5 +252,6 @@ export function spxPushErrorBody(error: unknown) {
     retryable: c.retryable,
     userAction: c.userAction,
     uncertain: c.uncertain,
+    ...(c.step ? { step: c.step } : {}),
   };
 }

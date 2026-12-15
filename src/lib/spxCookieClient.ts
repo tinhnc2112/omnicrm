@@ -286,7 +286,38 @@ function isLoginPage(text: string): boolean {
   );
 }
 
+// Non-mutating SPX reads (fuzzy/location/address search/voucher/check/
+// list/nonce) are idempotent: one retry on a network/timeout/5xx blip
+// instead of failing the whole push. Mutating calls never auto-retry.
 async function spxWebFetch(
+  url: string,
+  opts: {
+    method?: string;
+    body?: any;
+    cookie: string;
+    nonce?: string;
+    mutating?: boolean;
+    timeoutMs?: number;
+  }
+): Promise<any> {
+  try {
+    return await spxWebFetchOnce(url, opts);
+  } catch (e: any) {
+    const retryable =
+      !opts.mutating &&
+      !(e instanceof SpxCookieSessionExpiredError) &&
+      !(e instanceof SpxCookieNotFoundError) &&
+      !(e instanceof SpxWebError) &&
+      /không gọi được portal spx|không đọc được phản hồi spx|không phải json \(http 5/i.test(
+        String(e?.message || "")
+      );
+    if (!retryable) throw e;
+    await new Promise((r) => setTimeout(r, 800));
+    return spxWebFetchOnce(url, opts);
+  }
+}
+
+async function spxWebFetchOnce(
   url: string,
   opts: {
     method?: string;
@@ -651,19 +682,26 @@ async function spxWebFindAddressId(
   };
 
   if (last9Digits(phone9).length === 9) {
-    collect(
-      await search({
-        type,
-        query_type: 2,
-        pageno: 1,
-        count: 100,
-        contact_phone: last9Digits(phone9),
-      })
-    );
+    const byPhone = await search({
+      type,
+      query_type: 2,
+      pageno: 1,
+      count: 100,
+      contact_phone: last9Digits(phone9),
+    });
+    collect(byPhone);
     const foundByPhone =
       findExactSpxAddressId([...byId.values()], expectedMatch) ||
       (allowContained ? findContainedSpxAddressId([...byId.values()], expectedMatch) : null);
     if (foundByPhone) return foundByPhone;
+    // An exact match must share the recipient phone, so when the phone
+    // search returned its complete result set (total <= page size) the
+    // full address-book pagination below cannot find another exact row.
+    // Skipping it removes two slow calls from every push; pagination
+    // still runs when the phone result set itself is truncated.
+    const phoneTotal = Number(byPhone?.total || 0);
+    const phoneRows = Array.isArray(byPhone?.list) ? byPhone.list.length : 0;
+    if (phoneTotal <= 100 && phoneRows >= phoneTotal) return null;
   }
 
   const pageSize = 100;
@@ -1826,21 +1864,36 @@ export async function spxCookieCheckFee(
 //     header X-Nonce-Token. Trả data.list[0] = {order_sn, spx_tn, ...}.
 //     Nếu create báo lỗi mã giảm (20402) thì tạo lại 1 lần không mã.
 // ĐÃ KIỂM CHỨNG LIVE 03/12/2026 bằng body thật bắt từ portal (retcode 0).
+export type SpxCreateStep = "resolve-address" | "check-fee" | "create" | "verify";
+
 export async function spxCookieCreateOrder(
   input: SpxCreateInput,
   sender: SpxSenderInfo,
-  pickupTime?: number
+  pickupTime?: number,
+  onStep?: (step: SpxCreateStep, durationMs: number) => void
 ): Promise<SpxCookieCreateResult> {
   const cfg = getSpxCookieConfig();
   if (!cfg) throw new SpxCookieNotConfiguredError();
   const cookie = cfg.cookie;
+  const step = async <T>(name: SpxCreateStep, fn: () => Promise<T>): Promise<T> => {
+    const t0 = Date.now();
+    try {
+      const out = await fn();
+      onStep?.(name, Date.now() - t0);
+      return out;
+    } catch (e: any) {
+      onStep?.(name, Date.now() - t0);
+      if (e && typeof e === "object" && !e.spxStep) e.spxStep = name;
+      throw e;
+    }
+  };
   // 1) Phân giải địa chỉ (dạng text thô như portal dán vào form).
-  const resolved = await resolveAndBuildPayload(cookie, input, sender, pickupTime, "create");
+  const resolved = await step("resolve-address", () =>
+    resolveAndBuildPayload(cookie, input, sender, pickupTime, "create")
+  );
   // 2) Kiểm tra + lấy khối phí CÓ MÃ GIẢM (bắt buộc — thiếu là create 2002).
-  const { fee, voucher, payload } = await checkOrderWithVoucher(
-    cookie,
-    resolved.payload,
-    resolved.fallbackPayload
+  const { fee, voucher, payload } = await step("check-fee", () =>
+    checkOrderWithVoucher(cookie, resolved.payload, resolved.fallbackPayload)
   );
   const withVoucher = voucher
     ? { ...payload, voucher_code: voucher.voucherCode, account_voucher_id: voucher.accountVoucherId }
@@ -1856,6 +1909,17 @@ export async function spxCookieCreateOrder(
   }
   // 3) Tạo đơn.
   const createOnce = async (p: any) => {
+    const t0 = Date.now();
+    try {
+      return await createOnceInner(p);
+    } catch (e: any) {
+      if (e && typeof e === "object" && !e.spxStep) e.spxStep = "create";
+      throw e;
+    } finally {
+      onStep?.("create", Date.now() - t0);
+    }
+  };
+  const createOnceInner = async (p: any) => {
     const nonce = await getNonceToken(cookie);
     const data = await spxWebFetch(getSpxWebEndpoint("create"), {
       method: "POST",

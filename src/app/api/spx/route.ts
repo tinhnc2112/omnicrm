@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+
+// A push chains ~10 SPX portal calls; give the function the same
+// ceiling as the sync routes instead of the platform default.
+export const maxDuration = 300;
 import { getProductsForOrderItems, ORDER_SELECT } from "@/lib/dataStorage";
 import { getPrisma } from "@/lib/prisma";
 import { toOrder } from "@/lib/mappers";
@@ -53,6 +57,12 @@ import {
   parseSpxMutualCheckMarker,
   resolveSpxMutualCheck,
 } from "@/lib/spxMutualCheck";
+import {
+  appendSpxPushAttempt,
+  buildSpxPushAttempt,
+  parseSpxPushAttempts,
+  spxPushAttemptKey,
+} from "@/lib/spxPushAttemptLog";
 import {
   classifySpxPushError,
   spxPushErrorBody,
@@ -310,6 +320,26 @@ async function failSpxCreate(order: any, claimValue: string, definite: boolean) 
   }).catch((e: unknown) => console.error("[spx create] ghi trang thai claim loi:", e));
 }
 
+/** Durable attempt log: exact step/error survives Vercel log expiry. */
+async function recordSpxPushAttempt(
+  orderId: string,
+  attempt: ReturnType<typeof buildSpxPushAttempt>
+) {
+  try {
+    const prisma = getPrisma();
+    const key = spxPushAttemptKey(orderId);
+    const row = await prisma.appConfig.findUnique({ where: { key } });
+    const next = appendSpxPushAttempt(parseSpxPushAttempts(row?.value), attempt);
+    await prisma.appConfig.upsert({
+      where: { key },
+      create: { key, value: JSON.stringify(next) },
+      update: { value: JSON.stringify(next) },
+    });
+  } catch (e) {
+    console.error("[spx create] ghi nhat ky lan day loi:", e);
+  }
+}
+
 /** Doi chieu danh sach SPX khi claim cu/uncertain. Tra ve response neu
  *  da nhan van don tim thay / mo ho; null neu danh sach khong co van don
  *  cua don nay (duoc tao lai). */
@@ -546,6 +576,8 @@ async function handleSpxCookieAction(
     // Claim truoc khi goi SPX (moi validate xong het o tren).
     const claim = await claimSpxCreate(order);
     if (claim instanceof NextResponse) return claim;
+    const pushStartedAt = Date.now();
+    const pushSteps: Record<string, number> = {};
     let created: Awaited<ReturnType<typeof spxCookieCreateOrder>>;
     try {
       created = await spxCookieCreateOrder(
@@ -566,9 +598,16 @@ async function handleSpxCookieAction(
           allowMutualCheck: mutualCheck.value,
         },
         s,
-        pickupTime
+        pickupTime,
+        (stepName, durationMs) => {
+          pushSteps[stepName] = (pushSteps[stepName] || 0) + durationMs;
+        }
       );
     } catch (e) {
+      await recordSpxPushAttempt(
+        order.id,
+        buildSpxPushAttempt({ startedAt: pushStartedAt, steps: pushSteps, error: e })
+      );
       // Only an uncertain outcome (request sent, no definite answer)
       // keeps the UNCERTAIN claim for reconciliation. Explicit SPX
       // rejections (including 120023) and pre-create validation are
@@ -620,6 +659,14 @@ async function handleSpxCookieAction(
         `SPX đã tạo vận đơn ${created.trackingNo} nhưng chưa lưu được vào đơn, vui lòng tải lại để đối chiếu trước khi tạo lại.`
       );
     }
+    await recordSpxPushAttempt(
+      order.id,
+      buildSpxPushAttempt({
+        startedAt: pushStartedAt,
+        steps: pushSteps,
+        trackingNo: created.trackingNo,
+      })
+    );
     // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend.
     const { raw: _rawCreated, ...createdPublic } = created as any;
     return NextResponse.json({
