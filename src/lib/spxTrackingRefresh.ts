@@ -13,6 +13,7 @@ import {
   ORDER_PUSHABLE_STATUSES,
 } from "@/lib/orderApi";
 import { mergeSpxMutualCheckMarker } from "@/lib/spxMutualCheck";
+import { mergeSpxPartialDeliveryMarker } from "@/lib/spxPartialDelivery";
 import { resolveSpxOrderStatus, spxIndicatesCancelled } from "@/lib/spxOrderStatus";
 import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
 import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
@@ -195,6 +196,8 @@ export async function refreshSpxTracking(options?: {
       status: true,
       carrierProvider: true,
       carrierTrackingCode: true,
+      carrierNote: true,
+      codAmount: true,
       spxStatusText: true,
       customerId: true,
       channelId: true,
@@ -287,6 +290,21 @@ export async function refreshSpxTracking(options?: {
         if (spxIndicatesCancelled(info)) {
           updateData.spxStatus = 8;
           updateData.carrierStatus = null;
+        }
+        // Giao mot phan: COD SPX da dieu chinh khac COD goc -> ghi COD
+        // thuc thu + marker phi giao mot phan SPX tra ve.
+        if (
+          info.allowPartialDelivery &&
+          typeof info.codAmount === "number" &&
+          typeof info.originCodAmount === "number" &&
+          info.codAmount !== info.originCodAmount
+        ) {
+          updateData.codAmount = info.codAmount;
+          updateData.carrierNote = mergeSpxPartialDeliveryMarker(
+            (o as any).carrierNote,
+            true,
+            info.partialDeliveryFee
+          );
         }
         if (Object.keys(updateData).length > 0) {
           pendingUpdates.push({ id: o.id, data: updateData });

@@ -4,7 +4,7 @@
 // - Không kéo lùi RETURNED/CANCELLED; RETURNING không quay về DELIVERED
 //   chỉ vì delivered_time cũ vẫn còn.
 export type SpxTerminalStatus = "DELIVERED" | "RETURNED";
-export type SpxOrderStatus = "SHIPPED" | "DELIVERED" | "RETURNING" | "RETURNED";
+export type SpxOrderStatus = "SHIPPED" | "DELIVERED" | "RETURNING" | "PARTIAL_RETURN" | "RETURNED";
 export interface SpxStatusInfo {
   pickupTime?: number;
   deliveredTime?: number;
@@ -14,6 +14,9 @@ export interface SpxStatusInfo {
   trackingCodeGroupName?: string;
   trackingCodeSubgroupName?: string;
   events?: Array<{ status?: string; description?: string; code?: string }>;
+  allowPartialDelivery?: boolean;
+  codAmount?: number;
+  originCodAmount?: number;
 }
 const RETURNABLE_FROM = new Set(["WAITING_SHIPPER","SHIPPED","DELIVERED","PAID","RETURNING","PARTIAL_RETURN","EXCHANGING"]);
 function normalizeText(value: unknown): string {
@@ -38,7 +41,28 @@ export function resolveSpxTerminalStatus(info: SpxStatusInfo, currentStatus: str
   if (info.deliveredTime && (currentStatus === "WAITING_SHIPPER" || currentStatus === "SHIPPED")) return "DELIVERED";
   return null;
 }
+export function spxIndicatesPartialReturn(info: SpxStatusInfo): boolean {
+  const texts = [info.statusText, info.trackingCodeGroupName, info.trackingCodeSubgroupName, info.events?.[0]?.status, info.events?.[0]?.description].map(normalizeText);
+  if (texts.some((t) => t.includes("partial") || t.includes("mot phan"))) return true;
+  // Giao mot phan da xay ra: SPX luu COD da dieu chinh khac COD goc va
+  // don dang hoan/da giao mot phan (chua returned_time toan bo).
+  return Boolean(
+    info.allowPartialDelivery &&
+      typeof info.codAmount === "number" &&
+      typeof info.originCodAmount === "number" &&
+      info.codAmount !== info.originCodAmount &&
+      !info.returnedTime
+  );
+}
+
 export function resolveSpxOrderStatus(info: SpxStatusInfo, currentStatus: string): SpxOrderStatus | null {
+  if (
+    spxIndicatesPartialReturn(info) &&
+    RETURNABLE_FROM.has(currentStatus) &&
+    currentStatus !== "PARTIAL_RETURN" &&
+    !info.returnedTime
+  )
+    return "PARTIAL_RETURN";
   const terminal = resolveSpxTerminalStatus(info, currentStatus);
   if (terminal) return terminal;
   if (spxIndicatesReturning(info) && RETURNABLE_FROM.has(currentStatus) && currentStatus !== "RETURNING" && currentStatus !== "PARTIAL_RETURN") return "RETURNING";

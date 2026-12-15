@@ -474,8 +474,14 @@ export default function OrdersPage() {
   // Đồng kiểm SPX: mặc định BẬT mỗi lần mở modal đẩy đơn (khách xem
   // hàng, không cho thử); anh tắt theo lần đẩy nếu cần.
   const [spxMutualCheck, setSpxMutualCheck] = useState(true);
+  // Giao một phần SPX: mặc định TẮT mỗi lần mở modal (an toàn như hiện
+  // tại), anh bật theo lần đẩy khi muốn khách nhận một phần.
+  const [spxPartialDelivery, setSpxPartialDelivery] = useState(false);
   useEffect(() => {
-    if (isCarrierModalOpen) setSpxMutualCheck(true);
+    if (isCarrierModalOpen) {
+      setSpxMutualCheck(true);
+      setSpxPartialDelivery(false);
+    }
   }, [isCarrierModalOpen]);
   // Ket qua day don lan gan nhat: don nao day duoc, don nao bi chan + ly do.
   const [pushResult, setPushResult] = useState<{
@@ -485,6 +491,8 @@ export default function OrdersPage() {
       trackingCode?: string;
       allowMutualCheck?: boolean;
       mutualCheckFee?: number;
+      allowPartialDelivery?: boolean;
+      partialDeliveryFee?: number;
       verifyMismatch?: string;
     }>;
     blocked: Array<{
@@ -1023,7 +1031,7 @@ export default function OrdersPage() {
     const result = await bulkPushToCarrier(
       ordersBeforePush.map((o) => o.id),
       selectedCarrier,
-      { carrierNote, allowMutualCheck: spxMutualCheck }
+      { carrierNote, allowMutualCheck: spxMutualCheck, allowPartialDelivery: spxPartialDelivery }
     );
     // Hiện rõ đồng kiểm + phí SPX trả về (nếu có) ngay cả khi thành
     // công toàn bộ và app chuyển thẳng sang in nhãn.
@@ -1046,6 +1054,9 @@ export default function OrdersPage() {
           .filter(Boolean)
           .join(" ");
         showToast(
+          (spxPartialDelivery
+            ? `Đã gửi yêu cầu Giao một phần SPX cho ${created.length} đơn: khách nhận một phần, phần còn lại hoàn về. Bưu tá sẽ gọi xác nhận, anh điều chỉnh COD trong 5 phút sau cuộc gọi. `
+            : "") +
           (spxMutualCheck
             ? `Đã gửi yêu cầu Đồng kiểm SPX cho ${created.length} đơn: khách được xem hàng, không cho thử.${feeText}`
             : `Đã gửi yêu cầu tắt Đồng kiểm SPX cho ${created.length} đơn: khách không xem hàng trước khi nhận.`) +
@@ -3171,6 +3182,47 @@ export default function OrdersPage() {
                 </p>
               </div>
 
+              {/* Giao một phần SPX: mặc định tắt. Chỉ đơn nhiều sản phẩm;
+                  khách nhận một phần, phần còn lại hoàn về, COD điều
+                  chỉnh theo phần khách nhận. */}
+              <div className="p-3 bg-muted border border-border rounded-lg space-y-2">
+                <p className="font-medium text-foreground">
+                  Giao một phần SPX{selectedCarrier !== "SPX" ? " (chỉ áp dụng cho SPX)" : ""}
+                </p>
+                <label className="flex items-start space-x-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="spxPartialDelivery"
+                    checked={!spxPartialDelivery}
+                    onChange={() => setSpxPartialDelivery(false)}
+                    disabled={selectedCarrier !== "SPX"}
+                    className="mt-0.5 text-muted-foreground"
+                  />
+                  <span>
+                    Không cho giao một phần{" "}
+                    <span className="text-muted-foreground">(mặc định)</span>
+                  </span>
+                </label>
+                <label className="flex items-start space-x-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="spxPartialDelivery"
+                    checked={spxPartialDelivery}
+                    onChange={() => setSpxPartialDelivery(true)}
+                    disabled={selectedCarrier !== "SPX"}
+                    className="mt-0.5 text-muted-foreground"
+                  />
+                  <span>Cho giao một phần — khách nhận một phần, phần còn lại hoàn về</span>
+                </label>
+                <p className="text-muted-foreground">
+                  Chỉ áp dụng đơn có nhiều sản phẩm. Khách kiểm đếm, chọn
+                  phần muốn nhận, không mở seal/dùng thử. Bưu tá gọi anh
+                  xác nhận phần khách nhận, anh điều chỉnh COD trong vòng
+                  5 phút sau cuộc gọi. Phí giao một phần (nếu SPX tính) lấy
+                  đúng số SPX trả về.
+                </p>
+              </div>
+
               {/* Kiem tra du thong tin: chi don du SDT + dia chi + san pham moi day duoc.
                   Chi hien don thieu thong tin; don du dieu kien chi hien so luong. */}
               <div className="space-y-1.5">
@@ -3244,6 +3296,9 @@ export default function OrdersPage() {
                         : ""}
                       {p.verifyMismatch ? ` · ${p.verifyMismatch}` : ""}
                       .
+                      {typeof p.allowPartialDelivery === "boolean"
+                        ? ` Giao một phần SPX ${p.allowPartialDelivery ? "đã gửi yêu cầu BẬT — khách nhận một phần, phần còn lại hoàn về" : "TẮT"}${typeof p.partialDeliveryFee === "number" ? ` · phí giao một phần SPX trả về ${p.partialDeliveryFee.toLocaleString("vi-VN")}đ` : ""}.`
+                        : ""}
                     </p>
                   ))}
               {pushResult.blocked.length > 0 ? (

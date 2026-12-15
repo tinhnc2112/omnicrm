@@ -344,6 +344,9 @@ export interface Order {
   // undefined = đơn cũ chưa ghi lựa chọn.
   spxMutualCheck?: boolean;
   spxMutualCheckFee?: number;
+  // Giao một phần SPX đã gửi khi tạo vận đơn (marker trong carrierNote).
+  spxPartialDelivery?: boolean;
+  spxPartialDeliveryFee?: number;
   spxPickupTime?: number;
   reconciled?: boolean;
   reconciledAt?: string;

@@ -15,6 +15,7 @@ import {
 import { baseProductName } from "./utils";
 import { sanitizeInternalNote } from "./orderPayment";
 import { parseSpxMutualCheckMarker } from "./spxMutualCheck";
+import { parseSpxPartialDeliveryMarker } from "./spxPartialDelivery";
 import {
   attachmentPlaceholder,
   normalizeMessageAttachments,
@@ -421,6 +422,8 @@ export function toOrder(row: any): Order {
     spxStatusText: row.spxStatusText || undefined,
     spxMutualCheck: mutualCheck?.allowMutualCheck,
     spxMutualCheckFee: mutualCheck?.mutualCheckFee,
+    spxPartialDelivery: parseSpxPartialDeliveryMarker(row.carrierNote)?.allowPartialDelivery,
+    spxPartialDeliveryFee: parseSpxPartialDeliveryMarker(row.carrierNote)?.partialDeliveryFee,
     reconciled: !!row.reconciled,
     reconciledAt: iso(row.reconciledAt),
     tags: Array.isArray(row.tags) ? row.tags : [],

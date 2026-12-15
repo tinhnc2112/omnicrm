@@ -33,6 +33,7 @@ import {
 import { nextOrderCodeTx } from "@/lib/orderCode";
 import { normalizeVietnamesePhone, parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 import { preserveSpxMutualCheckMarker } from "@/lib/spxMutualCheck";
+import { preserveSpxPartialDeliveryMarker } from "@/lib/spxPartialDelivery";
 import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
 
 // Danh sach truong hop le duoc phep sua qua PATCH (Chong Mass Assignment).
@@ -927,7 +928,10 @@ export async function PATCH(req: NextRequest) {
           // Ghi đè ghi chú ĐVVC (vd bước PATCH sau khi tạo vận đơn) không
           // được xóa marker đồng kiểm SPX đã ghi trên đơn.
           data.carrierNote =
-            preserveSpxMutualCheckMarker(o.carrierNote, patch.carrierNote) || null;
+            preserveSpxPartialDeliveryMarker(
+              o.carrierNote,
+              preserveSpxMutualCheckMarker(o.carrierNote, patch.carrierNote)
+            ) || null;
         }
         const address = addressByOrderId.get(o.id);
         if (address) {

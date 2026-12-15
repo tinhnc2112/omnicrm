@@ -99,6 +99,7 @@
 
 import { SPX_ORDER_STATUS_TEXT } from "./spxClient";
 import { extractSpxMutualCheckFee } from "./spxMutualCheck";
+import { extractSpxPartialDeliveryFee } from "./spxPartialDelivery";
 import type { SpxCreateInput } from "./spxClient";
 import type { SpxSenderInfo } from "./spxConfig";
 import {
@@ -226,6 +227,11 @@ const SPX_WEB_DEFAULT_PATHS: Record<string, string> = {
   voucherCheck: "/shipment/promotion/logistic/voucher/check_voucher",
   track: "/shipment/order/logistic/order/get_order_info",
   cancel: "/shipment/order/logistic/order/batch_cancel_order",
+  // Sửa vận đơn đã tạo trên portal (15/12/2026 đã dùng để bật đồng kiểm
+  // hàng loạt: SPX trả danh sách trường thay đổi + can_update=false cho
+  // đơn không sửa được). Giao một phần chỉ sửa được trước khi bưu tá
+  // lấy hàng theo điều khoản SPX.
+  update: "/shipment/order/logistic/order/update_order",
   list: "/shipment/order/logistic/order/list_all_order",
   nonce: "/shipment/order/common/get_nonce_token",
   // Phan giai dia chi (portal dung khi dan dia chi vao form tao don):
@@ -256,7 +262,7 @@ export function isSpxCookieConfigured(): boolean {
   return !!getSpxCookieConfig();
 }
 
-function getSpxWebEndpoint(kind: "create" | "check" | "track" | "cancel" | "list" | "nonce" | "fuzzySearch" | "locationId" | "addressCreate" | "addressSearch" | "voucherList" | "voucherCheck"): string {
+function getSpxWebEndpoint(kind: "create" | "check" | "track" | "cancel" | "update" | "list" | "nonce" | "fuzzySearch" | "locationId" | "addressCreate" | "addressSearch" | "voucherList" | "voucherCheck"): string {
   const key = `SPX_WEB_${kind.toUpperCase()}_PATH`;
   const path = (process.env[key] || "").trim() || SPX_WEB_DEFAULT_PATHS[kind];
   const p = path.startsWith("/") ? path : `/${path}`;
@@ -1364,7 +1370,8 @@ export function buildWebCreatePayload(
       insurance_collection: 1,
       is_pickup_weight: 1,
       payment_role: 1,
-      allow_partial_delivery: 0,
+      // Giao một phần: mặc định TẮT, chỉ bật khi anh chọn rõ.
+      allow_partial_delivery: input.allowPartialDelivery === true ? 1 : 0,
       allow_exchange: 0,
       rider_call_before_partial_delivery: 1,
       // Đồng kiểm: mặc định BẬT (khách xem hàng, không thử); chỉ tắt khi
@@ -1429,6 +1436,8 @@ export interface SpxCookieCreateResult {
   // batch_check (undefined khi SPX không trả trường phí — không bịa).
   allowMutualCheck: boolean;
   mutualCheckFee?: number;
+  allowPartialDelivery: boolean;
+  partialDeliveryFee?: number;
   verifyMismatch?: string;
   raw: any;
 }
@@ -1439,6 +1448,8 @@ export interface SpxCookieFeeResult {
   voucherDiscount?: number;
   allowMutualCheck: boolean;
   mutualCheckFee?: number;
+  allowPartialDelivery: boolean;
+  partialDeliveryFee?: number;
 }
 
 // Phân giải địa chỉ + dựng payload tạo đơn (dùng chung cho tạo đơn và
@@ -1846,6 +1857,8 @@ export async function spxCookieCheckFee(
       : 0,
     allowMutualCheck: input.allowMutualCheck !== false,
     mutualCheckFee: extractSpxMutualCheckFee(fee),
+    allowPartialDelivery: input.allowPartialDelivery === true,
+    partialDeliveryFee: extractSpxPartialDeliveryFee(fee),
   };
 }
 
@@ -2025,6 +2038,11 @@ export async function spxCookieCreateOrder(
     if (readMutual !== undefined && Number(readMutual) !== expectedMutual) {
       warnings.push("trạng thái Đồng kiểm SPX lưu khác lựa chọn trên đơn");
     }
+    const readPartial = pick("allow_partial_delivery");
+    const expectedPartial = input.allowPartialDelivery === true ? 1 : 0;
+    if (readPartial !== undefined && Number(readPartial) !== expectedPartial) {
+      warnings.push("trạng thái Giao một phần SPX lưu khác lựa chọn trên đơn");
+    }
     const readState = pick("deliver_state");
     const readCity = pick("deliver_city");
     if (
@@ -2056,6 +2074,10 @@ export async function spxCookieCreateOrder(
     allowMutualCheck: input.allowMutualCheck !== false,
     mutualCheckFee:
       extractSpxMutualCheckFee(finalFee) ?? extractSpxMutualCheckFee(created),
+    allowPartialDelivery: input.allowPartialDelivery === true,
+    partialDeliveryFee:
+      extractSpxPartialDeliveryFee(finalFee) ??
+      extractSpxPartialDeliveryFee(created),
     verifyMismatch,
     raw: created,
   };
@@ -2094,6 +2116,15 @@ export interface SpxCookieTrackResult {
   canceledTime?: number;
   returnedTime?: number;
   reasonCode?: number;
+  // Giao một phần + COD SPX đang lưu (get_order_info fulfillment_info:
+  // allow_partial_delivery, cod_amount, origin_cod_amount; order_info:
+  // estimated_/actual_partial_delivery_service_fee) — kiểm chứng live
+  // 15/12/2026. codAmount khác originCodAmount nghĩa là shop/SPX đã
+  // điều chỉnh COD sau khi khách nhận một phần.
+  allowPartialDelivery?: boolean;
+  codAmount?: number;
+  originCodAmount?: number;
+  partialDeliveryFee?: number;
   events?: SpxCookieTrackEvent[];
   raw: any;
 }
@@ -2127,6 +2158,19 @@ function mapSpxTrackData(data: any): SpxCookieTrackResult {
     canceledTime: ti.canceled_time || undefined,
     returnedTime: ti.returned_time || undefined,
     reasonCode: typeof ti.reason_code === "number" ? ti.reason_code : undefined,
+    allowPartialDelivery:
+      info.fulfillment_info?.allow_partial_delivery === undefined
+        ? undefined
+        : Number(info.fulfillment_info.allow_partial_delivery) === 1,
+    codAmount:
+      info.fulfillment_info?.cod_amount === undefined
+        ? undefined
+        : Number(info.fulfillment_info.cod_amount),
+    originCodAmount:
+      info.fulfillment_info?.origin_cod_amount === undefined
+        ? undefined
+        : Number(info.fulfillment_info.origin_cod_amount),
+    partialDeliveryFee: extractSpxPartialDeliveryFee(oi),
     events: records.map((e: any) => ({
       time: e.actual_time ? new Date(e.actual_time * 1000).toISOString() : undefined,
       timeUnix: e.actual_time || undefined,
@@ -2359,4 +2403,87 @@ export async function spxCookieCheckSession(): Promise<{ ok: boolean; detail: st
     if (e instanceof SpxCookieSessionExpiredError) return { ok: false, detail: e.message };
     return { ok: false, detail: `Không kiểm tra được phiên: ${e.message || e}` };
   }
+}
+
+
+/**
+ * Bật/tắt Giao một phần cho vận đơn ĐÃ tạo qua portal.
+ * Điều khoản SPX: chỉ sửa được khi đơn chưa phân công bưu tá lấy hàng;
+ * đã bàn giao SPX (có pickup_time) thì không đổi được nữa — báo rõ thay
+ * vì gửi sửa bừa. Gửi payload đầy đủ lấy từ get_order_info, chỉ đổi
+ * allow_partial_delivery (+ giờ lấy hàng tương lai như portal bắt buộc
+ * khi sửa), rồi ĐỌC LẠI để xác nhận SPX đã lưu đúng; không khớp thì
+ * báo lỗi, không báo thành công giả.
+ */
+export async function spxCookieUpdatePartialDelivery(
+  trackingNo: string,
+  allowPartialDelivery: boolean
+): Promise<{ allowPartialDelivery: boolean; partialDeliveryFee?: number }> {
+  const cfg = getSpxCookieConfig();
+  if (!cfg) throw new SpxCookieNotConfiguredError();
+  const before = await spxCookieTrackOrder(trackingNo, { verifyNotFound: true });
+  if (before.allowPartialDelivery === allowPartialDelivery) {
+    return { allowPartialDelivery, partialDeliveryFee: before.partialDeliveryFee };
+  }
+  if (before.pickupTime || before.deliveredTime || before.returnedTime || before.canceledTime) {
+    throw new Error(
+      "SPX không cho đổi Giao một phần nữa: đơn đã bàn giao cho SPX (điều khoản SPX chỉ cho sửa trước khi bưu tá lấy hàng). Muốn khách nhận một phần, anh liên hệ SPX/bưu tá hoặc hủy vận đơn rồi tạo lại có chọn Giao một phần."
+    );
+  }
+  const raw = before.raw || {};
+  const orderSn = before.orderSn || raw.order_info?.order_sn;
+  if (!orderSn) throw new Error("Không tìm thấy order_sn của vận đơn nên chưa sửa được trên SPX.");
+  const tomorrow = Math.floor(Date.now() / 1000) + 24 * 3600;
+  const fulfillment = {
+    ...(raw.fulfillment_info || {}),
+    allow_partial_delivery: allowPartialDelivery ? 1 : 0,
+    rider_call_before_partial_delivery: 1,
+    pickup_time: tomorrow,
+  };
+  const orderBody: any = {
+    order_sn: orderSn,
+    spx_tn: trackingNo,
+    base_info: raw.base_info || { order_type: 1, product_id: SPX_WEB_PRODUCT_ID, create_method: 1 },
+    sender_info: raw.sender_info || {},
+    fulfillment_info: fulfillment,
+    deliver_info: raw.deliver_info || {},
+    parcel_info: raw.parcel_info || {},
+    vas_info: raw.vas_info || {},
+    pickup_date_id: new Date(tomorrow * 1000).toISOString().slice(0, 10),
+  };
+  const nonce = await getNonceToken(cfg.cookie).catch(() => undefined);
+  // Thử dạng body đầy đủ; chỉ khi SPX trả lỗi parse chắc chắn (2002,
+  // chưa thay đổi gì) mới thử dạng list như batch_create/batch_cancel.
+  const bodies = [orderBody, { list: [orderBody] }];
+  let lastError: any = null;
+  for (const body of bodies) {
+    try {
+      const data = await spxWebFetch(getSpxWebEndpoint("update"), {
+        method: "POST",
+        body,
+        cookie: cfg.cookie,
+        nonce,
+        mutating: true,
+      });
+      if (data?.can_update === false) {
+        throw new Error(
+          "SPX báo đơn này không sửa được nữa (can_update=false). Giao một phần chỉ đổi được trước khi bưu tá lấy hàng."
+        );
+      }
+      const after = await spxCookieTrackOrder(trackingNo);
+      if (after.allowPartialDelivery === allowPartialDelivery) {
+        return {
+          allowPartialDelivery,
+          partialDeliveryFee: after.partialDeliveryFee,
+        };
+      }
+      throw new Error(
+        "SPX chưa lưu thay đổi Giao một phần khi đọc lại vận đơn. Kiểm tra trực tiếp trên spx.vn trước khi thử lại."
+      );
+    } catch (e: any) {
+      lastError = e;
+      if (e?.retcode !== 2002) throw e;
+    }
+  }
+  throw lastError || new Error("SPX từ chối sửa Giao một phần cho vận đơn này.");
 }

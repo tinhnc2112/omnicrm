@@ -382,7 +382,7 @@ interface CrmStore {
   bulkPushToCarrier: (
     orderIds: string[],
     carrier: CarrierProvider,
-    opts?: { carrierNote?: string; allowMutualCheck?: boolean }
+    opts?: { carrierNote?: string; allowMutualCheck?: boolean; allowPartialDelivery?: boolean }
   ) => Promise<{
     pushed: Array<{
       orderId: string;
@@ -391,6 +391,8 @@ interface CrmStore {
       // Chỉ có ở đơn vừa tạo vận đơn SPX trong lần đẩy này.
       allowMutualCheck?: boolean;
       mutualCheckFee?: number;
+      allowPartialDelivery?: boolean;
+      partialDeliveryFee?: number;
       verifyMismatch?: string;
     }>;
     blocked: Array<{
@@ -3364,12 +3366,20 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       trackingCode?: string;
       allowMutualCheck?: boolean;
       mutualCheckFee?: number;
+      allowPartialDelivery?: boolean;
+      partialDeliveryFee?: number;
       verifyMismatch?: string;
     }> = [];
     const trackingByOrderId = new Map<string, string>();
     const mutualCheckByOrderId = new Map<
       string,
-      { allowMutualCheck: boolean; mutualCheckFee?: number; verifyMismatch?: string }
+      {
+        allowMutualCheck: boolean;
+        mutualCheckFee?: number;
+        allowPartialDelivery?: boolean;
+        partialDeliveryFee?: number;
+        verifyMismatch?: string;
+      }
     >();
     let serverBlocked: Array<any> = blocked;
     // SPX: phai tao van don THAT truoc khi danh dau da day. Chi SPX co API
@@ -3400,6 +3410,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               orderId: id,
               // Đồng kiểm SPX: mặc định BẬT, chỉ tắt khi modal chọn tắt rõ.
               allowMutualCheck: opts?.allowMutualCheck !== false,
+              allowPartialDelivery: opts?.allowPartialDelivery === true,
             }),
           });
           const j = await res.json().catch(() => null);
@@ -3413,6 +3424,13 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                   : opts?.allowMutualCheck !== false,
               ...(typeof j.data?.mutualCheckFee === "number"
                 ? { mutualCheckFee: j.data.mutualCheckFee }
+                : {}),
+              allowPartialDelivery:
+                typeof j.data?.allowPartialDelivery === "boolean"
+                  ? j.data.allowPartialDelivery
+                  : opts?.allowPartialDelivery === true,
+              ...(typeof j.data?.partialDeliveryFee === "number"
+                ? { partialDeliveryFee: j.data.partialDeliveryFee }
                 : {}),
               ...(j.data?.verifyMismatch
                 ? { verifyMismatch: String(j.data.verifyMismatch) }
@@ -3430,6 +3448,8 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                   j.data.trackingLink || findOrder(id)?.spxTrackingLink || "",
                 spxMutualCheck: mutualCheckByOrderId.get(id)?.allowMutualCheck,
                 spxMutualCheckFee: mutualCheckByOrderId.get(id)?.mutualCheckFee,
+                spxPartialDelivery: mutualCheckByOrderId.get(id)?.allowPartialDelivery,
+                spxPartialDeliveryFee: mutualCheckByOrderId.get(id)?.partialDeliveryFee,
               })
             );
           } else {

@@ -275,6 +275,9 @@ export interface SpxCreateInput {
   // khách xem ngoại quan/số lượng, không mở seal, không thử hàng.
   // Chỉ tắt khi truyền rõ false. allow_try_on luôn 0 (gia vị có seal).
   allowMutualCheck?: boolean;
+  // Giao một phần SPX (allow_partial_delivery): mặc định TẮT, chỉ bật
+  // khi anh chọn rõ. Khách nhận một phần, phần còn lại hoàn về shop.
+  allowPartialDelivery?: boolean;
 }
 
 // Chuan hoa cap dia chi cho API SPX: dia chi cu 3 cap giu
@@ -446,7 +449,8 @@ export function buildSpxOrderPayload(
       pickup_time: pickupTime ?? nextPickupTimestamp(),
       allow_mutual_check: input.allowMutualCheck === false ? 0 : 1,
       allow_try_on: 0,
-      allow_partial_delivery: 0,
+      allow_partial_delivery: input.allowPartialDelivery === true ? 1 : 0,
+      rider_call_before_partial_delivery: 1,
     },
     deliver_info: {
       deliver_state: deliverAddress.state,
@@ -703,7 +707,7 @@ export interface SpxUpdateV2Input {
   codCollection: number;
   codAmount: number;
   pickupTime: number;
-  allowPartialDelivery?: number;
+  allowPartialDelivery?: boolean;
   // Đồng kiểm của vận đơn ĐÃ tạo: route truyền lựa chọn đã ghi trên đơn
   // (đơn cũ chưa ghi thì giữ 0 như lúc tạo, không tự bật khi sửa COD).
   allowMutualCheck?: boolean;
@@ -760,7 +764,8 @@ export function buildSpxUpdateV2Payload(input: SpxUpdateV2Input) {
     pickup_time: input.pickupTime,
     allow_mutual_check: input.allowMutualCheck === true ? 1 : 0,
     allow_try_on: 0,
-    allow_partial_delivery: input.allowPartialDelivery || 0,
+    allow_partial_delivery: input.allowPartialDelivery === true ? 1 : 0,
+    rider_call_before_partial_delivery: 1,
   };
   return order;
 }
