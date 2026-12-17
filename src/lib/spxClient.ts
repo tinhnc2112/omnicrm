@@ -398,6 +398,11 @@ export function nextPickupTimestamp(): number {
   return Math.floor(d.getTime() / 1000);
 }
 
+export function uniqueSpxOfficialOrderId(orderCode: string): string {
+  const base = String(orderCode || "order").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 16) || "order";
+  return `${base}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.slice(0, 32);
+}
+
 export function buildSpxOrderPayload(
   input: SpxCreateInput,
   config: SpxCarrierConfig,
@@ -429,7 +434,7 @@ export function buildSpxOrderPayload(
   ]);
   const useCod = Number(input.codAmount || 0) > 0;
   const payload: any = {
-    order_id: input.orderCode.slice(0, 32),
+    order_id: uniqueSpxOfficialOrderId(input.orderCode),
     base_info: { service_type: 1 },
     sender_info: {
       sender_state: senderAddress.state,
