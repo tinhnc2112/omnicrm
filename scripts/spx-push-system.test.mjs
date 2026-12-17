@@ -356,6 +356,8 @@ test("official payload validates route/items and always sends COD/item_list", ()
     isCod: true,
   };
   const payload = buildSpxOrderPayload(input, config);
+  assert.match(payload.order_id, /^0127-/);
+  assert.notEqual(payload.order_id, buildSpxOrderPayload(input, config).order_id);
   assert.equal(payload.fulfillment_info.cod_collection, 0);
   assert.equal(payload.fulfillment_info.cod_amount, 0);
   assert.equal(payload.parcel_info.item_list.length, 2);
