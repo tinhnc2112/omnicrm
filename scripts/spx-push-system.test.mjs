@@ -61,6 +61,7 @@ const {
   isVoucherError,
   isSpxLegacyAddressFallbackError,
   parseSpxCreateResponse,
+  uniqueSpxCustomerReference,
 } = await import("../src/lib/spxCookieClient.ts");
 const {
   buildSpxOrderPayload,
@@ -326,7 +327,7 @@ test("cookie payload keeps original detail, partial COD, quantity and mutual che
     sender
   );
   assert.equal(payload.deliver_info.deliver_detail_address, original);
-  assert.equal(payload.parcel_info.customer_tracking_no, "0127");
+  assert.equal(payload.parcel_info.customer_tracking_no, "");
   assert.equal(payload.parcel_info.parcel_item_quantity, 3);
   assert.equal(payload.fulfillment_info.cod_collection, 1);
   assert.equal(payload.fulfillment_info.cod_amount, 40000);
@@ -452,6 +453,14 @@ test("error classifier separates data/config/SPX/app/uncertain and scrubs phone"
   assert.equal(uncertain.category, "UNCERTAIN");
   assert.equal(uncertain.retryable, false);
   assert.doesNotMatch(scrubSpxPushMessage("gọi 0900 000 001"), /0900/);
+  const dupRef = classifySpxPushError(
+    Object.assign(
+      new Error("The customer reference no. has been used already, please input the new one and submit the order again"),
+      { retcode: 2635 }
+    )
+  );
+  assert.equal(dupRef.category, "SPX");
+  assert.match(dupRef.message, /2635/);
   assert.match(validateSpxCodAmount(200000, 100000), /lớn hơn tổng đơn/);
   assert.match(validateSpxCodAmount(20000001, 30000000), /vượt giới hạn/);
 });
@@ -468,6 +477,16 @@ test("reconcile distinguishes none, match and ambiguous", () => {
     deliver_info: { deliver_phone: "84900000001" },
     fulfillment_info: { cod_amount: 100000 },
   });
+  const refA = uniqueSpxCustomerReference("0132");
+  const refB = uniqueSpxCustomerReference("0132");
+  assert.match(refA, /^0132-/);
+  assert.notEqual(refA, refB);
+  const byRef = row("SPXREF");
+  byRef.parcel_info = { customer_tracking_no: refA };
+  assert.equal(
+    findSpxListMatchResult([byRef], { ...target, orderCode: "0132" }).status,
+    "match"
+  );
   assert.equal(findSpxListMatchResult([], target).status, "none");
   assert.equal(findSpxListMatchResult([row("SPX1")], target).status, "match");
   assert.equal(
