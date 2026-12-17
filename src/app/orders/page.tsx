@@ -370,6 +370,15 @@ const CARRIER_SHORT_LABEL: Record<string, string> = {
   VIETTEL_POST: "Viettel",
   JT_EXPRESS: "J&T",
 };
+// Nhãn ĐVVC (cột VC, thẻ mobile, cột Hành trình, hóa đơn) chỉ hiện khi
+// đơn THẬT SỰ có mã vận đơn. carrierProvider được ghi ngay khi bấm đẩy
+// (kể cả đẩy lỗi/chưa rõ kết quả, đơn 0132 17/12/2026) nên chỉ dựa vào
+// carrierProvider sẽ hiện SPX gây hiểu nhầm là đã đẩy thành công.
+const hasCarrierWaybill = (o: {
+  carrierProvider?: string | null;
+  carrierTrackingCode?: string | null;
+}): boolean =>
+  Boolean(o.carrierProvider) && Boolean((o.carrierTrackingCode || "").trim());
 
 const TIME_RANGE_OPTIONS: { key: TimeRangeFilter; label: string }[] = [
   { key: "TODAY", label: "Hôm nay" },
@@ -1536,7 +1545,7 @@ export default function OrdersPage() {
         "Địa chỉ giao hàng": o.customerAddress || o.fullAddress || "",
         "Sản phẩm": o.items?.map((it) => `${it.productName} x ${it.quantity}`).join(", ") || "Chưa có",
         "Tiền thu hộ (COD)": o.codAmount ?? o.totalAmount ?? 0,
-        "ĐVVC": o.carrierProvider || "",
+        "ĐVVC": hasCarrierWaybill(o) ? o.carrierProvider || "" : "",
         "Mã vận đơn": o.carrierTrackingCode || "",
         "Trạng thái": o.status === "NEW" ? "Mới" : o.status === "SHIPPED" ? "Đã gửi hàng" : o.status,
       };
@@ -1735,7 +1744,8 @@ export default function OrdersPage() {
     return `Nhiều sản phẩm (${items.length})`;
   };
   // Don vi van chuyen tren the: ten hang, hoac "Chua co DVVC" khi don trong.
-  const carrierLabelFor = (o: Order): string => o.carrierProvider || "Chưa có ĐVVC";
+  const carrierLabelFor = (o: Order): string =>
+    hasCarrierWaybill(o) ? o.carrierProvider || "Chưa có ĐVVC" : "Chưa có ĐVVC";
   // Cac muc trong menu doi trang thai (dung chung cho pill trang thai tren the
   // va nut "Trang thai" duoi the): doi trang thai, huy, xoa, in nhan SPX,
   // in hoa don, tao trung lap. Khong doi logic nao.
@@ -2431,7 +2441,7 @@ export default function OrdersPage() {
                 const firstItem = orderItems[0];
                 const journeyStep = JOURNEY_STEP[o.status] ?? 0;
                 const journeyTracking = (o.carrierTrackingCode || "").trim();
-                const journeyLine1 = journeyTracking || o.carrierProvider || "";
+                const journeyLine1 = journeyTracking || "";
                 const journeyStageLabel =
                   journeyStep > 0 ? JOURNEY_STAGES[journeyStep - 1] : "Đã hủy";
                 // Mốc SPX mới nhất (đã tra cứu): mô tả + giờ; tooltip liệt kê đủ các mốc.
@@ -2516,7 +2526,7 @@ export default function OrdersPage() {
                     {/* VC: chi chu ma hang ngan + dau tick (khong logo).
                         Ghi chu DVVC gop vao tooltip. */}
                     <TableCell className="px-1 py-0">
-                      {o.carrierProvider ? (
+                      {hasCarrierWaybill(o) ? (
                         <span
                           className="inline-flex items-center gap-1 whitespace-nowrap select-none rounded-md bg-muted px-1.5 py-0.5"
                           title={
@@ -2526,7 +2536,7 @@ export default function OrdersPage() {
                           }
                         >
                           <span className="font-medium text-foreground">
-                            {CARRIER_SHORT_LABEL[o.carrierProvider] || o.carrierProvider}
+                            {CARRIER_SHORT_LABEL[o.carrierProvider || ""] || o.carrierProvider}
                           </span>
                           <span className="font-medium text-muted-foreground">✓</span>
                         </span>
@@ -4328,7 +4338,7 @@ export default function OrdersPage() {
                 <div>
                   Thanh toán: {o.paymentMethod === "BANK_TRANSFER" ? "Chuyển khoản" : "COD (tiền mặt)"}
                 </div>
-                {o.carrierProvider && (
+                {hasCarrierWaybill(o) && (
                   <div>
                     Vận chuyển: {o.carrierProvider}
                     {o.carrierTrackingCode ? ` - ${o.carrierTrackingCode}` : ""}

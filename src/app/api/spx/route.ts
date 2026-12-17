@@ -648,7 +648,13 @@ async function handleSpxCookieAction(
     } catch (e) {
       await recordSpxPushAttempt(
         order.id,
-        buildSpxPushAttempt({ startedAt: pushStartedAt, steps: pushSteps, error: e })
+        buildSpxPushAttempt({
+          startedAt: pushStartedAt,
+          steps: pushSteps,
+          error: e,
+          allowPartialDelivery: partialDelivery.value,
+          allowMutualCheck: mutualCheck.value,
+        })
       );
       // Only an uncertain outcome (request sent, no definite answer)
       // keeps the UNCERTAIN claim for reconciliation. Explicit SPX
@@ -711,6 +717,8 @@ async function handleSpxCookieAction(
         startedAt: pushStartedAt,
         steps: pushSteps,
         trackingNo: created.trackingNo,
+        allowPartialDelivery: partialDelivery.value,
+        allowMutualCheck: mutualCheck.value,
       })
     );
     // L8 (dot Vercel 04/12): khong tra `raw` portal ve frontend.

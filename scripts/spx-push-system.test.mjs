@@ -616,7 +616,7 @@ test("push failures keep exact step and a durable attempt log (case 0129 root ca
   const route = read("src/app/api/spx/route.ts");
   assert.match(route, /export const maxDuration = 300/);
   assert.match(route, /recordSpxPushAttempt/);
-  assert.match(route, /buildSpxPushAttempt\(\{ startedAt: pushStartedAt, steps: pushSteps, error: e \}\)/);
+  assert.match(route, /buildSpxPushAttempt\(\{\s*startedAt: pushStartedAt,\s*steps: pushSteps,\s*error: e,/);
 });
 
 test("create response fail_list is a definite rejection, not uncertain (0132)", () => {
@@ -659,4 +659,62 @@ test("create response fail_list is a definite rejection, not uncertain (0132)", 
   const cookie = read("src/lib/spxCookieClient.ts");
   assert.match(cookie, /parseSpxCreateResponse\(data\)/);
   assert.match(cookie, /data\.fail_list\[0\]/);
+});
+
+test("create response abnormal_list is a definite rejection with SPX reason (0132 partial retry)", () => {
+  // 17/12/2026 retry with partial delivery ticked: envelope retcode 0,
+  // data = {abnormal_list, ctime, merchant_type_name, account_id}, no
+  // tracking number, SPX list held no waybill for the customer. This
+  // must not be "uncertain": SPX created nothing, claim is released,
+  // and the journal keeps SPX's exact abnormal reason.
+  const abnormal = parseSpxCreateResponse({
+    abnormal_list: [{ retcode: 12345, abnormal_reason: "partial delivery not supported" }],
+    ctime: 1797471982,
+    merchant_type_name: "merchant",
+    account_id: 1,
+  });
+  assert.equal(abnormal.created, null);
+  assert.equal(abnormal.failure.retcode, 12345);
+  assert.equal(abnormal.failure.source, "abnormal_list");
+  assert.match(abnormal.failure.message, /partial delivery not supported/);
+
+  // Entry without message/retcode still surfaces a classified reason
+  // with sanitized diagnostic fields, never phone/address.
+  const bare = parseSpxCreateResponse({
+    abnormal_list: [{ abnormal_type: 7, deliver_phone: "84900000009" }],
+    ctime: 1797471982,
+    merchant_type_name: "merchant",
+    account_id: 1,
+  });
+  assert.equal(bare.created, null);
+  assert.match(bare.failure.message, /abnormal_list/);
+  assert.match(bare.failure.message, /abnormal_type=7/);
+  assert.doesNotMatch(bare.failure.message, /84900000009/);
+});
+
+test("push journal records partial/mutual choices; VC label needs a real waybill", async () => {
+  const { buildSpxPushAttempt } = await import("../src/lib/spxPushAttemptLog.ts");
+  const attempt = buildSpxPushAttempt({
+    startedAt: Date.now(),
+    steps: { create: 10 },
+    error: new Error("SPX rejected"),
+    allowPartialDelivery: true,
+    allowMutualCheck: true,
+  });
+  assert.equal(attempt.allowPartialDelivery, true);
+  assert.equal(attempt.allowMutualCheck, true);
+
+  const route = read("src/app/api/spx/route.ts");
+  assert.match(route, /allowPartialDelivery: partialDelivery\.value/);
+  assert.match(route, /allowMutualCheck: mutualCheck\.value/);
+
+  // Desktop VC cell, mobile carrier label, journey column, invoice and
+  // export must not show SPX for a failed/uncertain push that only has
+  // carrierProvider recorded and no tracking code (order 0132).
+  const page = read("src/app/orders/page.tsx");
+  assert.match(page, /const hasCarrierWaybill =/);
+  assert.match(page, /\{hasCarrierWaybill\(o\) \? \(/);
+  assert.match(page, /hasCarrierWaybill\(o\) \? o\.carrierProvider/);
+  assert.match(page, /const journeyLine1 = journeyTracking \|\| "";/);
+  assert.doesNotMatch(page, /journeyTracking \|\| o\.carrierProvider/);
 });

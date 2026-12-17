@@ -1900,12 +1900,32 @@ export type SpxCreateStep = "resolve-address" | "check-fee" | "create" | "verify
  */
 export function parseSpxCreateResponse(data: any): {
   created: any | null;
-  failure: { retcode: number; message: string } | null;
+  failure: { retcode: number; message: string; source?: string } | null;
   responseKeys: string[];
 } {
   const responseKeys =
     data && typeof data === "object" ? Object.keys(data) : [];
-  const failList = Array.isArray(data?.fail_list) ? data.fail_list : [];
+  // SPX also answers a definite create rejection as abnormal_list
+  // (order 0132 retry 17/12/2026, partial delivery on: envelope
+  // retcode 0, data = {abnormal_list, ctime, merchant_type_name,
+  // account_id}, no tracking number, and the SPX order list held no
+  // waybill for the customer). Reading only fail_list turned that
+  // into "uncertain" again and lost SPX's reason. Every per-order
+  // rejection list shape is a definite rejection: SPX created
+  // nothing, so the claim is released and the exact reason is
+  // journaled instead of blocking the order for reconciliation.
+  const failLists: Array<{ source: string; rows: any[] }> = [
+    "fail_list",
+    "abnormal_list",
+    "error_list",
+    "failed_list",
+  ].map((source) => ({
+    source,
+    rows: Array.isArray(data?.[source]) ? data[source] : [],
+  }));
+  const failList = failLists.flatMap(({ source, rows }) =>
+    rows.map((row: any) => ({ row, source }))
+  );
   const successList = Array.isArray(data?.success_list)
     ? data.success_list
     : [];
@@ -1917,23 +1937,48 @@ export function parseSpxCreateResponse(data: any): {
     candidates.find((row) => row.spx_tn || row.tracking_no || row.order_sn) ||
     null;
   if (created) return { created, failure: null, responseKeys };
+  const failEntry =
+    failList.find(({ row }: any) => row && typeof row === "object") || null;
   const failRow =
-    failList.find((row: any) => row && typeof row === "object") ||
+    failEntry?.row ||
     candidates.find(
       (row) => Number.isFinite(Number(row.retcode)) && Number(row.retcode) !== 0
     ) ||
     null;
   if (failRow) {
-    const retcode = Number(failRow.retcode);
+    const retcode = Number(
+      failRow.retcode ?? failRow.ret_code ?? failRow.code
+    );
+    const reason =
+      failRow.message ||
+      failRow.detail ||
+      failRow.msg ||
+      failRow.reason ||
+      failRow.abnormal_reason ||
+      failRow.error_message ||
+      "";
+    // Sanitized diagnostic summary (reason/code/type fields only, no
+    // phone/address) so the journal keeps SPX's exact abnormal reason
+    // even when the entry carries no message field.
+    const summary = Object.entries(failRow)
+      .filter(
+        ([k, v]) =>
+          /retcode|ret_code|code|reason|message|msg|type|status|abnormal/i.test(k) &&
+          (typeof v === "string" || typeof v === "number")
+      )
+      .map(([k, v]) => `${k}=${String(v).slice(0, 120)}`)
+      .join(", ");
+    const source = failEntry?.source;
     return {
       created: null,
       failure: {
         retcode: Number.isFinite(retcode) ? retcode : 0,
         message:
-          failRow.message ||
-          failRow.detail ||
-          failRow.msg ||
-          `Portal SPX từ chối tạo vận đơn (retcode ${retcode}).`,
+          reason ||
+          (source === "abnormal_list"
+            ? `SPX xếp đơn vào danh sách bất thường (abnormal_list) và không tạo vận đơn${summary ? `: ${summary}` : ""}.`
+            : `Portal SPX từ chối tạo vận đơn (retcode ${retcode})${summary ? `: ${summary}` : ""}.`),
+        ...(source ? { source } : {}),
       },
       responseKeys,
     };

@@ -16,6 +16,11 @@ export interface SpxPushAttempt {
   step?: string;
   message?: string;
   trackingNo?: string;
+  // Service choices sent with this attempt, so a rejection can be
+  // attributed to partial delivery / mutual check without guessing
+  // (order 0132, 17/12/2026: journal did not record the tick).
+  allowPartialDelivery?: boolean;
+  allowMutualCheck?: boolean;
 }
 
 export const SPX_PUSH_ATTEMPT_LIMIT = 10;
@@ -46,6 +51,8 @@ export function buildSpxPushAttempt(input: {
   error?: unknown;
   trackingNo?: string;
   reconciled?: boolean;
+  allowPartialDelivery?: boolean;
+  allowMutualCheck?: boolean;
 }): SpxPushAttempt {
   const base: SpxPushAttempt = {
     at: new Date(input.startedAt).toISOString(),
@@ -53,6 +60,12 @@ export function buildSpxPushAttempt(input: {
     durationMs: Math.max(0, Date.now() - input.startedAt),
     steps: { ...input.steps },
     ...(input.trackingNo ? { trackingNo: input.trackingNo } : {}),
+    ...(input.allowPartialDelivery !== undefined
+      ? { allowPartialDelivery: input.allowPartialDelivery }
+      : {}),
+    ...(input.allowMutualCheck !== undefined
+      ? { allowMutualCheck: input.allowMutualCheck }
+      : {}),
   };
   if (input.error) {
     const c = classifySpxPushError(input.error);
