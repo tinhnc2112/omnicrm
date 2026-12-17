@@ -946,6 +946,15 @@ export async function spxWebCheckOrder(cookie: string, payload: any): Promise<an
   });
   const list = Array.isArray(data?.list) ? data.list : [];
   const entry = list.find((e: any) => Number(e?.product_id) === SPX_WEB_PRODUCT_ID) || list[0];
+  if (!entry && Array.isArray(data?.fail_list) && data.fail_list[0]) {
+    // Same envelope-0 + fail_list shape as batch_create_order: surface
+    // the definite retcode so voucher/legacy-address fallbacks can run.
+    const fail = data.fail_list[0];
+    throw new SpxWebCheckError(
+      Number(fail.retcode) || 0,
+      fail.message || fail.detail || `Portal SPX từ chối kiểm tra phí (retcode ${fail.retcode}).`
+    );
+  }
   if (!entry) throw new Error("Portal SPX không trả về kết quả kiểm tra phí.");
   if (typeof entry.retcode === "number" && entry.retcode !== 0) {
     throw new SpxWebCheckError(
@@ -1879,6 +1888,59 @@ export async function spxCookieCheckFee(
 // ĐÃ KIỂM CHỨNG LIVE 03/12/2026 bằng body thật bắt từ portal (retcode 0).
 export type SpxCreateStep = "resolve-address" | "check-fee" | "create" | "verify";
 
+/**
+ * batch_create_order answers with envelope retcode 0 even when the single
+ * order inside was rejected: the rejection then lives in
+ * data.fail_list[0] ({retcode, message}) while data.list is empty.
+ * Reading only data.list[0] turned that definite rejection into an
+ * "uncertain outcome" (order 0132, 17/12/2026): the real SPX reason was
+ * lost, the voucher/legacy-address fallbacks keyed on the entry retcode
+ * never ran, and the order stayed blocked for reconciliation although
+ * SPX had created nothing. Parse every documented shape explicitly.
+ */
+export function parseSpxCreateResponse(data: any): {
+  created: any | null;
+  failure: { retcode: number; message: string } | null;
+  responseKeys: string[];
+} {
+  const responseKeys =
+    data && typeof data === "object" ? Object.keys(data) : [];
+  const failList = Array.isArray(data?.fail_list) ? data.fail_list : [];
+  const successList = Array.isArray(data?.success_list)
+    ? data.success_list
+    : [];
+  const list = Array.isArray(data?.list) ? data.list : [];
+  const candidates = [...successList, ...list, data?.order, data].filter(
+    (row) => row && typeof row === "object"
+  );
+  const created =
+    candidates.find((row) => row.spx_tn || row.tracking_no || row.order_sn) ||
+    null;
+  if (created) return { created, failure: null, responseKeys };
+  const failRow =
+    failList.find((row: any) => row && typeof row === "object") ||
+    candidates.find(
+      (row) => Number.isFinite(Number(row.retcode)) && Number(row.retcode) !== 0
+    ) ||
+    null;
+  if (failRow) {
+    const retcode = Number(failRow.retcode);
+    return {
+      created: null,
+      failure: {
+        retcode: Number.isFinite(retcode) ? retcode : 0,
+        message:
+          failRow.message ||
+          failRow.detail ||
+          failRow.msg ||
+          `Portal SPX từ chối tạo vận đơn (retcode ${retcode}).`,
+      },
+      responseKeys,
+    };
+  }
+  return { created: null, failure: null, responseKeys };
+}
+
 export async function spxCookieCreateOrder(
   input: SpxCreateInput,
   sender: SpxSenderInfo,
@@ -1942,13 +2004,15 @@ export async function spxCookieCreateOrder(
       mutating: true,
       timeoutMs: 30000,
     });
-    return Array.isArray(data?.list) ? data.list[0] : data?.order || data;
+    return parseSpxCreateResponse(data);
   };
-  let created = await createOnce(fullPayload);
+  let createResult = await createOnce(fullPayload);
+  let created = createResult.created;
   let usedVoucher = voucher;
   let finalFee = fee;
   let finalPayload = payload;
-  const entryRetcode = () => Number(created?.retcode);
+  const entryRetcode = () =>
+    Number(createResult.failure?.retcode ?? created?.retcode);
   const hasTracking = () => Boolean(created?.spx_tn || created?.tracking_no);
   // Retry without voucher only on SPX's definite 20402 rejection with
   // no tracking/order_sn. A message merely mentioning "voucher" is not
@@ -1957,7 +2021,8 @@ export async function spxCookieCreateOrder(
     console.warn("[SPX voucher] tạo có mã bị SPX từ chối chắc chắn 20402, tạo lại không mã.");
     usedVoucher = null;
     finalFee = await spxWebCheckOrder(cookie, finalPayload);
-    created = await createOnce(mergeSpxFeeIntoPayload(finalPayload, finalFee));
+    createResult = await createOnce(mergeSpxFeeIntoPayload(finalPayload, finalFee));
+    created = createResult.created;
   }
   // Legacy routing fields can pass batch_check but be rejected at
   // create with definite 120023/2501. Fall back once to new routing
@@ -1989,25 +2054,32 @@ export async function spxCookieCreateOrder(
       fallbackFull.account_voucher_id = usedVoucher.accountVoucherId;
       if (usedVoucher.instanceId) fallbackFull.voucher_instance_id = usedVoucher.instanceId;
     }
-    created = await createOnce(fallbackFull);
+    createResult = await createOnce(fallbackFull);
+    created = createResult.created;
     if (usedVoucher && !hasTracking() && !created?.order_sn && entryRetcode() === 20402) {
       usedVoucher = null;
       finalFee = await spxWebCheckOrder(cookie, finalPayload);
-      created = await createOnce(mergeSpxFeeIntoPayload(finalPayload, finalFee));
+      createResult = await createOnce(mergeSpxFeeIntoPayload(finalPayload, finalFee));
+      created = createResult.created;
     }
   }
   const trackingNo = created?.spx_tn || created?.tracking_no || "";
   const orderSn = created?.order_sn || "";
   if (!trackingNo) {
-    const entryCode = Number(created?.retcode);
-    if (Number.isFinite(entryCode) && entryCode !== 0) {
+    const entryCode = entryRetcode();
+    if (createResult.failure || (Number.isFinite(entryCode) && entryCode !== 0)) {
+      // Definite per-order rejection (fail_list): SPX created nothing,
+      // so the claim can be released and the exact reason is journaled.
       throw new SpxWebCheckError(
-        entryCode,
-        created?.message || created?.detail || `Portal SPX từ chối tạo vận đơn (retcode ${entryCode}).`
+        Number.isFinite(entryCode) ? entryCode : 0,
+        createResult.failure?.message ||
+          created?.message ||
+          created?.detail ||
+          `Portal SPX từ chối tạo vận đơn (retcode ${entryCode}).`
       );
     }
     throw new SpxUncertainOutcomeError(
-      "Portal SPX không trả về mã vận đơn và cũng không báo lỗi rõ ràng nên chưa rõ vận đơn đã được tạo hay chưa. Kiểm tra danh sách đơn trên SPX trước khi tạo lại."
+      `Portal SPX không trả về mã vận đơn và cũng không báo lỗi rõ ràng (trường phản hồi: ${createResult.responseKeys.join(", ") || "rỗng"}) nên chưa rõ vận đơn đã được tạo hay chưa. Kiểm tra danh sách đơn trên SPX trước khi tạo lại.`
     );
   }
   // Best-effort read-back verification. A mismatch is reported while

@@ -60,6 +60,7 @@ const {
   findContainedSpxAddressId,
   isVoucherError,
   isSpxLegacyAddressFallbackError,
+  parseSpxCreateResponse,
 } = await import("../src/lib/spxCookieClient.ts");
 const {
   buildSpxOrderPayload,
@@ -616,4 +617,46 @@ test("push failures keep exact step and a durable attempt log (case 0129 root ca
   assert.match(route, /export const maxDuration = 300/);
   assert.match(route, /recordSpxPushAttempt/);
   assert.match(route, /buildSpxPushAttempt\(\{ startedAt: pushStartedAt, steps: pushSteps, error: e \}\)/);
+});
+
+test("create response fail_list is a definite rejection, not uncertain (0132)", () => {
+  // Envelope retcode 0 + empty list + fail_list: SPX rejected the single
+  // order and created nothing. The retcode/message must survive so the
+  // voucher and legacy-address fallbacks can run and the journal shows
+  // the real reason instead of SPX_OUTCOME_UNKNOWN.
+  const rejected = parseSpxCreateResponse({
+    list: [],
+    fail_list: [{ retcode: 120023, message: "NotSupportCodDeliverAddress" }],
+  });
+  assert.equal(rejected.created, null);
+  assert.equal(rejected.failure.retcode, 120023);
+  assert.match(rejected.failure.message, /NotSupportCod/);
+  assert.ok(isSpxLegacyAddressFallbackError({ retcode: rejected.failure.retcode }));
+
+  const voucherRejected = parseSpxCreateResponse({
+    fail_list: [{ retcode: 20402, message: "voucher info invalid" }],
+  });
+  assert.equal(voucherRejected.failure.retcode, 20402);
+
+  const ok = parseSpxCreateResponse({
+    list: [{ order_sn: "VN1", spx_tn: "SPXVN1C", retcode: 0 }],
+    fail_list: [],
+  });
+  assert.equal(ok.created.spx_tn, "SPXVN1C");
+  assert.equal(ok.failure, null);
+
+  const okSuccessList = parseSpxCreateResponse({
+    success_list: [{ order_sn: "VN2", spx_tn: "SPXVN2C" }],
+  });
+  assert.equal(okSuccessList.created.spx_tn, "SPXVN2C");
+
+  // Truly empty/unknown shape stays uncertain, with keys for diagnosis.
+  const unknown = parseSpxCreateResponse({ list: [] });
+  assert.equal(unknown.created, null);
+  assert.equal(unknown.failure, null);
+  assert.deepEqual(unknown.responseKeys, ["list"]);
+
+  const cookie = read("src/lib/spxCookieClient.ts");
+  assert.match(cookie, /parseSpxCreateResponse\(data\)/);
+  assert.match(cookie, /data\.fail_list\[0\]/);
 });
