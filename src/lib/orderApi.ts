@@ -1000,7 +1000,11 @@ export function findSpxListMatchResult(
     };
   }).filter((e) => e.trackingNo && !e.cancelled);
 
-  const byCode = entries.filter((e) => target.orderCode && e.codes.includes(target.orderCode));
+  const byCode = entries.filter(
+    (e) =>
+      target.orderCode &&
+      e.codes.some((c) => c === target.orderCode || c.startsWith(`${target.orderCode}-`))
+  );
   const pool = byCode.length > 0 ? byCode : entries.filter((e) => {
     if (!phoneTail(target.phone) || phoneTail(e.phone) !== phoneTail(target.phone)) return false;
     if (Number.isFinite(e.cod) && Math.round(e.cod) !== Math.round(target.codAmount)) return false;
