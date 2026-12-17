@@ -1414,7 +1414,7 @@ export function buildWebCreatePayload(
       parcel_category: 0,
       parcel_weight: input.totalWeightGrams / 1000,
       parcel_item_quantity: input.items.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0),
-      customer_tracking_no: input.orderCode || "",
+      customer_tracking_no: "",
       parcel_item_name: firstItemName,
       express_insured_value: parcelValue,
       item_list: input.items.map((it) => ({
@@ -1986,6 +1986,11 @@ export function parseSpxCreateResponse(data: any): {
   return { created: null, failure: null, responseKeys };
 }
 
+export function uniqueSpxCustomerReference(orderCode: string): string {
+  const base = String(orderCode || "order").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 16) || "order";
+  return `${base}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export async function spxCookieCreateOrder(
   input: SpxCreateInput,
   sender: SpxSenderInfo,
@@ -2040,10 +2045,25 @@ export async function spxCookieCreateOrder(
     }
   };
   const createOnceInner = async (p: any) => {
+    // SPX reserves customer_tracking_no even when the order lands in
+    // abnormal_list (retcode 2635 "customer reference no. has been used
+    // already", order 0132 17/12/2026). Sending the fixed order code
+    // therefore poisons every retry after the first rejection. Portal
+    // sends "" here; we send a unique reference per submission so a
+    // definite rejection can be retried, while reconciliation still
+    // matches the order-code prefix. Fee checks keep "" so quoting a
+    // fee never reserves a reference.
+    const submitPayload = {
+      ...p,
+      parcel_info: {
+        ...p.parcel_info,
+        customer_tracking_no: uniqueSpxCustomerReference(input.orderCode),
+      },
+    };
     const nonce = await getNonceToken(cookie);
     const data = await spxWebFetch(getSpxWebEndpoint("create"), {
       method: "POST",
-      body: { list: [p] },
+      body: { list: [submitPayload] },
       cookie,
       nonce,
       mutating: true,
