@@ -84,6 +84,9 @@ function knownMessage(message: string, retcode?: number): string | null {
   if (retcode === 20402 || m.includes("voucher info invalid")) {
     return "Mã giảm phí SPX không còn áp dụng được cho đơn này. App sẽ tạo không mã khi SPX xác nhận lỗi mã; nếu vẫn lỗi, thử lại sau.";
   }
+  if (retcode === 2635 || m.includes("customer reference no")) {
+    return "SPX từ chối vì mã tham chiếu khách hàng đã được dùng ở lần gửi trước (mã lỗi 2635). App sinh mã tham chiếu mới cho mỗi lần đẩy; đẩy lại là được, không cần sửa địa chỉ hay dữ kiện đơn.";
+  }
   if (m.includes("parse param failed") || retcode === 2002) {
     return "SPX từ chối dữ liệu đơn gửi lên (thiếu mã địa chỉ/mã tuyến hoặc khối phí). Đây là lỗi app/SPX, không sửa địa chỉ khách vội; thử lại và báo lỗi kèm mã đơn nếu vẫn lặp lại.";
   }
@@ -212,8 +215,8 @@ export function classifySpxPushError(error: unknown): ClassifiedSpxPushError {
         "SPX đã từ chối chắc chắn nên chưa có vận đơn mới. Sửa nguyên nhân SPX nêu rồi đẩy lại; nếu nguyên nhân không rõ, gửi mã đơn và mã lỗi SPX để kiểm tra app.",
       status: 502,
       message: withStep(known ||
-        (rawMessage && !/^[a-z0-9 _.,:;()/-]+$/i.test(rawMessage)
-          ? rawMessage
+        (rawMessage
+          ? `SPX từ chối yêu cầu (mã lỗi ${retcode}): ${rawMessage}`
           : `SPX từ chối yêu cầu (mã lỗi ${retcode}). Chưa tạo vận đơn mới.`)),
       uncertain: false,
       step,
