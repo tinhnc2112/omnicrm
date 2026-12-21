@@ -326,12 +326,16 @@ export function ConversationListColumn({
     // Dam bao co danh sach Trang cho dropdown doi Trang o header mobile
     // (AppNavbar thuong da tai roi; goi lai la GET lanh, khong anh huong gi).
     fetchChannels();
-    if (!AUTO_SYNC_ENABLED) return;
+    // Poll delta nhe khi tab dang mo: chi doc phan doi trong Neon
+    // (webhook da ghi tin vao DB), KHONG quet Graph/SPX/binh luan nen —
+    // cac tac vu nen do van bi khoa boi AUTO_SYNC_ENABLED o server.
+    // Nho vay tin realtime tu hien trong Hop thu ma khong can bam
+    // Dong bo, va khong ton tai nguyen dong bo nen nhu truoc 09/12.
     const interval = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) {
         fetchRealFacebookConversations({ isBackgroundPoll: true });
       }
-    }, 5000);
+    }, AUTO_SYNC_ENABLED ? 5000 : 10000);
     return () => clearInterval(interval);
   }, [fetchRealFacebookConversations, fetchChannels]);
 
