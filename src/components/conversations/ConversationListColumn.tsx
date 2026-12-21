@@ -24,7 +24,6 @@ import { useShallow } from "zustand/react/shallow";
 import { Conversation, Tag } from "@/types";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { formatListTime, formatMessageTooltip } from "@/lib/messageTime";
-import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 
 
 // Hang hoi thoai memo: poll chi render lai hang co du lieu doi (conv
@@ -326,17 +325,46 @@ export function ConversationListColumn({
     // Dam bao co danh sach Trang cho dropdown doi Trang o header mobile
     // (AppNavbar thuong da tai roi; goi lai la GET lanh, khong anh huong gi).
     fetchChannels();
-    // Poll delta nhe khi tab dang mo: chi doc phan doi trong Neon
-    // (webhook da ghi tin vao DB), KHONG quet Graph/SPX/binh luan nen —
-    // cac tac vu nen do van bi khoa boi AUTO_SYNC_ENABLED o server.
-    // Nho vay tin realtime tu hien trong Hop thu ma khong can bam
-    // Dong bo, va khong ton tai nguyen dong bo nen nhu truoc 09/12.
-    const interval = setInterval(() => {
-      if (typeof document !== "undefined" && !document.hidden) {
+    // Day tin tuc thi xuong trinh duyet bang SSE: webhook Meta ghi tin
+    // vao Neon xong, server bao ngay qua kenh stream va giao dien tai
+    // phan delta tuc thi — khong cho vong poll 10 giay nua. Chi doc
+    // phan doi trong Neon, KHONG quet Graph/SPX/binh luan nen (van bi
+    // khoa boi AUTO_SYNC_ENABLED o server).
+    let source: EventSource | null = null;
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+    const refresh = () => {
+      if (typeof document === "undefined" || !document.hidden) {
         fetchRealFacebookConversations({ isBackgroundPoll: true });
       }
-    }, AUTO_SYNC_ENABLED ? 5000 : 10000);
-    return () => clearInterval(interval);
+    };
+    try {
+      source = new EventSource("/api/facebook/conversations/stream");
+      source.addEventListener("change", refresh);
+      source.onerror = () => {
+        // EventSource tu ket noi lai; chi khi duong day hong han moi
+        // dung poll thua 60 giay lam luoi an toan.
+        if (!fallbackTimer) {
+          fallbackTimer = setInterval(refresh, 60000);
+        }
+      };
+      source.onopen = () => {
+        if (fallbackTimer) {
+          clearInterval(fallbackTimer);
+          fallbackTimer = null;
+        }
+      };
+    } catch {
+      fallbackTimer = setInterval(refresh, 60000);
+    }
+    const onVisible = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      source?.close();
+      if (fallbackTimer) clearInterval(fallbackTimer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [fetchRealFacebookConversations, fetchChannels]);
 
   // Reset giới hạn hiển thị khi thay đổi bộ lọc hoặc tìm kiếm
