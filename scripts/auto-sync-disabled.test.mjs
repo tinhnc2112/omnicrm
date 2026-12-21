@@ -54,9 +54,15 @@ test("cron sync endpoints no-op while auto sync is disabled", () => {
   }
 });
 
-test("browser background poll and SPX autofetch are gated", () => {
-  assert.match(
-    read("src/components/conversations/ConversationListColumn.tsx"),
+test("inbox delta poll is light, SPX autofetch stays gated", () => {
+  // Hop thu tu hien tin webhook da ghi vao Neon bang poll delta 10s
+  // khi tab dang mo; route GET khong quet Graph/SPX khi AUTO_SYNC tat
+  // (da khoa o test tren). SPX autofetch van bi khoa.
+  const inbox = read("src/components/conversations/ConversationListColumn.tsx");
+  assert.match(inbox, /AUTO_SYNC_ENABLED \? 5000 : 10000/);
+  assert.match(inbox, /document\.hidden/);
+  assert.doesNotMatch(
+    inbox,
     /if \(!AUTO_SYNC_ENABLED\) return;\s*const interval = setInterval/
   );
   assert.match(read("src/app/orders/page.tsx"), /if \(!AUTO_SYNC_ENABLED\) return;/);
