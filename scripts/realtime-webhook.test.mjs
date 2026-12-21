@@ -30,3 +30,14 @@ test("echo ingest never bumps unread and dedupes repeats", () => {
   assert.match(slice, /duplicateEcho/);
   assert.doesNotMatch(slice, /unreadCount:\s*\{\s*increment/);
 });
+
+test("inbox updates instantly via SSE push, not 10s polling", () => {
+  const list = read("src/components/conversations/ConversationListColumn.tsx");
+  assert.match(list, /new EventSource\("\/api\/facebook\/conversations\/stream"\)/);
+  assert.match(list, /addEventListener\("change"/);
+  assert.doesNotMatch(list, /AUTO_SYNC_ENABLED \? 5000 : 10000/);
+  const stream = read("src/app/api/facebook/conversations/stream/route.ts");
+  assert.match(stream, /text\/event-stream/);
+  assert.match(stream, /event: change/);
+  assert.match(stream, /CHECK_INTERVAL_MS = 1000/);
+});
