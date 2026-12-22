@@ -317,8 +317,10 @@ export class MetaFacebookClient {
         fields: "id,name,first_name,last_name,profile_pic",
       });
     } catch {
-      // Nếu không lấy được do chính sách quyền riêng tư, trả về ID
-      return { id: userPsid, name: "Khách Hàng Facebook" };
+      // Khong lay duoc ten (vd app chua co Business Asset User Profile
+      // Access) thi tra name=null. Tuyet doi khong tra placeholder nhu
+      // mot ten that: noi goi se luu thang vao ho so khach.
+      return { id: userPsid, name: null, profile_pic: null };
     }
   }
 
