@@ -45,3 +45,13 @@ test("luu don ghi ten sua tay vao ho so, placeholder khong ghi de", () => {
   assert.match(orders, /tx\.customer\.updateMany/);
   assert.match(orders, /realCustomerName\(editedName, o\.customerName\)/);
 });
+
+test("webhook/echo lay ten tu participants khi profile PSID bi chan", () => {
+  const store = fs.readFileSync(new URL("../src/lib/realConversationsStore.ts", import.meta.url), "utf8");
+  // helper + webhook khach + echo tin Trang + backfill Dong bo
+  assert.ok((store.match(/resolveCustomerNameViaConversation/g) || []).length >= 4);
+  assert.match(store, /getConversationByUserId\(pageId, pageAccessToken, psid, 5\)/);
+  // backfill quet thang placeholder, khong lay 500 khach moi nhat roi loc
+  assert.match(store, /startsWith: "Khách Facebook"/);
+  assert.doesNotMatch(store, /take: 500/);
+});
