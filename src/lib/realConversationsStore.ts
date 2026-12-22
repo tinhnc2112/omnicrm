@@ -524,6 +524,25 @@ function uiAvatar(name: string, bg = "0284c7"): string {
   return `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=${bg}&color=ffffff&size=128&bold=true`;
 }
 
+// Meta chan doc profile theo PSID (loi 100/33, ke ca khach da co ten
+// that) khi app chua co Business Asset User Profile Access. Ten that
+// van lay duoc hop le tu participants/from cua hoi thoai Graph theo
+// PSID bang quyen pages_messaging da duyet — day la nguon ten chinh,
+// profile PSID chi la du phong.
+async function resolveCustomerNameViaConversation(
+  pageId: string,
+  pageAccessToken: string | undefined,
+  psid: string
+): Promise<string | null> {
+  if (!pageAccessToken || !pageId || !psid) return null;
+  try {
+    const raw = await metaClient.getConversationByUserId(pageId, pageAccessToken, psid, 5);
+    return raw ? customerNameFromRawConversation(raw, pageId) : null;
+  } catch {
+    return null;
+  }
+}
+
 
 const pendingReadKey = (pageId: string, psid: string) =>
   `fb_pending_read_${pageId}_${psid}`;
@@ -732,6 +751,17 @@ export async function handleIncomingWebhookMessage(event: {
         }
       } catch {
         // Facebook fallback
+      }
+      if (!realCustomerName(customerName)) {
+        const convName = await resolveCustomerNameViaConversation(
+          event.pageId,
+          pageAccessToken,
+          event.senderPsid
+        );
+        if (convName) {
+          customerName = convName;
+          customerAvatar = uiAvatar(customerName);
+        }
       }
     }
     if (customer && realCustomerName(customerName)) {
@@ -962,14 +992,44 @@ export async function appendSentFacebookMessage(opts: {
   // Customer + Channel + Conversation (dung Trang) truoc Message:
   // echo cua hoi thoai chua tung co trong kho truoc day chen tin vao
   // conversationId khong ton tai (loi khoa ngoai / tin mo coi).
+  const existingEchoCustomer = await prisma.customer.findUnique({
+    where: { id: customerId },
+    select: { name: true, avatar: true },
+  });
+  let echoCustomerName = realCustomerName(existingEchoCustomer?.name);
+  if (!echoCustomerName) {
+    const echoConfig = await getFbWebhookConfig().catch(() => null);
+    const echoPageCfg = (echoConfig?.connectedPages || []).find((p) => p.pageId === opts.pageId);
+    const echoToken =
+      echoPageCfg?.pageAccessToken ||
+      (echoConfig?.pageId === opts.pageId ? echoConfig?.pageAccessToken : undefined);
+    echoCustomerName = await resolveCustomerNameViaConversation(
+      opts.pageId,
+      echoToken,
+      opts.recipientPsid
+    );
+    if (echoCustomerName && existingEchoCustomer) {
+      await prisma.customer.update({
+        where: { id: customerId },
+        data: {
+          name: echoCustomerName,
+          avatar:
+            !existingEchoCustomer.avatar || existingEchoCustomer.avatar.includes("ui-avatars.com")
+              ? uiAvatar(echoCustomerName)
+              : existingEchoCustomer.avatar,
+          fbProfileUrl: `https://www.facebook.com/search/people/?q=${encodeURIComponent(echoCustomerName)}`,
+        },
+      }).catch(() => {});
+    }
+  }
   await prisma.customer.upsert({
     where: { id: customerId },
     create: {
       id: customerId,
-      name: `Khách Facebook (${opts.recipientPsid.slice(-4)})`,
+      name: echoCustomerName || `Khách Facebook (${opts.recipientPsid.slice(-4)})`,
       phone: null,
       carrier: "Khác",
-      avatar: uiAvatar(`Khách Facebook (${opts.recipientPsid.slice(-4)})`),
+      avatar: uiAvatar(echoCustomerName || `Khách Facebook (${opts.recipientPsid.slice(-4)})`),
       fbUserPsid: opts.recipientPsid,
       province: "",
       district: "",
@@ -2314,11 +2374,27 @@ export async function repairPlaceholderCustomerNames(
   pages: Array<{ pageId: string; pageAccessToken?: string }>,
   limit = 60
 ): Promise<{ scanned: number; repaired: number }> {
+  // Quet thang theo dang placeholder: lay 500 khach moi nhat roi loc
+  // se sot placeholder cu khi nhieu khach vua cap nhat (22/12 con
+  // "Khach Facebook (0304)" sau khi anh bam Dong bo).
   const candidates = await prisma.customer.findMany({
-    where: { fbUserPsid: { not: null } },
+    where: {
+      fbUserPsid: { not: null },
+      OR: [
+        { name: { startsWith: "Khách Facebook" } },
+        { name: { startsWith: "Khách Hàng Facebook" } },
+        { name: { startsWith: "Khach Facebook" } },
+        { name: { startsWith: "Khach Hang Facebook" } },
+        { name: "Người dùng Facebook" },
+        { name: "Nguoi dung Facebook" },
+        { name: "Facebook User" },
+        { name: "Khách Hàng" },
+        { name: "Khách" },
+      ],
+    },
     select: { id: true, name: true, fbUserPsid: true, avatar: true },
     orderBy: { updatedAt: "desc" },
-    take: 500,
+    take: Math.max(limit, 60),
   });
   const placeholders = candidates
     .filter((c: any) => isPlaceholderCustomerName(c.name))
@@ -2362,15 +2438,11 @@ export async function repairPlaceholderCustomerNames(
           if (name) avatar = profile.profile_pic || null;
         } catch {}
         if (!name) {
-          try {
-            const raw = await metaClient.getConversationByUserId(
-              page.pageId,
-              page.pageAccessToken,
-              customer.fbUserPsid,
-              5
-            );
-            if (raw) name = customerNameFromRawConversation(raw, page.pageId);
-          } catch {}
+          name = await resolveCustomerNameViaConversation(
+            page.pageId,
+            page.pageAccessToken,
+            customer.fbUserPsid
+          );
         }
         if (name) break;
       }
@@ -2384,6 +2456,23 @@ export async function repairPlaceholderCustomerNames(
           fbProfileUrl: `https://www.facebook.com/search/people/?q=${encodeURIComponent(name)}`,
         },
       });
+      // Ten nguoi gui tren tin cu cung dang placeholder thi sua theo,
+      // khong de timeline con "Khach Facebook (1234)".
+      const convs2 = await prisma.conversation.findMany({
+        where: { customerId: customer.id },
+        select: { id: true },
+        take: 5,
+      }).catch(() => []);
+      if (convs2.length > 0) {
+        await prisma.message.updateMany({
+          where: {
+            conversationId: { in: convs2.map((c: any) => c.id) },
+            senderType: "CUSTOMER",
+            senderName: customer.name,
+          },
+          data: { senderName: name },
+        }).catch(() => null);
+      }
       repaired++;
     }
   }
