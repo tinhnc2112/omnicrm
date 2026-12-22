@@ -122,3 +122,25 @@ export async function backfillCustomerReturnHistory(prisma: any) {
   const customerIds = new Set(orders.map((o: any) => o.customerId).filter(Boolean));
   return { orders: orders.length, customers: customerIds.size };
 }
+
+/**
+ * Xoa lich su hoan gia tao boi loi nhan dien giao mot phan (don con cho
+ * lay/dang giao/da giao toan bo nhung tung bi gan PARTIAL_RETURN), roi
+ * tinh lai returnRate. Chi xoa ban ghi PARTIAL_RETURN cua dung don.
+ */
+export async function removeFalsePartialReturnHistory(
+  prisma: any,
+  order: ReturnOrderSnapshot
+) {
+  if (!order?.id) return 0;
+  const existing = await prisma.customerReturnHistory.findUnique({
+    where: { orderId: order.id },
+    select: { customerId: true, status: true },
+  });
+  if (!existing || existing.status !== "PARTIAL_RETURN") return 0;
+  const deleted = await prisma.customerReturnHistory.deleteMany({
+    where: { orderId: order.id, status: "PARTIAL_RETURN" },
+  });
+  await refreshCustomerReturnRate(prisma, existing.customerId || order.customerId || null);
+  return deleted.count;
+}

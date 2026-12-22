@@ -178,28 +178,76 @@ test("marker carrierNote: ghi/đọc/giữ khi ghi đè ghi chú", () => {
   assert.equal(preserveSpxPartialDeliveryMarker(off, "ghi chú mới").includes("TẮT"), true);
 });
 
-test("trạng thái: COD đã điều chỉnh + đang hoàn -> Hoàn 1 phần, không kéo lùi đã hoàn", () => {
+test("trạng thái: đăng ký giao một phần không thành Hoàn 1 phần", () => {
+  const registered = {
+    allowPartialDelivery: true,
+    codAmount: 160000,
+    // Portal SPX tra origin_cod_amount=0 cho van don thuong chua giao.
+    originCodAmount: 0,
+    statusText: "Pending Pickup — Pending Pickup",
+    events: [{ status: "Manifested", description: "Người gửi đang chuẩn bị hàng" }],
+  };
+  assert.equal(spxIndicatesPartialReturn(registered), false);
+  assert.equal(resolveSpxOrderStatus(registered, "WAITING_SHIPPER"), null);
+  assert.equal(
+    resolveSpxOrderStatus(registered, "PARTIAL_RETURN"),
+    "WAITING_SHIPPER"
+  );
+  // Da lay hang/dang giao, COD chua dieu chinh: chi SHIPPED.
+  const inTransit = {
+    ...registered,
+    pickupTime: 1700000000,
+    statusText: "In Transit — In Transit",
+  };
+  assert.equal(resolveSpxOrderStatus(inTransit, "WAITING_SHIPPER"), "SHIPPED");
+  assert.equal(resolveSpxOrderStatus(inTransit, "PARTIAL_RETURN"), "SHIPPED");
+  // Da giao toan bo: DELIVERED, ke ca co tick giao mot phan.
+  const delivered = {
+    ...inTransit,
+    deliveredTime: 1700003600,
+    statusText: "Delivered — Delivered",
+  };
+  assert.equal(resolveSpxOrderStatus(delivered, "SHIPPED"), "DELIVERED");
+  assert.equal(resolveSpxOrderStatus(delivered, "PARTIAL_RETURN"), "DELIVERED");
+  // Chu partial don le, chua lay/giao/COD giam/hoan: khong du bang chung.
+  assert.equal(
+    resolveSpxOrderStatus(
+      { allowPartialDelivery: true, statusText: "Partial delivery service" },
+      "WAITING_SHIPPER"
+    ),
+    null
+  );
+});
+
+test("trạng thái: giao một phần thật + COD giảm + phần còn lại hoàn", () => {
   const info = {
     allowPartialDelivery: true,
+    pickupTime: 1700000000,
+    deliveredTime: 1700003600,
     codAmount: 50000,
     originCodAmount: 96000,
     statusText: "Returning — Return to sender",
   };
   assert.equal(spxIndicatesPartialReturn(info), true);
   assert.equal(resolveSpxOrderStatus(info, "SHIPPED"), "PARTIAL_RETURN");
+  assert.equal(resolveSpxOrderStatus(info, "PARTIAL_RETURN"), null);
+  // Phan con lai da hoan ve shop: van la Hoan 1 phan, khong phai hoan toan bo.
   assert.equal(
-    resolveSpxOrderStatus({ ...info, returnedTime: 1700000000 }, "PARTIAL_RETURN"),
-    "RETURNED"
-  );
-  // Chữ hành trình partial cũng nhận diện được.
-  assert.equal(
-    resolveSpxOrderStatus({ statusText: "Partial delivery — returning" }, "SHIPPED"),
+    resolveSpxOrderStatus({ ...info, returnedTime: 1700007200 }, "SHIPPED"),
     "PARTIAL_RETURN"
   );
-  // Đơn thường giao thành công không bị gắn hoàn một phần.
+  // COD giam nhung chua co moc phan con lai hoan: chua chuyen trang thai.
   assert.equal(
-    resolveSpxOrderStatus({ deliveredTime: 1700000000 }, "SHIPPED"),
+    resolveSpxOrderStatus({ ...info, statusText: "Delivered — Delivered" }, "SHIPPED"),
     "DELIVERED"
+  );
+  // Hoan toan bo khong tick giao mot phan van la RETURNED.
+  assert.equal(
+    resolveSpxOrderStatus(
+      { pickupTime: 1700000000, returnedTime: 1700007200 },
+      "SHIPPED"
+    ),
+    "RETURNED"
   );
 });
 
@@ -214,4 +262,9 @@ test("UI/route contracts: modal đẩy đơn + chi tiết đơn có lựa chọn
   const route = read("src/app/api/spx/route.ts");
   assert.match(route, /update-partial/);
   assert.match(route, /spxCookieUpdatePartialDelivery/);
+  assert.match(route, /spxIndicatesPartialReturn\(info\)/);
+  assert.match(route, /removeFalsePartialReturnHistory/);
+  const refresh = read("src/lib/spxTrackingRefresh.ts");
+  assert.match(refresh, /spxIndicatesPartialReturn\(info\)/);
+  assert.match(refresh, /removeFalsePartialReturnHistory/);
 });

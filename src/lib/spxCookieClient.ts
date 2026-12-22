@@ -2256,8 +2256,9 @@ export interface SpxCookieTrackResult {
   // Giao một phần + COD SPX đang lưu (get_order_info fulfillment_info:
   // allow_partial_delivery, cod_amount, origin_cod_amount; order_info:
   // estimated_/actual_partial_delivery_service_fee) — kiểm chứng live
-  // 15/12/2026. codAmount khác originCodAmount nghĩa là shop/SPX đã
-  // điều chỉnh COD sau khi khách nhận một phần.
+  // 15/12/2026. Portal thuong tra origin_cod_amount=0 ke ca khi chua
+  // giao, nen chi COD giam so voi COD goc hop le (>0) kem moc giao mot
+  // phan + phan con lai dang hoan moi la bang chung Hoan 1 phan.
   allowPartialDelivery?: boolean;
   codAmount?: number;
   originCodAmount?: number;

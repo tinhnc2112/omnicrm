@@ -14,9 +14,9 @@ import {
 } from "@/lib/orderApi";
 import { mergeSpxMutualCheckMarker } from "@/lib/spxMutualCheck";
 import { mergeSpxPartialDeliveryMarker } from "@/lib/spxPartialDelivery";
-import { resolveSpxOrderStatus, spxIndicatesCancelled } from "@/lib/spxOrderStatus";
+import { resolveSpxOrderStatus, spxIndicatesCancelled, spxIndicatesPartialReturn } from "@/lib/spxOrderStatus";
 import { syncSpxConversationEvents } from "@/lib/spxConversationEvents";
-import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
+import { isReturnStatus, recordCustomerReturnHistory, removeFalsePartialReturnHistory } from "@/lib/customerReturnHistory";
 
 // Lam moi hanh trinh SPX dung chung cho cron ngay va nhip dong bo 5 phut.
 // Su kien hoi thoai duoc ghi bang id xac dinh theo ma van don + loai moc,
@@ -237,6 +237,7 @@ export async function refreshSpxTracking(options?: {
   const fetchedResults: Array<any | undefined> = new Array(targets.length);
   const pendingUpdates: Array<{ id: string; data: Record<string, unknown> }> = [];
   const pendingReturnHistory: Array<{ order: any; status: string; returnedAt?: number; reason?: string }> = [];
+  const pendingFalsePartialRemovals: any[] = [];
   let refreshed = 0;
   let failed = 0;
   let deliveredCount = 0;
@@ -293,12 +294,7 @@ export async function refreshSpxTracking(options?: {
         }
         // Giao mot phan: COD SPX da dieu chinh khac COD goc -> ghi COD
         // thuc thu + marker phi giao mot phan SPX tra ve.
-        if (
-          info.allowPartialDelivery &&
-          typeof info.codAmount === "number" &&
-          typeof info.originCodAmount === "number" &&
-          info.codAmount !== info.originCodAmount
-        ) {
+        if (spxIndicatesPartialReturn(info) && typeof info.codAmount === "number") {
           updateData.codAmount = info.codAmount;
           updateData.carrierNote = mergeSpxPartialDeliveryMarker(
             (o as any).carrierNote,
@@ -310,6 +306,9 @@ export async function refreshSpxTracking(options?: {
           pendingUpdates.push({ id: o.id, data: updateData });
         }
         const effectiveStatus = statusChanged || String(o.status);
+        if (String(o.status) === "PARTIAL_RETURN" && !isReturnStatus(effectiveStatus)) {
+          pendingFalsePartialRemovals.push(o);
+        }
         if (isReturnStatus(effectiveStatus)) {
           pendingReturnHistory.push({
             order: o,
@@ -440,6 +439,14 @@ export async function refreshSpxTracking(options?: {
   }
   // Lịch sử hoàn ghi sau khi trạng thái đơn đã lưu; upsert theo orderId
   // nên đồng bộ lặp không tạo trùng và không xóa lịch sử cũ.
+  for (const order of pendingFalsePartialRemovals) {
+    try {
+      await removeFalsePartialReturnHistory(prisma, order);
+    } catch (e: any) {
+      console.error("[spx-tracking-refresh] xoa lich su hoan gia loi:", order?.code, e);
+      if (!lastError) lastError = String(e?.message || e);
+    }
+  }
   for (const item of pendingReturnHistory) {
     try {
       await recordCustomerReturnHistory(prisma, item.order, {

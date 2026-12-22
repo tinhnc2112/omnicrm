@@ -40,8 +40,8 @@ import {
   SpxCookieNotConfiguredError,
   SpxCookieNotFoundError,
 } from "@/lib/spxCookieClient";
-import { resolveSpxOrderStatus, spxIndicatesCancelled } from "@/lib/spxOrderStatus";
-import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
+import { resolveSpxOrderStatus, spxIndicatesCancelled, spxIndicatesPartialReturn } from "@/lib/spxOrderStatus";
+import { isReturnStatus, recordCustomerReturnHistory, removeFalsePartialReturnHistory } from "@/lib/customerReturnHistory";
 import {
   ORDER_PUSHABLE_STATUSES,
   decideSpxCreate,
@@ -766,10 +766,8 @@ async function handleSpxCookieAction(
       // Trang thai don di theo SPX (giong cron spx-tracking-refresh):
       // lay hang -> SHIPPED, giao thanh cong -> DELIVERED, hoan ->
       // RETURNED, chi khi don con dang van chuyen.
-      const _spxNewStatus = resolveSpxOrderStatus(
-        info,
-        String((order as any).status || "")
-      );
+      const _spxPreviousStatus = String((order as any).status || "");
+      const _spxNewStatus = resolveSpxOrderStatus(info, _spxPreviousStatus);
       if (_spxNewStatus) (order as any).status = _spxNewStatus;
       (order as any).updatedAt = new Date().toISOString();
       // Chi cap nhat trang thai SPX, khong ghi lai toan bo don/items bang
@@ -791,12 +789,7 @@ async function handleSpxCookieAction(
         // Giao một phần: SPX lưu COD đã điều chỉnh (cod_amount) khác COD
         // gốc (origin_cod_amount) sau khi khách nhận một phần — cập nhật
         // COD thực thu + marker phí vào đơn, không bịa số.
-        if (
-          info.allowPartialDelivery &&
-          typeof info.codAmount === "number" &&
-          typeof info.originCodAmount === "number" &&
-          info.codAmount !== info.originCodAmount
-        ) {
+        if (spxIndicatesPartialReturn(info) && typeof info.codAmount === "number") {
           updateData.codAmount = info.codAmount;
           updateData.carrierNote = mergeSpxPartialDeliveryMarker(
             order.carrierNote,
@@ -814,6 +807,11 @@ async function handleSpxCookieAction(
         console.error("[spx track] cap nhat trang thai don loi:", persistErr);
       }
       const effectiveStatus = _spxNewStatus || String((order as any).status || "");
+      if (_spxPreviousStatus === "PARTIAL_RETURN" && !isReturnStatus(effectiveStatus)) {
+        await removeFalsePartialReturnHistory(getPrisma(), order as any).catch((e) =>
+          console.error("[spx track] xoa lich su hoan gia loi:", e)
+        );
+      }
       if (isReturnStatus(effectiveStatus)) {
         await recordCustomerReturnHistory(getPrisma(), order as any, {
           status: effectiveStatus,

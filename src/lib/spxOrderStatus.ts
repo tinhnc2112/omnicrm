@@ -4,7 +4,7 @@
 // - Không kéo lùi RETURNED/CANCELLED; RETURNING không quay về DELIVERED
 //   chỉ vì delivered_time cũ vẫn còn.
 export type SpxTerminalStatus = "DELIVERED" | "RETURNED";
-export type SpxOrderStatus = "SHIPPED" | "DELIVERED" | "RETURNING" | "PARTIAL_RETURN" | "RETURNED";
+export type SpxOrderStatus = "WAITING_SHIPPER" | "SHIPPED" | "DELIVERED" | "RETURNING" | "PARTIAL_RETURN" | "RETURNED";
 export interface SpxStatusInfo {
   pickupTime?: number;
   deliveredTime?: number;
@@ -42,30 +42,92 @@ export function resolveSpxTerminalStatus(info: SpxStatusInfo, currentStatus: str
   return null;
 }
 export function spxIndicatesPartialReturn(info: SpxStatusInfo): boolean {
-  const texts = [info.statusText, info.trackingCodeGroupName, info.trackingCodeSubgroupName, info.events?.[0]?.status, info.events?.[0]?.description].map(normalizeText);
-  if (texts.some((t) => t.includes("partial") || t.includes("mot phan"))) return true;
-  // Giao mot phan da xay ra: SPX luu COD da dieu chinh khac COD goc va
-  // don dang hoan/da giao mot phan (chua returned_time toan bo).
+  // Dang ky dich vu giao mot phan (allow_partial_delivery=1), phi dich vu
+  // hay chu "partial" trong ten dich vu KHONG phai bang chung khach da
+  // nhan mot phan. Portal SPX con tra origin_cod_amount=0 cho van don
+  // thuong chua giao; so COD hien tai voi 0 tung lam moi don tick giao
+  // mot phan bi chuyen thang PARTIAL_RETURN ngay khi con Pending Pickup.
+  //
+  // Chi coi la Hoan 1 phan khi du ca ba moc:
+  // 1) SPX da lay hang va da giao/giao mot phan;
+  // 2) COD thuc thu giam so voi COD goc hop le (>0);
+  // 3) phan con lai dang hoan ve shop hoac da co returned_time.
+  const texts = [
+    info.statusText,
+    info.trackingCodeGroupName,
+    info.trackingCodeSubgroupName,
+    ...(info.events || []).flatMap((event) => [event.status, event.description]),
+  ].map(normalizeText);
+  const explicitPartialDelivery = texts.some(
+    (text) =>
+      text.includes("partial delivery") ||
+      text.includes("partially delivered") ||
+      text.includes("giao mot phan") ||
+      text.includes("giao hang mot phan") ||
+      text.includes("nhan mot phan")
+  );
+  const returning =
+    Boolean(info.returnedTime) ||
+    spxIndicatesReturning(info) ||
+    texts.some(
+      (text) =>
+        text.includes("returning") ||
+        text.includes("return to sender") ||
+        text.includes("return to seller") ||
+        text.includes("dang hoan") ||
+        text.includes("hoan hang") ||
+        text.includes("tra ve nguoi gui") ||
+        text.includes("tra hang ve")
+    );
+  const codAdjusted =
+    typeof info.codAmount === "number" &&
+    Number.isFinite(info.codAmount) &&
+    info.codAmount >= 0 &&
+    typeof info.originCodAmount === "number" &&
+    Number.isFinite(info.originCodAmount) &&
+    info.originCodAmount > 0 &&
+    info.codAmount < info.originCodAmount;
+  const deliveryCompleted = Boolean(info.deliveredTime) || explicitPartialDelivery;
   return Boolean(
     info.allowPartialDelivery &&
-      typeof info.codAmount === "number" &&
-      typeof info.originCodAmount === "number" &&
-      info.codAmount !== info.originCodAmount &&
-      !info.returnedTime
+      info.pickupTime &&
+      deliveryCompleted &&
+      codAdjusted &&
+      returning
   );
 }
 
-export function resolveSpxOrderStatus(info: SpxStatusInfo, currentStatus: string): SpxOrderStatus | null {
+function repairFalsePartialReturn(info: SpxStatusInfo): SpxOrderStatus | null {
+  // Don tung bi gan PARTIAL_RETURN chi vi dang ky giao mot phan/COD goc 0:
+  // tra ve dung moc SPX hien tai. Chi sua khi SPX cho bang chung ro rang;
+  // thong tin thua thi giu nguyen, khong doan.
+  if (info.returnedTime) return "RETURNED";
+  if (info.deliveredTime) return "DELIVERED";
+  if (spxIndicatesReturning(info)) return "RETURNING";
+  if (info.pickupTime) return "SHIPPED";
+  const texts = [info.statusText, info.trackingCodeGroupName, info.trackingCodeSubgroupName]
+    .map(normalizeText);
   if (
-    spxIndicatesPartialReturn(info) &&
-    RETURNABLE_FROM.has(currentStatus) &&
-    currentStatus !== "PARTIAL_RETURN" &&
-    !info.returnedTime
+    texts.some(
+      (text) =>
+        text.includes("pending pickup") ||
+        text.includes("preparing to ship") ||
+        text.includes("cho lay hang") ||
+        text.includes("dang chuan bi hang")
+    )
   )
-    return "PARTIAL_RETURN";
+    return "WAITING_SHIPPER";
+  return null;
+}
+
+export function resolveSpxOrderStatus(info: SpxStatusInfo, currentStatus: string): SpxOrderStatus | null {
+  if (spxIndicatesPartialReturn(info) && RETURNABLE_FROM.has(currentStatus)) {
+    return currentStatus === "PARTIAL_RETURN" ? null : "PARTIAL_RETURN";
+  }
+  if (currentStatus === "PARTIAL_RETURN") return repairFalsePartialReturn(info);
   const terminal = resolveSpxTerminalStatus(info, currentStatus);
   if (terminal) return terminal;
-  if (spxIndicatesReturning(info) && RETURNABLE_FROM.has(currentStatus) && currentStatus !== "RETURNING" && currentStatus !== "PARTIAL_RETURN") return "RETURNING";
+  if (spxIndicatesReturning(info) && RETURNABLE_FROM.has(currentStatus) && currentStatus !== "RETURNING") return "RETURNING";
   if (currentStatus === "WAITING_SHIPPER" && info.pickupTime) return "SHIPPED";
   return null;
 }
