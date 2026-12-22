@@ -55,12 +55,12 @@ test("cron sync endpoints no-op while auto sync is disabled", () => {
 });
 
 test("inbox delta poll is light, SPX autofetch stays gated", () => {
-  // Hop thu tu hien tin webhook da ghi vao Neon bang poll delta 10s
-  // khi tab dang mo; route GET khong quet Graph/SPX khi AUTO_SYNC tat
-  // (da khoa o test tren). SPX autofetch van bi khoa.
+  // Hop thu hien tin webhook ngay bang SSE; chi con luoi an toan 60s
+  // khi duong day hong. Route GET khong quet Graph/SPX khi AUTO_SYNC
+  // tat (da khoa o test tren). SPX autofetch van bi khoa.
   const inbox = read("src/components/conversations/ConversationListColumn.tsx");
-  assert.match(inbox, /AUTO_SYNC_ENABLED \? 5000 : 10000/);
-  assert.match(inbox, /document\.hidden/);
+  assert.match(inbox, /new EventSource\("\/api\/facebook\/conversations\/stream"\)/);
+  assert.match(inbox, /setInterval\(refresh, 60000\)/);
   assert.doesNotMatch(
     inbox,
     /if \(!AUTO_SYNC_ENABLED\) return;\s*const interval = setInterval/
