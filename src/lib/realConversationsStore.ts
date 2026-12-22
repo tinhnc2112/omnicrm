@@ -46,6 +46,12 @@ import {
   type MessageReplySnapshot,
 } from "./messageReplyLogic";
 import {
+  customerNameFromRawConversation,
+  isPlaceholderCustomerName,
+  profileDisplayName,
+  realCustomerName,
+} from "./customerNameLogic.js";
+import {
   attachmentPlaceholder,
   graphAttachmentToMessageAttachment,
   normalizeMessageAttachments,
@@ -713,20 +719,31 @@ export async function handleIncomingWebhookMessage(event: {
 
   // 1. Kiem tra / Khoi tao Customer
   let customer = await prisma.customer.findUnique({ where: { id: customerId } });
-  if (!customer) {
-    let customerName = `Khách Facebook (${event.senderPsid.slice(-4)})`;
-    let customerAvatar = uiAvatar(customerName);
+  if (!customer || isPlaceholderCustomerName(customer.name)) {
+    let customerName = realCustomerName(customer?.name) || `Khách Facebook (${event.senderPsid.slice(-4)})`;
+    let customerAvatar = customer?.avatar || uiAvatar(customerName);
     if (pageAccessToken) {
       try {
         const profile = await metaClient.getUserProfile(event.senderPsid, pageAccessToken);
-        if (profile?.name) {
-          customerName = profile.name;
+        const profileName = profileDisplayName(profile);
+        if (profileName) {
+          customerName = profileName;
           customerAvatar = profile.profile_pic || uiAvatar(customerName);
         }
       } catch {
         // Facebook fallback
       }
     }
+    if (customer && realCustomerName(customerName)) {
+      customer = await prisma.customer.update({
+        where: { id: customerId },
+        data: {
+          name: customerName,
+          avatar: customerAvatar,
+          fbProfileUrl: `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName)}`,
+        },
+      });
+    } else if (!customer) {
     customer = await prisma.customer.upsert({
       where: { id: customerId },
       create: {
@@ -747,8 +764,13 @@ export async function handleIncomingWebhookMessage(event: {
         returnRate: 0,
         isBlacklisted: false,
       },
-      update: {},
-    });
+        update: {},
+      });
+    }
+  }
+
+  if (!customer) {
+    customer = await prisma.customer.findUniqueOrThrow({ where: { id: customerId } });
   }
 
   // Boc tach SDT & Dia chi tu dong
@@ -1136,12 +1158,24 @@ export async function mergeRawConversation(
     existingConv = { ...existingConv, id: conversationId };
   }
 
-  const customerName = customerPart?.name || "Khách Hàng Facebook";
+  let customer = await prisma.customer.findUnique({ where: { id: customerId } });
+  let resolvedName =
+    customerNameFromRawConversation(raw, page.pageId) || realCustomerName(customer?.name);
+  if (!resolvedName && page.pageAccessToken) {
+    try {
+      const profile = await metaClient.getUserProfile(customerPsid, page.pageAccessToken);
+      resolvedName = profileDisplayName(profile);
+    } catch {
+      // Meta chua cap quyen doc profile: giu placeholder, lan sau sua tiep.
+    }
+  }
+  const customerName = resolvedName || "Khách Hàng Facebook";
   const fbThreadUrl = raw.link ? `https://www.facebook.com${raw.link}` : undefined;
-  const fbProfileUrl = `https://www.facebook.com/search/people/?q=${encodeURIComponent(customerName)}`;
+  const fbProfileUrl = resolvedName
+    ? `https://www.facebook.com/search/people/?q=${encodeURIComponent(resolvedName)}`
+    : customer?.fbProfileUrl || null;
   const cleanAvatar = uiAvatar(customerName);
 
-  let customer = await prisma.customer.findUnique({ where: { id: customerId } });
   if (!customer) {
     customer = await prisma.customer.upsert({
       where: { id: customerId },
@@ -1168,13 +1202,13 @@ export async function mergeRawConversation(
     });
   } else {
     const patch: any = {};
-    if (customerPart?.name && customer.name === "Khách Hàng Facebook") {
-      patch.name = customerPart.name;
+    if (resolvedName && isPlaceholderCustomerName(customer.name)) {
+      patch.name = resolvedName;
     }
-    if (!customer.avatar || customer.avatar.includes("ui-avatars.com")) {
+    if (resolvedName && (!customer.avatar || customer.avatar.includes("ui-avatars.com"))) {
       patch.avatar = cleanAvatar;
     }
-    if (customer.fbProfileUrl !== fbProfileUrl) patch.fbProfileUrl = fbProfileUrl;
+    if (resolvedName && customer.fbProfileUrl !== fbProfileUrl) patch.fbProfileUrl = fbProfileUrl;
     if ((customer.fbThreadUrl || null) !== (fbThreadUrl || null)) patch.fbThreadUrl = fbThreadUrl || null;
     if (Object.keys(patch).length > 0) {
       customer = await prisma.customer.update({ where: { id: customerId }, data: patch });
@@ -2270,6 +2304,92 @@ function newManualSyncProgress(): ManualSyncProgress {
   };
 }
 
+
+// Backfill ten that cho khach dang placeholder. Nguon theo thu tu:
+// ten nguoi gui da luu tren tin cu, ten tren don, profile PSID, roi
+// hoi thoai Graph theo PSID (participants/from). Chi sua ten/avatar/
+// link tim kiem; khong cham noi dung tin hay don.
+export async function repairPlaceholderCustomerNames(
+  prisma: any,
+  pages: Array<{ pageId: string; pageAccessToken?: string }>,
+  limit = 60
+): Promise<{ scanned: number; repaired: number }> {
+  const candidates = await prisma.customer.findMany({
+    where: { fbUserPsid: { not: null } },
+    select: { id: true, name: true, fbUserPsid: true, avatar: true },
+    orderBy: { updatedAt: "desc" },
+    take: 500,
+  });
+  const placeholders = candidates
+    .filter((c: any) => isPlaceholderCustomerName(c.name))
+    .slice(0, limit);
+  let repaired = 0;
+  for (const customer of placeholders) {
+    let name: string | null = null;
+    let avatar: string | null = null;
+    const convs = await prisma.conversation.findMany({
+      where: { customerId: customer.id },
+      select: { id: true },
+      take: 5,
+    });
+    if (convs.length > 0) {
+      const msgs = await prisma.message.findMany({
+        where: {
+          conversationId: { in: convs.map((c: any) => c.id) },
+          senderType: "CUSTOMER",
+        },
+        select: { senderName: true },
+        orderBy: { createdAt: "desc" },
+        take: 20,
+      });
+      name = realCustomerName(...msgs.map((m: any) => m.senderName));
+    }
+    if (!name) {
+      const orders = await prisma.order.findMany({
+        where: { customerId: customer.id },
+        select: { customerName: true },
+        orderBy: { createdAt: "desc" },
+        take: 5,
+      }).catch(() => []);
+      name = realCustomerName(...orders.map((o: any) => o.customerName));
+    }
+    if (!name && customer.fbUserPsid) {
+      for (const page of pages) {
+        if (!page.pageAccessToken) continue;
+        try {
+          const profile = await metaClient.getUserProfile(customer.fbUserPsid, page.pageAccessToken);
+          name = profileDisplayName(profile);
+          if (name) avatar = profile.profile_pic || null;
+        } catch {}
+        if (!name) {
+          try {
+            const raw = await metaClient.getConversationByUserId(
+              page.pageId,
+              page.pageAccessToken,
+              customer.fbUserPsid,
+              5
+            );
+            if (raw) name = customerNameFromRawConversation(raw, page.pageId);
+          } catch {}
+        }
+        if (name) break;
+      }
+    }
+    if (name) {
+      await prisma.customer.update({
+        where: { id: customer.id },
+        data: {
+          name,
+          avatar: avatar || (!customer.avatar || customer.avatar.includes("ui-avatars.com") ? uiAvatar(name) : customer.avatar),
+          fbProfileUrl: `https://www.facebook.com/search/people/?q=${encodeURIComponent(name)}`,
+        },
+      });
+      repaired++;
+    }
+  }
+  return { scanned: placeholders.length, repaired };
+}
+
 export async function syncManualConversationsChunk(
   reset = false
 ): Promise<ManualSyncChunkResult> {
@@ -2339,6 +2459,10 @@ export async function syncManualConversationsChunk(
       await saveManualSyncProgress(prisma, progress, lease);
       return toResult(true, 0);
     }
+
+    // Moi lan Dong bo sua toi da 60 ten placeholder; loi backfill
+    // khong duoc chan dong bo tin.
+    await repairPlaceholderCustomerNames(prisma, pagesToSync).catch(() => null);
 
     while (progress.pageIdx < pagesToSync.length) {
       const page = pagesToSync[progress.pageIdx];
@@ -2568,6 +2692,16 @@ async function getAlreadyMergedRawConversations(
     const convIds = [...new Set(candidates.flatMap((c) => c.convIds))];
     const allRawIds = [...new Set(candidates.flatMap((c) => c.rawMessageIds))];
     if (convIds.length === 0) return merged;
+    const placeholderCustomerIds = new Set(
+      (
+        await prisma.customer.findMany({
+          where: { id: { in: [...new Set(candidates.map((c) => c.identity.customerId))] } },
+          select: { id: true, name: true },
+        })
+      )
+        .filter((c: any) => isPlaceholderCustomerName(c.name))
+        .map((c: any) => c.id)
+    );
     const [convRows, messageRows] = await Promise.all([
       prisma.conversation.findMany({
         where: { id: { in: convIds } },
@@ -2594,7 +2728,7 @@ async function getAlreadyMergedRawConversations(
         existingRows: messageRows,
         allowedConversationIds: candidate.convIds,
       });
-      if (done) merged.add(candidate.raw);
+      if (done && !placeholderCustomerIds.has(candidate.identity.customerId)) merged.add(candidate.raw);
     }
   } catch {
     // Loi kiem tra nhanh thi merge day du nhu cu, khong bo sot.
