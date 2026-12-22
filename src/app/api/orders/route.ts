@@ -35,6 +35,7 @@ import { normalizeVietnamesePhone, parseVietnameseAddress } from "@/lib/vietname
 import { preserveSpxMutualCheckMarker } from "@/lib/spxMutualCheck";
 import { preserveSpxPartialDeliveryMarker } from "@/lib/spxPartialDelivery";
 import { isReturnStatus, recordCustomerReturnHistory } from "@/lib/customerReturnHistory";
+import { isPlaceholderCustomerName, realCustomerName } from "@/lib/customerNameLogic.js";
 
 // Danh sach truong hop le duoc phep sua qua PATCH (Chong Mass Assignment).
 // totalAmount/codAmount/isPaid KHONG nam trong danh sach: server tu tinh
@@ -489,7 +490,12 @@ export async function POST(req: NextRequest) {
           returnRate: 0,
           isBlacklisted: false,
         },
-        update: {},
+        // Ten anh sua tay khi tao don la ten chuan: ghi ca ho so khach,
+        // neu khong tai lai trang ten placeholder trong ho so lai thang.
+        // Placeholder thi khong bao gio ghi de ten that da co.
+        update: realCustomerName(finalCustomerName)
+          ? { name: finalCustomerName }
+          : {},
       });
 
       // Chi duong hoi thoai/POS/modal moi gui reuseOpenNewOrder. Server
@@ -540,7 +546,7 @@ export async function POST(req: NextRequest) {
               discount: disc,
               totalAmount,
               codAmount,
-              customerName: finalCustomerName,
+              customerName: realCustomerName(finalCustomerName, target.customerName) || finalCustomerName,
               customerPhone: customerPhone ? customerPhone.trim() : target.customerPhone,
               shippingProvince: normalizedAddress.fullAddress
                 ? addrProvince
@@ -918,7 +924,18 @@ export async function PATCH(req: NextRequest) {
           // bulkPushToCarrier gui "carrier" thay vi "carrierProvider".
           data.carrierProvider = carrierValue || null;
         }
-        if (patch.customerName !== undefined) data.customerName = patch.customerName.trim();
+        if (patch.customerName !== undefined) {
+          const editedName = patch.customerName.trim();
+          // Placeholder tu cache cu khong duoc ghi de ten that tren don.
+          data.customerName =
+            realCustomerName(editedName, o.customerName) || editedName;
+          if (realCustomerName(editedName)) {
+            await tx.customer.updateMany({
+              where: { id: o.customerId },
+              data: { name: editedName },
+            });
+          }
+        }
         if (patch.customerPhone !== undefined) data.customerPhone = patch.customerPhone.trim();
         if (patch.receiverName !== undefined)
           data.receiverName = patch.receiverName?.trim() || null;
