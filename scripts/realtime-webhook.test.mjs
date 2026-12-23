@@ -41,3 +41,18 @@ test("inbox updates instantly via SSE push, not 10s polling", () => {
   assert.match(stream, /event: change/);
   assert.match(stream, /CHECK_INTERVAL_MS = 1000/);
 });
+
+test("seen receipt shows customer avatar under last seen shop message", () => {
+  const chat = read("src/components/conversations/ChatMiddleColumn.tsx");
+  // Avatar nho cua khach + "Da xem HH:MM" duoi dung tin Trang gui cuoi
+  // cung khach da doc (watermark that tu Meta, khong suy doan).
+  assert.match(chat, /msg\.id === seenAgentMessageId/);
+  assert.match(chat, /sizeClassName="w-4 h-4"/);
+  assert.match(chat, /Đã xem \{seenTime\}/);
+  // Gio xem van hien khi shop da gui tin moi hon sau moc khach doc.
+  assert.match(chat, /const seenTime = seenAgentMessageId && lastReadAt/);
+  // Chua xem thi chi dau da gui, khong avatar/da xem.
+  assert.match(chat, /title="Đã chuyển đến khách hàng"/);
+  const route = read("src/app/api/webhooks/facebook/route.ts");
+  assert.match(route, /event\.read\?\.watermark/);
+});

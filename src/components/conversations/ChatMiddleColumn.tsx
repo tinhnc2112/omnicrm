@@ -475,7 +475,9 @@ export function ChatMiddleColumn({
       );
     return seen?.id || "";
   })();
-  const seenTime = isLastAgentSeen
+  // Gio xem hien duoi dung tin Trang gui cuoi cung khach da doc, ke ca
+  // khi shop da gui them tin moi hon sau do (watermark van la moc xem).
+  const seenTime = seenAgentMessageId && lastReadAt
     ? new Intl.DateTimeFormat("vi-VN", {
           hour: "2-digit",
           minute: "2-digit",
@@ -1514,9 +1516,18 @@ export function ChatMiddleColumn({
                     <div className="flex items-center space-x-1 mt-1 px-1 text-[10px] text-[#86868B] tabular-nums">
                       {isLastMessage && <span>{msg.timestamp}</span>}
                       {isAgent && msg.id === seenAgentMessageId ? (
-                        <span className="inline-flex items-center gap-1 text-[#6E6E73] font-medium" title={`Khách đã xem lúc ${seenTime}`}>
-                          <CheckCheck className="w-3.5 h-3.5" />
-                          <span>Đã xem lúc {seenTime}</span>
+                        <span className="inline-flex items-center gap-1 text-[#6E6E73] font-medium" title={`${activeCustomer.name} đã xem lúc ${seenTime}`}>
+                          <CustomerAvatar
+                            name={activeCustomer.name}
+                            avatar={activeCustomer.avatar}
+                            customerId={activeCustomer.id}
+                            channelId={activeConv.channelId}
+                            sizeClassName="w-4 h-4"
+                            iconSizeClassName="w-2 h-2"
+                            showBadge={false}
+                            clickable={false}
+                          />
+                          <span>Đã xem {seenTime}</span>
                         </span>
                       ) : (
                         isAgent && (

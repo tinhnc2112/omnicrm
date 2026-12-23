@@ -68,7 +68,7 @@ export const CustomerAvatar = React.memo(function CustomerAvatar({
 }: CustomerAvatarProps) {
   const cleanName = name || "Khách Hàng Facebook";
   const initials = useMemo(() => getInitials(cleanName), [cleanName]);
-  const initialsSize = sizeClassName.includes("w-6") || sizeClassName.includes("w-7") ? "text-[10px]" : "text-xs";
+  const initialsSize = sizeClassName.includes("w-4") || sizeClassName.includes("w-5") ? "text-[7px]" : sizeClassName.includes("w-6") || sizeClassName.includes("w-7") ? "text-[10px]" : "text-xs";
 
   // Kiểm tra xem avatar có phải là ảnh thực không: ảnh Facebook CDN
   // (fbcdn / scontent) hoặc ảnh đại diện qua graph.facebook.com/picture
