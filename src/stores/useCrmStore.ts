@@ -73,7 +73,7 @@ export function emptyDraftOrder(warehouseId = ""): DraftOrderState {
     transferAmount: 0,
     assignedSale: "Sale Trực Tuyến",
     internalNote: "",
-    printNote: "Cho khách kiểm hàng",
+    printNote: "", // Ghi chu khong cai mac dinh (anh chot 23/12); dong kiem SPX la lua chon rieng khi day don.
     carrierProvider: "",
   };
 }
