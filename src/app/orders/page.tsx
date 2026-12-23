@@ -22,7 +22,6 @@ import {
   Phone,
   Plus,
   Info,
-  StickyNote,
   Menu,
   Filter,
   ShoppingBag,
@@ -727,7 +726,7 @@ export default function OrdersPage() {
   const [createShippingFee, setCreateShippingFee] = useState(0);
   const [createDiscount, setCreateDiscount] = useState(0);
   const [createInternalNote, setCreateInternalNote] = useState("");
-  const [createPrintNote, setCreatePrintNote] = useState("Cho khách kiểm hàng");
+  const [createPrintNote, setCreatePrintNote] = useState("");
   const [createPaymentMethod, setCreatePaymentMethod] = useState<"COD" | "BANK_TRANSFER">("COD");
   const [createTags, setCreateTags] = useState("");
   const [createError, setCreateError] = useState("");
@@ -1291,7 +1290,7 @@ export default function OrdersPage() {
     setCreateShippingFee(0);
     setCreateDiscount(0);
     setCreateInternalNote("");
-    setCreatePrintNote("Cho khách kiểm hàng");
+    setCreatePrintNote("");
     setCreatePaymentMethod("COD");
     setCreateTags("");
     setCreateError("");
@@ -2436,7 +2435,8 @@ export default function OrdersPage() {
               filteredOrders.map((o) => {
                 const isSelected = selectedOrderIdSet.has(o.id);
                 const code = o.code || o.orderCode || o.id.replace(/^order_/, "");
-                const noteText = o.internalNote || o.printNote || "";
+                const noteParts = [o.internalNote, o.printNote].map((n) => (n || "").trim()).filter(Boolean);
+                const noteText = noteParts.join(" · ");
                 const orderItems = o.items || [];
                 const firstItem = orderItems[0];
                 const journeyStep = JOURNEY_STEP[o.status] ?? 0;
@@ -2685,7 +2685,7 @@ export default function OrdersPage() {
                     </TableCell>
                     {/* The/Ghi chú: thẻ đầu tiên + icon ghi chú gộp trong một ô */}
                     <TableCell className="px-2 py-0">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                         {o.tags && o.tags.length > 0 ? (
                         <span
                           className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-muted text-xs text-muted-foreground whitespace-nowrap max-w-[72px] min-w-0 overflow-hidden"
@@ -2701,9 +2701,10 @@ export default function OrdersPage() {
                         {noteText ? (
                         <span
                           title={noteText}
-                          className="inline-flex shrink-0 items-center justify-center cursor-pointer"
+                          className="min-w-0 flex-1 cursor-pointer text-xs leading-4 text-foreground line-clamp-2 break-words"
+                          onClick={() => setSelectedOrderToEdit(o)}
                         >
-                          <StickyNote className="w-4 h-4 text-muted-foreground" />
+                          {noteText}
                         </span>
                       ) : null}
                       </div>
@@ -2927,6 +2928,22 @@ export default function OrdersPage() {
                     ))}
                   </div>
                 )}
+                {/* Ghi chu anh dien: hien thang noi dung, khong icon;
+                    khong ghi chu thi khong hien dong nay. */}
+                {(() => {
+                  const mobileNote = [o.internalNote, o.printNote]
+                    .map((n) => (n || "").trim())
+                    .filter(Boolean)
+                    .join(" · ");
+                  return mobileNote ? (
+                    <div
+                      onClick={() => setSelectedOrderToEdit(o)}
+                      className="cursor-pointer text-[14px] leading-5 text-foreground break-words"
+                    >
+                      {mobileNote}
+                    </div>
+                  ) : null;
+                })()}
                 {/* Duong ke + 2 nut: In don hang | Trang thai */}
                 <div className="flex items-center border-t border-border pt-2">
                   <button
@@ -3724,7 +3741,7 @@ export default function OrdersPage() {
                       type="text"
                       value={createPrintNote}
                       onChange={(e) => setCreatePrintNote(e.target.value)}
-                      placeholder="Cho khách kiểm hàng"
+                      placeholder="Ghi chú in trên đơn (không bắt buộc)"
                       className="h-10 text-[14px]"
                     />
                   </div>
@@ -4041,7 +4058,7 @@ export default function OrdersPage() {
                     type="text"
                     value={createPrintNote}
                     onChange={(e) => setCreatePrintNote(e.target.value)}
-                    placeholder="Cho khách kiểm hàng"
+                    placeholder="Ghi chú in trên đơn (không bắt buộc)"
                     className="h-9 text-[13px]"
                   />
                 </div>
