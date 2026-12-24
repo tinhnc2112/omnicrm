@@ -9,7 +9,6 @@ import {
 import { parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 import { isPlaceholderCustomerName } from "@/lib/customerNameLogic.js";
 import {
-  LANDI_PRODUCTS,
   matchCatalogJar,
   priceLandiOrder,
 } from "@/lib/landiOrderLogic.js";
@@ -199,7 +198,7 @@ export async function POST(req: NextRequest) {
           req,
           {
             success: false,
-            error: `Shop chưa có ${LANDI_PRODUCTS[jar.id].name} hũ ${jar.size}g trong danh mục, cô bác nhắn Zalo 0702287597 giúp shop nhé.`,
+            error: `Shop chưa có ${jar.name} hũ ${jar.size}g trong danh mục, cô bác nhắn Zalo 0702287597 giúp shop nhé.`,
           },
           409
         );
