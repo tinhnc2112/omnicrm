@@ -67,6 +67,9 @@ test("giao dien danh sach + chi tiet + xuat Excel dung chung orderSource", () =>
   const ordersPage = read("src/app/orders/page.tsx");
   assert.match(ordersPage, /from "@\/lib\/orderSource\.js"/);
   assert.match(ordersPage, /title="Đơn từ Landi giavikinhmon"/);
+  // Bieu tuong don Landi: vong tron cam chu L trang, khong pill chu Landi/globe.
+  assert.match(ordersPage, /rounded-full bg-\[#F97316\]/);
+  assert.doesNotMatch(ordersPage, /Globe/);
   assert.match(ordersPage, /creationSource=\{o\.creationSource\} tags=\{o\.tags\}/);
   assert.match(ordersPage, /"Nguồn đơn": orderSourceLabel\(o\)/);
   assert.match(ordersPage, /Tong_hop_theo_nguon/);

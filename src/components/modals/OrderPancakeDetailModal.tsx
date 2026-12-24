@@ -1544,7 +1544,15 @@ export function OrderPancakeDetailModal({
                   </div>
                   <div className="mt-3 flex items-center justify-between gap-2 text-[13px]">
                     <span className="flex min-w-0 items-center gap-2 text-foreground">
-                      {shopLogo ? (
+                      {isLandi ? (
+                        <span
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F97316] text-[15px] font-bold leading-none text-white"
+                          title="Đơn từ Landi giavikinhmon"
+                          aria-label="Đơn từ Landi giavikinhmon"
+                        >
+                          L
+                        </span>
+                      ) : shopLogo ? (
                         <img src={shopLogo} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
                       ) : (
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted">
@@ -2611,7 +2619,15 @@ export function OrderPancakeDetailModal({
                 {sourceDisplay && (
                   <>
                     <span aria-hidden="true">·</span>
-                    {!isLandi && careChannel?.avatar ? (
+                    {isLandi ? (
+                      <span
+                        className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-[#F97316] text-[10px] font-bold leading-none text-white"
+                        title="Đơn từ Landi giavikinhmon"
+                        aria-label="Đơn từ Landi giavikinhmon"
+                      >
+                        L
+                      </span>
+                    ) : careChannel?.avatar ? (
                       <img
                         src={careChannel.avatar}
                         alt=""

@@ -33,7 +33,6 @@ import {
   Users,
   Layers,
   Scale,
-  Globe,
 } from "lucide-react";
 import { useCrmStore, canCancelOrder } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
@@ -405,19 +404,18 @@ const OrderChannelIcon = React.memo(function OrderChannelIcon({
   creationSource?: string;
   tags?: string[];
 }) {
-  // Don tu landi: huy hieu chu "Landi" nen cam dat + icon globe, khac
+  // Don tu landi: vong tron cam chu "L" trang (anh chot 24/12), khac
   // han logo Facebook (anh yeu cau 24/12/2026). Nhan dien bang
   // creationSource "landi", fallback the "Landi giavikinhmon" — don
   // landi van mang channelId kenh Facebook nen phai xet truoc.
   if (isLandiOrder({ creationSource, tags })) {
     return (
       <span
-        className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#C2410C] px-1.5 py-[1px] text-[10px] font-bold leading-none text-white"
+        className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-[#F97316] text-[10px] font-bold leading-none text-white"
         title="Đơn từ Landi giavikinhmon"
         aria-label="Đơn từ Landi giavikinhmon"
       >
-        <Globe className="h-3 w-3" />
-        Landi
+        L
       </span>
     );
   }
@@ -2870,12 +2868,11 @@ export default function OrdersPage() {
                   </span>
                   {isLandiOrder(o) && (
                     <span
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#C2410C] px-1.5 py-[1px] text-[10px] font-bold leading-none text-white"
+                      className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-[#F97316] text-[10px] font-bold leading-none text-white"
                       title="Đơn từ Landi giavikinhmon"
                       aria-label="Đơn từ Landi giavikinhmon"
                     >
-                      <Globe className="h-3 w-3" />
-                      Landi
+                      L
                     </span>
                   )}
                   <span className="ml-auto text-[13px] text-muted-foreground tabular-nums shrink-0">
