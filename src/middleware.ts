@@ -36,7 +36,7 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 // authenticate CRON_SECRET itself (fail-closed in cronAuth); no data is
 // public without that secret. Upload downloads are token-gated in-route
 // (Meta fetches them without a browser cookie).
-const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh", "/api/public/landi-order", "/api/public/landi-test-cleanup"]);
+const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh", "/api/public/landi-order"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
 // Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
@@ -45,7 +45,7 @@ const PUBLIC_PREFIX = ["/api/auth/"];
 // dang xuat), deu phai qua kiem tra Origin/Referer.
 // Cron routes authenticate with CRON_SECRET, not the browser cookie, so
 // CSRF origin checks do not apply to them either.
-const CSRF_EXEMPT = new Set(["/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh", "/api/public/landi-order", "/api/public/landi-test-cleanup"]);
+const CSRF_EXEMPT = new Set(["/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh", "/api/public/landi-order"]);
 const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 // Chuan hoa host de so sanh origin: 127.0.0.1 / ::1 / localhost la cung
