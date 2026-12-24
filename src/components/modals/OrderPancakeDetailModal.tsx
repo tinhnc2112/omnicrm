@@ -2871,7 +2871,6 @@ export function OrderPancakeDetailModal({
                     placeholder="0"
                     onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) => setCarrierFee(Number(e.target.value) || 0)}
-                    placeholder="0"
                     className="h-10 text-right text-[13px] font-medium tabular-nums"
                   />
                 </div>

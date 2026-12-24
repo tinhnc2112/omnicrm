@@ -74,3 +74,12 @@ test("gõ giảm giá/phí giữ đúng số đã gõ, không chèn 0 cuối", (
   assert.equal(type(5000, "⌫⌫⌫⌫"), 0);
   assert.equal(type(0, "5⌫7"), 7);
 });
+
+test("không ô tiền nào trùng thuộc tính placeholder (lỗi build 24/12)", () => {
+  for (const f of [...MONEY_FILES, "src/app/products/page.tsx"]) {
+    const src = read(f);
+    for (const m of src.matchAll(/<(?:input|Input)\b[^>]*?\/>/gs)) {
+      assert.ok((m[0].match(/placeholder=/g) || []).length <= 1, `${f}: trùng placeholder`);
+    }
+  }
+});
