@@ -27,13 +27,16 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 // - /api/cron/spx-tracking-refresh: lam moi hanh trinh SPX hang ngay cho don
 //   dang van chuyen, tu xac thuc bang CRON_SECRET trong route
 //   (xem src/app/api/cron/spx-tracking-refresh/route.ts)
+// - /api/public/landi-order: form dat hang landi giavikinhmon.vercel.app
+//   goi den, route tu kiem tra Origin allowlist + honeypot + rate-limit
+//   va tinh lai gia phia server (xem src/app/api/public/landi-order/route.ts)
 // Tat ca page va route API con lai deu doi phien dang nhap hop le.
 // The two diagnostic crons (find-customer, spx-tracking-health) are in
 // this set too: middleware lets them through ONLY so the route can
 // authenticate CRON_SECRET itself (fail-closed in cronAuth); no data is
 // public without that secret. Upload downloads are token-gated in-route
 // (Meta fetches them without a browser cookie).
-const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh"]);
+const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh", "/api/public/landi-order"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
 // Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
@@ -42,7 +45,7 @@ const PUBLIC_PREFIX = ["/api/auth/"];
 // dang xuat), deu phai qua kiem tra Origin/Referer.
 // Cron routes authenticate with CRON_SECRET, not the browser cookie, so
 // CSRF origin checks do not apply to them either.
-const CSRF_EXEMPT = new Set(["/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh"]);
+const CSRF_EXEMPT = new Set(["/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh", "/api/public/landi-order"]);
 const CSRF_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 // Chuan hoa host de so sanh origin: 127.0.0.1 / ::1 / localhost la cung
