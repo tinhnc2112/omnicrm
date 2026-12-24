@@ -1031,7 +1031,9 @@ export default function ProductsPage() {
                       <td className="py-2 px-3 text-right">
                         <input
                           type="text"
-                          value={Number(v.costPrice || 0).toLocaleString("vi-VN") + " đ"}
+                          value={v.costPrice ? Number(v.costPrice).toLocaleString("vi-VN") + " đ" : ""}
+                          placeholder="0 đ"
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => {
                             const num = Number(e.target.value.replace(/\D/g, "")) || 0;
                             updateVariantById(v.id, { costPrice: num });
@@ -1044,7 +1046,9 @@ export default function ProductsPage() {
                       <td className="py-2 px-3 text-right">
                         <input
                           type="text"
-                          value={Number(v.price || 0).toLocaleString("vi-VN") + " đ"}
+                          value={v.price ? Number(v.price).toLocaleString("vi-VN") + " đ" : ""}
+                          placeholder="0 đ"
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => {
                             const num = Number(e.target.value.replace(/\D/g, "")) || 0;
                             updateVariantById(v.id, { price: num });

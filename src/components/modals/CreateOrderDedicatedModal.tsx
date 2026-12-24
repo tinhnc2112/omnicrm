@@ -571,6 +571,8 @@ export function CreateOrderDedicatedModal({
                         type="number"
                         min="0"
                         value={draftOrder.discount || ""}
+                        placeholder="0"
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => setDraftField("discount", Number(e.target.value) || 0)}
                         className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-[#1D1D1F]"
                       />
@@ -581,6 +583,8 @@ export function CreateOrderDedicatedModal({
                         type="number"
                         min="0"
                         value={draftOrder.shippingFee || ""}
+                        placeholder="0"
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => setDraftField("shippingFee", Number(e.target.value) || 0)}
                         className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-[#1D1D1F]"
                       />
@@ -940,7 +944,9 @@ export function CreateOrderDedicatedModal({
                               type="number"
                               min="0"
                               step="1000"
-                              value={item.unitPrice}
+                              value={item.unitPrice || ""}
+                              placeholder="0"
+                              onFocus={(e) => e.currentTarget.select()}
                               onChange={(e) => updateOrderItemPrice(idx, Number(e.target.value) || 0)}
                               className="h-8 w-20 px-1.5 border border-gray-300 rounded text-[13px] font-medium text-gray-900 bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500"
                               title="Chỉnh sửa đơn giá"
@@ -1038,7 +1044,9 @@ export function CreateOrderDedicatedModal({
                     <span>-</span>
                     <input
                       type="number"
-                      value={draftOrder.discount || 0}
+                      value={draftOrder.discount || ""}
+                      placeholder="0"
+                      onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) => setDraftField("discount", Number(e.target.value))}
                       className="h-8 w-20 px-2 bg-white border border-[#D2D2D7] rounded text-right font-normal text-[13px] tabular-nums"
                     />

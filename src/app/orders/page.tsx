@@ -3709,7 +3709,9 @@ export default function OrdersPage() {
                           <Input
                             type="number"
                             min={0}
-                            value={createDiscount}
+                            value={createDiscount || ""}
+                            placeholder="0"
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) => setCreateDiscount(Math.max(0, Number(e.target.value) || 0))}
                             className="h-10 text-[14px] tabular-nums"
                           />
@@ -3719,7 +3721,9 @@ export default function OrdersPage() {
                           <Input
                             type="number"
                             min={0}
-                            value={createShippingFee}
+                            value={createShippingFee || ""}
+                            placeholder="0"
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) => setCreateShippingFee(Math.max(0, Number(e.target.value) || 0))}
                             className="h-10 text-[14px] tabular-nums"
                           />
@@ -4008,7 +4012,9 @@ export default function OrdersPage() {
                         <Input
                           type="number"
                           min={0}
-                          value={it.unitPrice}
+                          value={it.unitPrice || ""}
+                          placeholder="0"
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => handleCreateUpdateItemPrice(idx, Number(e.target.value) || 0)}
                           className="h-8 w-24 px-2 text-right text-[13px] tabular-nums"
                         />
@@ -4035,7 +4041,9 @@ export default function OrdersPage() {
                   <Input
                     type="number"
                     min={0}
-                    value={createShippingFee}
+                    value={createShippingFee || ""}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) => setCreateShippingFee(Math.max(0, Number(e.target.value) || 0))}
                     className="h-9 text-[13px] tabular-nums"
                   />
@@ -4045,7 +4053,9 @@ export default function OrdersPage() {
                   <Input
                     type="number"
                     min={0}
-                    value={createDiscount}
+                    value={createDiscount || ""}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) => setCreateDiscount(Math.max(0, Number(e.target.value) || 0))}
                     className="h-9 text-[13px] tabular-nums"
                   />

@@ -1340,7 +1340,9 @@ export function PosOrderRightColumn() {
                               type="number"
                               min="0"
                               step="1000"
-                              value={it.unitPrice}
+                              value={it.unitPrice || ""}
+                              placeholder="0"
+                              onFocus={(e) => e.currentTarget.select()}
                               onChange={(e) => updateOrderItemPrice(idx, Number(e.target.value) || 0)}
                               className="h-8 w-20 px-1.5 border border-zinc-300 rounded text-[13px] font-medium text-[#1D1D1F] bg-white text-right tabular-nums focus:outline-hidden focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                               title="Bấm vào để chỉnh sửa giá tiền sản phẩm này"
@@ -1400,7 +1402,9 @@ export function PosOrderRightColumn() {
                 <span>Phí giao hàng:</span>
                 <input
                   type="number"
-                  value={draftOrder.shippingFee}
+                  value={draftOrder.shippingFee || ""}
+                  placeholder="0"
+                  onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setDraftField("shippingFee", Number(e.target.value) || 0)}
                   className="w-28 h-9 px-3 text-right border border-[#D2D2D7] rounded-lg text-[13px] bg-[#F5F5F7] tabular-nums font-normal"
                 />
@@ -1410,7 +1414,9 @@ export function PosOrderRightColumn() {
                 <span>Giảm giá:</span>
                 <input
                   type="number"
-                  value={draftOrder.discount}
+                  value={draftOrder.discount || ""}
+                  placeholder="0"
+                  onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setDraftField("discount", Number(e.target.value) || 0)}
                   className="w-28 h-9 px-3 text-right border border-[#D2D2D7] rounded-lg text-[13px] bg-[#F5F5F7] tabular-nums font-normal"
                 />

@@ -122,11 +122,12 @@ a, button {
   background: #94a3b8;
 }
 
-/* Làm mềm: chữ đậm <strong>/<b> chỉ còn medium, vùng bôi đen nhạt thay cho xanh đậm */
+/* Làm mềm: chữ đậm <strong>/<b> chỉ còn medium. Bôi đen chữ: nền xanh rõ,
+   chữ trắng tương phản cao (anh chốt 24/12/2026, màu trắng đục cũ khó nhìn). */
 strong, b {
   font-weight: 500;
 }
 ::selection {
-  background: #e2e8f0;
-  color: #0f172a;
+  background: #2563eb;
+  color: #ffffff;
 }

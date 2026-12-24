@@ -1795,6 +1795,7 @@ export function OrderPancakeDetailModal({
                           type="number"
                           min="0"
                           value={carrierFee || ""}
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => setCarrierFee(Number(e.target.value) || 0)}
                           placeholder="Phí vận chuyển"
                           className="h-11 w-full rounded-lg border border-[#D2D2D7] px-3 text-[14px]"
@@ -1889,6 +1890,8 @@ export function OrderPancakeDetailModal({
                           type="number"
                           min="0"
                           value={discount || ""}
+                          placeholder="0"
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => setDiscount(Number(e.target.value) || 0)}
                           className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-foreground"
                         />
@@ -1899,6 +1902,8 @@ export function OrderPancakeDetailModal({
                           type="number"
                           min="0"
                           value={shippingFee || ""}
+                          placeholder="0"
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => setShippingFee(Number(e.target.value) || 0)}
                           className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-foreground"
                         />
@@ -1909,6 +1914,8 @@ export function OrderPancakeDetailModal({
                           type="number"
                           min="0"
                           value={transferAmount || ""}
+                          placeholder="0"
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => setTransferAmount(Number(e.target.value) || 0)}
                           className="mt-1 h-11 w-full rounded-lg border border-[#D2D2D7] px-2 text-[14px] text-foreground"
                         />
@@ -2305,7 +2312,9 @@ export function OrderPancakeDetailModal({
                               type="number"
                               min="0"
                               step="1000"
-                              value={it.unitPrice}
+                              value={it.unitPrice || ""}
+                              placeholder="0"
+                              onFocus={(e) => e.currentTarget.select()}
                               onChange={(e) =>
                                 handleUpdateItemPrice(idx, Number(e.target.value) || 0)
                               }
@@ -2431,7 +2440,9 @@ export function OrderPancakeDetailModal({
                     <div className="flex items-center space-x-1">
                       <Input
                         type="number"
-                        value={discount}
+                        value={discount || ""}
+                        placeholder="0"
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => setDiscount(Number(e.target.value) || 0)}
                         className="h-8 w-24 px-1.5 text-right text-xs tabular-nums"
                       />
@@ -2445,7 +2456,9 @@ export function OrderPancakeDetailModal({
                       <Input
                         type="number"
                         disabled={isFreeShipping}
-                        value={isFreeShipping ? 0 : shippingFee}
+                        value={isFreeShipping ? "" : shippingFee || ""}
+                        placeholder="0"
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => setShippingFee(Number(e.target.value) || 0)}
                         className="h-8 w-24 px-1.5 text-right text-xs tabular-nums"
                       />
@@ -2458,7 +2471,9 @@ export function OrderPancakeDetailModal({
                     <div className="flex items-center space-x-1">
                       <Input
                         type="number"
-                        value={surcharge}
+                        value={surcharge || ""}
+                        placeholder="0"
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => setSurcharge(Number(e.target.value) || 0)}
                         className="h-8 w-24 px-1.5 text-right text-xs tabular-nums"
                       />
@@ -2490,7 +2505,9 @@ export function OrderPancakeDetailModal({
                       <div className="flex items-center space-x-1">
                         <Input
                           type="number"
-                          value={transferAmount}
+                          value={transferAmount || ""}
+                          placeholder="0"
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => setTransferAmount(Number(e.target.value) || 0)}
                           className="h-8 w-24 px-1.5 text-right text-xs tabular-nums"
                         />
@@ -2850,7 +2867,9 @@ export function OrderPancakeDetailModal({
                   <Input
                     id="carrier-fee"
                     type="number"
-                    value={carrierFee}
+                    value={carrierFee || ""}
+                    placeholder="0"
+                    onFocus={(e) => e.currentTarget.select()}
                     onChange={(e) => setCarrierFee(Number(e.target.value) || 0)}
                     placeholder="0"
                     className="h-10 text-right text-[13px] font-medium tabular-nums"
