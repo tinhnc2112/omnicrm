@@ -22,7 +22,7 @@ const price = (items, promoActive = true) =>
   priceLandiOrder({ ...base, promoActive, items });
 
 test("gia combo trong gio uu dai khop landi", () => {
-  assert.equal(price([{ type: "combo", key: "hanhtoi", qty: 1 }]).totalAmount, 96000);
+  assert.equal(price([{ type: "combo", key: "hanhtoi", qty: 1 }]).totalAmount, 116000);
   assert.equal(price([{ type: "combo", key: "hanhtoisa", qty: 1 }]).totalAmount, 138000);
   assert.equal(price([{ type: "combo", key: "bepnha5", qty: 1 }]).totalAmount, 215000);
   assert.equal(price([{ type: "combo", key: "giadinh4", qty: 1 }]).totalAmount, 258000);
@@ -41,14 +41,24 @@ test("combo 4 hu + combo 5 hu = 473.000, khong giam hai lan", () => {
 test("het gio uu dai: combo va hu le ve gia thuong", () => {
   assert.equal(price([{ type: "combo", key: "hanhtoisa", qty: 1 }], false).totalAmount, 168000);
   assert.equal(price([{ type: "combo", key: "giadinh4", qty: 1 }], false).totalAmount, 358000);
-  assert.equal(price([{ type: "jar", id: "hanh", size: 200, qty: 1 }], false).totalAmount, 107000);
+  assert.equal(price([{ type: "jar", id: "hanh", size: 200, qty: 1 }], false).totalAmount, 127000);
 });
 
-test("ship: duoi 200g phi 20.000, tu 200g mien phi", () => {
+test("ship: duoi 300g phi 20.000, tu 300g mien phi (anh chot 24/12/2026)", () => {
   const one = price([{ type: "jar", id: "hanh", size: 100, qty: 1 }]);
   assert.equal(one.shippingFee, 20000);
   assert.equal(one.totalAmount, 70000);
-  assert.equal(price([{ type: "jar", id: "hanh", size: 200, qty: 1 }]).shippingFee, 0);
+  assert.equal(price([{ type: "jar", id: "hanh", size: 200, qty: 1 }]).shippingFee, 20000);
+  // Gio 200g (combo hanh + toi 96.000) van chiu ship 20.000.
+  const combo200 = price([{ type: "combo", key: "hanhtoi", qty: 1 }]);
+  assert.equal(combo200.grams, 200);
+  assert.equal(combo200.shippingFee, 20000);
+  assert.equal(combo200.totalAmount, 116000);
+  // Gio 300g (combo 3 hu 138.000) mien phi ship.
+  const combo300 = price([{ type: "combo", key: "hanhtoisa", qty: 1 }]);
+  assert.equal(combo300.grams, 300);
+  assert.equal(combo300.shippingFee, 0);
+  assert.equal(combo300.totalAmount, 138000);
 });
 
 test("giam mot muc cao nhat: 5 hu 100g -20k, 4 hu 200g -50k, du 8 loai -50k", () => {

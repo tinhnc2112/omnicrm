@@ -8,7 +8,8 @@
 // Giam gia: tu 5 hu 100g -20.000; tu 4 hu 200g -50.000; tong tren
 // 800g -50.000; du 8 loai -50.000. Mot muc cao nhat, khong cong don.
 // Phan giam da nam trong gia combo (4 hu/5 hu/du 8) khong tru hai lan
-// — khop ham calc() tren landi. Ship: tu 200g mien phi, duoi 200g 20.000.
+// — khop ham calc() tren landi. Ship: tu 300g mien phi, duoi 300g
+// 20.000 (anh chot sang 24/12/2026, truoc la tu 200g).
 
 export const LANDI_PRODUCTS = {
   hanh:  { name: "Bột hành",  keywords: ["hanh"],          price: { 100: 50000, 200: 82000 } },
@@ -135,7 +136,7 @@ export function priceLandiOrder(input) {
   const subtotal = jarLines.reduce((s, l) => s + l.unitPrice * l.qty, 0);
   // discount = chenh gia le/combo (embedded) + giam them; total khop landi.
   const discount = subtotal - comboSubtotal + extraDiscount;
-  const shippingFee = grams >= 200 ? 0 : 20000;
+  const shippingFee = grams >= 300 ? 0 : 20000;
   const totalAmount = comboSubtotal - extraDiscount + shippingFee;
 
   return {
