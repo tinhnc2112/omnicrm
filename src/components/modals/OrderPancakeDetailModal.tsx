@@ -37,6 +37,7 @@ import { useCrmStore, canCancelOrder } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
 import { Order, OrderItem, OrderStatus, CarrierProvider, Product } from "@/types";
 import { detectCarrier } from "@/lib/phoneHelpers";
+import { isLandiOrder, LANDI_SOURCE_LABEL } from "@/lib/orderSource.js";
 import { safeHttpsUrl } from "@/lib/facebookUrlHelper";
 import { parseVietnameseAddress } from "@/lib/vietnameseAddressParser";
 import { validateOrderForCarrier } from "@/lib/orderShippingValidation";
@@ -816,6 +817,12 @@ export function OrderPancakeDetailModal({
     [channels, order]
   );
   const careStaffDisplay = careChannel?.name || order?.channelName || "";
+  // Don tu landi: cho hien nguon/kenh phai ghi "Landi giavikinhmon",
+  // khong ghi ten Trang Facebook (don landi mang channelId kenh
+  // Facebook mac dinh). Chi doi chu hien thi; careStaff luu xuong
+  // van la careStaffDisplay nhu cu, khong doi du lieu don.
+  const isLandi = isLandiOrder(order);
+  const sourceDisplay = isLandi ? LANDI_SOURCE_LABEL : careStaffDisplay;
 
   const handleAddProduct = (prod: Product, variant?: any) => {
     // Ten mon = ten goc trong kho, KHONG gan " (ten bien the)".
@@ -968,8 +975,8 @@ export function OrderPancakeDetailModal({
   // Khach cua don (de lay tong don / tong tien / ti le hoan that).
   const cust = order?.customerId ? (customers as any)?.[order.customerId] : undefined;
   // Ten + logo shop tren the San pham: ten Trang cua don.
-  const shopName = careChannel?.name || order?.channelName || "";
-  const shopLogo = careChannel?.avatar || "";
+  const shopName = isLandi ? LANDI_SOURCE_LABEL : careChannel?.name || order?.channelName || "";
+  const shopLogo = isLandi ? "" : careChannel?.avatar || "";
   // Gio tao don dang HH:MM (mau chi hien gio).
   const createdTimeStr = (() => {
     if (!order?.createdAt) return "";
@@ -1187,7 +1194,7 @@ export function OrderPancakeDetailModal({
       <div className="flex items-center justify-between gap-2 text-[13px]">
         {suffix === "mobile" ? (
           <span className="min-w-0 truncate text-muted-foreground">
-            Nhân viên chăm sóc: <span className="font-medium text-foreground">{careStaffDisplay || "—"}</span>
+            Nhân viên chăm sóc: <span className="font-medium text-foreground">{sourceDisplay || "—"}</span>
           </span>
         ) : (
           <span />
@@ -2601,17 +2608,17 @@ export function OrderPancakeDetailModal({
               <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
                 <Calendar className="h-3.5 w-3.5 shrink-0" />
                 <span className="shrink-0 font-medium tabular-nums text-foreground">{createdAtStr}</span>
-                {careStaffDisplay && (
+                {sourceDisplay && (
                   <>
                     <span aria-hidden="true">·</span>
-                    {careChannel?.avatar ? (
+                    {!isLandi && careChannel?.avatar ? (
                       <img
                         src={careChannel.avatar}
                         alt=""
                         className="h-5 w-5 shrink-0 rounded-full object-cover"
                       />
                     ) : null}
-                    <span className="truncate">{careStaffDisplay}</span>
+                    <span className="truncate">{sourceDisplay}</span>
                   </>
                 )}
               </div>

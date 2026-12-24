@@ -33,11 +33,13 @@ import {
   Users,
   Layers,
   Scale,
+  Globe,
 } from "lucide-react";
 import { useCrmStore, canCancelOrder } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
 import { CarrierProvider, Order, OrderItem, OrderStatus, Product, ProductVariant } from "@/types";
 import { detectCarrier } from "@/lib/phoneHelpers";
+import { isLandiOrder, orderSourceLabel, summarizeOrdersBySource } from "@/lib/orderSource.js";
 import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 import {
   getOrderPaymentSummary,
@@ -395,10 +397,30 @@ const formatVND = (n?: number) => `${(n ?? 0).toLocaleString("vi-VN")}đ`;
 const OrderChannelIcon = React.memo(function OrderChannelIcon({
   channelId,
   channelName,
+  creationSource,
+  tags,
 }: {
   channelId?: string;
   channelName?: string;
+  creationSource?: string;
+  tags?: string[];
 }) {
+  // Don tu landi: huy hieu chu "Landi" nen cam dat + icon globe, khac
+  // han logo Facebook (anh yeu cau 24/12/2026). Nhan dien bang
+  // creationSource "landi", fallback the "Landi giavikinhmon" — don
+  // landi van mang channelId kenh Facebook nen phai xet truoc.
+  if (isLandiOrder({ creationSource, tags })) {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#C2410C] px-1.5 py-[1px] text-[10px] font-bold leading-none text-white"
+        title="Đơn từ Landi giavikinhmon"
+        aria-label="Đơn từ Landi giavikinhmon"
+      >
+        <Globe className="h-3 w-3" />
+        Landi
+      </span>
+    );
+  }
   const id = (channelId || "").toLowerCase();
   const name = (channelName || "").toLowerCase();
   const isZalo = id.startsWith("zalo") || name.includes("zalo");
@@ -434,22 +456,9 @@ const OrderChannelIcon = React.memo(function OrderChannelIcon({
   );
 });
 
-// Nhan nguon don cho file xuat Excel: ten Trang Facebook that, "Zalo",
-// "TikTok"; khong ro nguon thi de trong, khong bia.
-function orderSourceLabel(o: {
-  channelId?: string;
-  channelName?: string;
-  pageName?: string;
-}): string {
-  const id = (o.channelId || "").toLowerCase();
-  const name = (o.channelName || "").toLowerCase();
-  if (id.startsWith("zalo") || name.includes("zalo")) return "Zalo";
-  if (id.startsWith("tiktok") || id.includes("tiktok") || name.includes("tiktok"))
-    return "TikTok";
-  const page = o.pageName || o.channelName || "";
-  if (id.startsWith("fb_") || page) return page ? `Facebook: ${page}` : "Facebook";
-  return o.channelName || "";
-}
+// Nhan nguon don (cot "Nguon don" file xuat Excel + tong hop theo
+// nguon): dung chung @/lib/orderSource.js — landi tach rieng khoi
+// Facebook, don Facebook giu nguyen "Facebook: <ten Trang>".
 
 export default function OrdersPage() {
   const { ordersPageItems: orders, ordersPageMeta, ordersById, customers, products, warehouses, channels, updateOrderStatus, updateOrderInfo, updateCustomer, bulkUpdateOrdersStatus, bulkPushToCarrier, deleteOrder, fetchOrdersPage } = useCrmStore(
@@ -1562,6 +1571,15 @@ export default function OrdersPage() {
     const worksheet = XLSX.utils.json_to_sheet(safeRows);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Danh_sach_don_hang");
+    // Tong hop theo nguon: moi nguon mot dong rieng — Landi
+    // giavikinhmon tach khoi Facebook (anh yeu cau 24/12/2026).
+    const summaryRows = summarizeOrdersBySource(rowsSource).map((r) => ({
+      "Nguồn đơn": r.source,
+      "Số đơn": r.orderCount,
+      "Tổng tiền thu hộ (COD)": r.codTotal,
+    }));
+    const summarySheet = XLSX.utils.json_to_sheet(summaryRows);
+    XLSX.utils.book_append_sheet(workbook, summarySheet, "Tong_hop_theo_nguon");
     XLSX.writeFile(workbook, `FB_CRM_DonHang_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
@@ -2512,7 +2530,7 @@ export default function OrdersPage() {
                         bam ten khach moi mo chi tiet */}
                     <TableCell className="px-3 py-0">
                       <div className="flex items-center gap-1.5 whitespace-nowrap">
-                        <OrderChannelIcon channelId={o.channelId} channelName={o.channelName} />
+                        <OrderChannelIcon channelId={o.channelId} channelName={o.channelName} creationSource={o.creationSource} tags={o.tags} />
                         <span
                           onClick={() => handleCopyCode(code)}
                           className="font-medium text-primary hover:text-primary/80 cursor-pointer"
@@ -2850,6 +2868,16 @@ export default function OrdersPage() {
                   <span className="text-[17px] font-semibold text-foreground truncate">
                     {code}
                   </span>
+                  {isLandiOrder(o) && (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#C2410C] px-1.5 py-[1px] text-[10px] font-bold leading-none text-white"
+                      title="Đơn từ Landi giavikinhmon"
+                      aria-label="Đơn từ Landi giavikinhmon"
+                    >
+                      <Globe className="h-3 w-3" />
+                      Landi
+                    </span>
+                  )}
                   <span className="ml-auto text-[13px] text-muted-foreground tabular-nums shrink-0">
                     {orderTimeStr(o)}
                   </span>
