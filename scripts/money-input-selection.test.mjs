@@ -14,6 +14,10 @@ test("bôi đen chữ nền xanh, chữ trắng tương phản cao", () => {
   const css = read("src/app/globals.css");
   assert.match(css, /::selection \{\s*background: #2563eb;\s*color: #ffffff;\s*\}/);
   assert.doesNotMatch(css, /::selection \{\s*background: #e2e8f0;/);
+  // Lớp selection: ở layout từng đè CSS chung bằng màu trắng đục.
+  const layout = read("src/app/layout.tsx");
+  assert.match(layout, /selection:bg-\[#2563eb\] selection:text-white/);
+  assert.doesNotMatch(layout, /selection:bg-\[#E8E8ED\]/);
 });
 
 const MONEY_FILES = [

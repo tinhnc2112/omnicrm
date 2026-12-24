@@ -29,7 +29,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="vi" className={`${mono.variable}`}>
-      <body className="antialiased min-h-dvh flex flex-col bg-white font-sans text-sm text-[#1D1D1F] selection:bg-[#E8E8ED] selection:text-[#1D1D1F]">
+      <body className="antialiased min-h-dvh flex flex-col bg-white font-sans text-sm text-[#1D1D1F] selection:bg-[#2563eb] selection:text-white">
         <AppShell>{children}</AppShell>
       </body>
     </html>
