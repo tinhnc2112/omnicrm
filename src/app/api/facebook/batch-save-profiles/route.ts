@@ -337,12 +337,29 @@ type KnownCustomer = {
       });
     }
 
+    // Tra avatar theo dung customerId da khop de client cap nhat danh
+    // sach Hop thu ngay, khong phai khop lai theo link thread tren
+    // client (diem khien avatar truoc day chi hien sau khi click).
+    const resolvedAvatars = filterConflictingAssignments(assignments)
+      .filter((a) => {
+        if (!a.realAvatar) return false;
+        const cust = knownCustomers.get(a.customerId);
+        if (cust?.fbGlobalUid && cust.fbGlobalUid !== a.globalId) return false;
+        const uidOwner = ownerByGlobalUid.get(a.globalId);
+        return !uidOwner || uidOwner === a.customerId;
+      })
+      .map((a) => ({
+        customerId: a.customerId,
+        globalId: a.globalId,
+        avatarUrl: a.realAvatar,
+      }));
     return NextResponse.json({
       ok: true,
       updatedCount,
       withAvatar: probeWithAvatar,
       savedAvatarCount: savedCustomers.size,
       skippedRealAvatar: skipped,
+      resolvedAvatars,
     });
   } catch (error) {
     return NextResponse.json(

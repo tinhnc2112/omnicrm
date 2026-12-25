@@ -482,6 +482,151 @@ function applyBatchAvatarUpdates(
   return { conversations: updatedConvs, customers: updatedCusts };
 }
 
+// Server da khop dung khach (thread/UID/Graph thread map) va tra ve
+// resolvedAvatars theo customerId: ap dung thang vao danh sach Hop thu
+// theo customerId nhu duong click mo hoi thoai, khong phu thuoc link
+// thread tren client co khop hay khong. Day la diem truoc day khien
+// avatar chi hien sau khi click vao cuoc tro chuyen.
+function applyResolvedAvatars(
+  state: { conversations: Conversation[]; customers: Record<string, Customer> },
+  resolved: any[]
+): { conversations: Conversation[]; customers: Record<string, Customer> } {
+  const byCustomer = new Map<string, any>();
+  for (const r of resolved || []) {
+    if (r?.customerId && isRealFbcdnAvatarUrl(r.avatarUrl)) {
+      byCustomer.set(String(r.customerId), r);
+    }
+  }
+  if (byCustomer.size === 0) return state;
+  const conversations = state.conversations.map((c) => {
+    const r = byCustomer.get(c.customerId);
+    if (!r || isRealFbcdnAvatarUrl(c.customerAvatar)) return c;
+    return {
+      ...c,
+      customerAvatar: r.avatarUrl as string,
+      ...(r.globalId
+        ? { customerFbProfileUrl: `https://facebook.com/${r.globalId}` }
+        : {}),
+    };
+  });
+  const customers = { ...state.customers };
+  for (const [cid, r] of byCustomer) {
+    const cust = customers[cid];
+    if (cust && !isRealFbcdnAvatarUrl(cust.avatar)) {
+      customers[cid] = {
+        ...cust,
+        avatar: r.avatarUrl as string,
+        ...(r.globalId
+          ? { fbGlobalUid: String(r.globalId), fbProfileUrl: `https://facebook.com/${r.globalId}` }
+          : {}),
+      };
+    }
+  }
+  return { conversations, customers };
+}
+
+// Luu ket qua quet Extension xuong server roi cap nhat danh sach ngay
+// theo customerId server tra ve (kem khop thread tren client lam du phong).
+async function saveBatchAvatarsAndApply(
+  pageId: string,
+  batchThreads: any[],
+  extraBody: Record<string, unknown> = {}
+): Promise<any | null> {
+  try {
+    const res = await fetch("/api/facebook/batch-save-profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pageId,
+        updates: toBatchAvatarUpdates(batchThreads),
+        ...extraBody,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    useCrmStore.setState((state) =>
+      applyResolvedAvatars(
+        applyBatchAvatarUpdates(state, batchThreads),
+        Array.isArray(data?.resolvedAvatars) ? data.resolvedAvatars : []
+      )
+    );
+    return res.ok && data?.ok ? data : null;
+  } catch {
+    useCrmStore.setState((state) => applyBatchAvatarUpdates(state, batchThreads));
+    return null;
+  }
+}
+
+// Avatar that nhat trong cac nguon cua cung 1 khach: du lieu khach server
+// vua tra, avatar tren hoi thoai, avatar cu trong store. Danh sach phai
+// hien anh that ngay khi tai, khong cho click mo hoi thoai moi nap.
+function bestCustomerAvatar(...candidates: unknown[]): string {
+  for (const c of candidates) {
+    if (isRealFbcdnAvatarUrl(c)) return c;
+  }
+  for (const c of candidates) {
+    if (typeof c === "string" && c) return c;
+  }
+  return "";
+}
+
+// Quet avatar 60 hoi thoai gan nhat ngay khi danh sach Hop thu tai,
+// khong cho click mo hoi thoai. Extension/content script co the nap cham
+// hon app: thu lai nhieu lan trong ~45 giay thay vi bo qua han (truoc day
+// chi thu 1 lan sau 1,5 giay, Extension chua san sang la danh sach dung
+// chu cai dau, click vao hoi thoai moi goi thang Extension nen anh moi
+// hien). Thanh cong moi tinh throttle 15 phut; that bai het luot thi
+// nghi 5 phut roi lan tai/poll sau thu lai, khong can F5/click.
+async function scanTopConversationAvatars(
+  pageId: string,
+  manualSync = false
+): Promise<void> {
+  const g = globalThis as any;
+  if (g.__avatarTopScanInFlight) return;
+  const now = Date.now();
+  if (!manualSync && now - Number(g.__avatarTopScanAt || 0) < 15 * 60 * 1000) return;
+  if (!manualSync && now - Number(g.__avatarTopScanFailAt || 0) < 5 * 60 * 1000) return;
+  g.__avatarTopScanInFlight = true;
+  try {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 5000));
+      if (!(await ensureHelperExtensionActive())) continue;
+      const st = useCrmStore.getState();
+      if (st.avatarBackfill.status === "running") {
+        g.__avatarTopScanAt = Date.now();
+        return;
+      }
+      await st.refreshAvatarBackfillState();
+      const bf = useCrmStore.getState().avatarBackfill;
+      if (bf.status !== "done" && bf.status !== "running") {
+        // Trang dau backfill quet 50 hoi thoai moi nhat va cap nhat
+        // danh sach theo tung trang.
+        await useCrmStore.getState().startAvatarBackfill();
+        g.__avatarTopScanAt = Date.now();
+        return;
+      }
+      if (bf.status === "running") {
+        g.__avatarTopScanAt = Date.now();
+        return;
+      }
+      const batchThreads = await batchGetGlobalIdsViaExtension({
+        pageId,
+        maxThreadCount: 60,
+        timeoutMs: 10000,
+      });
+      if (Array.isArray(batchThreads) && batchThreads.length > 0) {
+        await saveBatchAvatarsAndApply(pageId, batchThreads);
+        g.__avatarTopScanAt = Date.now();
+        return;
+      }
+    }
+    g.__avatarTopScanFailAt = Date.now();
+  } catch {
+    g.__avatarTopScanFailAt = Date.now();
+  } finally {
+    g.__avatarTopScanInFlight = false;
+  }
+}
+
 // Hook avatar cho tin nhan moi (giong Pancake: tin moi ve la co anh ngay).
 // Sau moi lan poll, tim hoi thoai MOI/CAP NHAT nhung chua co anh fbcdn that
 // roi hoi Extension quet nho 10 thread moi nhat (thread cua tin moi luon
@@ -524,12 +669,7 @@ async function resolveAvatarsForFreshConversations(
         timeoutMs: 10000,
       });
       if (Array.isArray(batchThreads) && batchThreads.length > 0) {
-        fetch("/api/facebook/batch-save-profiles", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pageId, updates: toBatchAvatarUpdates(batchThreads) }),
-        }).catch(() => {});
-        useCrmStore.setState((state) => applyBatchAvatarUpdates(state, batchThreads));
+        await saveBatchAvatarsAndApply(pageId, batchThreads);
       }
     } finally {
       (globalThis as any).__avatarFreshInFlight = false;
@@ -1289,6 +1429,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               map.set(c.id, {
                 ...(prev || {}),
                 ...c,
+                customerAvatar: bestCustomerAvatar(
+                  custs?.[c.customerId]?.avatar,
+                  c.customerAvatar,
+                  prev?.customerAvatar
+                ),
                 // Tag/AI dang cho server xac nhan: giu ban optimistic,
                 // poll chua biet thay doi nay.
                 ...(prev && pendingConvIds.has(c.id)
@@ -1315,6 +1460,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               const prev = prevById.get(c.id);
               return {
                 ...c,
+                customerAvatar: bestCustomerAvatar(
+                  custs?.[c.customerId]?.avatar,
+                  c.customerAvatar,
+                  prev?.customerAvatar
+                ),
                 ...(prev && pendingConvIds.has(c.id)
                   ? { tagIds: prev.tagIds, isAiActive: prev.isAiActive }
                   : {}),
@@ -1389,47 +1539,18 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           // han. Ca hai deu co throttle/cooldown rieng.
           if (convs.length > 0) void resolveAvatarsForFreshConversations(mergedConversations, prevById);
 
-          if (!options?.isBackgroundPoll) {
-            setTimeout(async () => {
-              try {
-                const pageId = result.pageInfo?.id || "1268198526371807";
-                // Backfill avatar toan bo chay TU DONG ngam (khong nut):
-                // neu chua xong thi chay tiep tu nextBefore da luu; xong
-                // roi thi dung han, cac lan sau chi quet 60 gan nhat.
-                if (!(await ensureHelperExtensionActive())) return;
-                const lastTopScanAt = Number((globalThis as any).__avatarTopScanAt || 0);
-                if (!options?.manualSync && Date.now() - lastTopScanAt < 15 * 60 * 1000) return;
-                (globalThis as any).__avatarTopScanAt = Date.now();
-                await get().refreshAvatarBackfillState();
-                const bf = get().avatarBackfill;
-                if (bf.status !== "done" && bf.status !== "running") {
-                  // Trang dau cua backfill da quet 50 hoi thoai moi nhat
-                  // nen khong can quet 60 rieng nua.
-                  await get().startAvatarBackfill();
-                  return;
-                }
-                if (bf.status === "running") return;
-                const batchThreads = await batchGetGlobalIdsViaExtension({
-                  pageId,
-                  maxThreadCount: 60,
-                  timeoutMs: 10000,
-                });
-
-                if (Array.isArray(batchThreads) && batchThreads.length > 0) {
-                  // Luu hang loat xuong server
-                  fetch("/api/facebook/batch-save-profiles", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ pageId, updates: toBatchAvatarUpdates(batchThreads) }),
-                  }).catch(() => {});
-
-                  // Cap nhat ngay tren store (chi ghi de khi anh cu thieu/het han)
-                  set((state) => applyBatchAvatarUpdates(state, batchThreads));
-                }
-              } catch (err) {
-                // Ignore background batch error
-              }
-            }, 1500);
+          // Quet avatar danh sach ngay khi tai (ke ca poll/SSE nen):
+          // con hoi thoai gan nhat thieu anh that thi tu quet/thu lai,
+          // danh sach tu cap nhat khi Extension tra anh, khong can
+          // click mo hoi thoai hay F5. Ham tu throttle/chong goi trung.
+          const missingTopAvatar = mergedConversations
+            .slice(0, 35)
+            .some((c: any) => !isRealFbcdnAvatarUrl(c.customerAvatar));
+          if (!options?.isBackgroundPoll || missingTopAvatar) {
+            void scanTopConversationAvatars(
+              result.pageInfo?.id || "1268198526371807",
+              Boolean(options?.manualSync)
+            );
           }
         }
         // Chi tang moc sau poll thanh cong co du lieu; poll loi hoac
@@ -1566,7 +1687,16 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         const newCusts = (result.customers ?? result.data?.customers ?? {}) as Record<string, any>;
         const map = new Map<string, any>(get().conversations.map((c: any) => [c.id, c]));
         for (const c of newConvs) {
-          if (!map.has(c.id)) map.set(c.id, c);
+          const prev: any = map.get(c.id);
+          map.set(c.id, {
+            ...(prev || {}),
+            ...c,
+            customerAvatar: bestCustomerAvatar(
+              newCusts?.[c.customerId]?.avatar,
+              c.customerAvatar,
+              prev?.customerAvatar
+            ),
+          });
         }
         const merged = [...map.values()].sort((a: any, b: any) => {
           const ta = new Date(a.lastMessageAt || a.updatedAt || 0).getTime();
@@ -1621,6 +1751,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             map.set(c.id, {
               ...(prev || {}),
               ...c,
+              customerAvatar: bestCustomerAvatar(
+                custs?.[c.customerId]?.avatar,
+                c.customerAvatar,
+                prev?.customerAvatar
+              ),
               unreadCount: unreadAfterLocalRead(c, c.unreadCount ?? prev?.unreadCount ?? 0),
             });
           }
@@ -1634,6 +1769,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             conversations: merged,
             searchResults: convs.map((c: any) => ({
               ...c,
+              customerAvatar: bestCustomerAvatar(
+                custs?.[c.customerId]?.avatar,
+                c.customerAvatar,
+                state.conversations.find((x: any) => x.id === c.id)?.customerAvatar
+              ),
               unreadCount: unreadAfterLocalRead(c, c.unreadCount ?? 0),
             })),
             searchResultsQuery: query,
@@ -1693,19 +1833,14 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     // Tra null khi server luu that bai.
     const savePage = async (threads: any[], scannedTotal: number, nextBefore: number | null): Promise<{ saved: number; skipped: number } | null> => {
       if (!Array.isArray(threads) || threads.length === 0) return { saved: 0, skipped: 0 };
-      try {
-        const res = await fetch("/api/facebook/batch-save-profiles", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pageId, updates: toBatchAvatarUpdates(threads), backfill: true, scanned: scannedTotal, nextBefore, total: get().avatarBackfill.total || 0 }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) return null;
-        set((state) => applyBatchAvatarUpdates(state, threads));
-        return { saved: data.savedAvatarCount ?? 0, skipped: data.skippedRealAvatar ?? 0 };
-      } catch {
-        return null;
-      }
+      const data = await saveBatchAvatarsAndApply(pageId, threads, {
+        backfill: true,
+        scanned: scannedTotal,
+        nextBefore,
+        total: get().avatarBackfill.total || 0,
+      });
+      if (!data) return null;
+      return { saved: data.savedAvatarCount ?? 0, skipped: data.skippedRealAvatar ?? 0 };
     };
 
     // Chuoi luu tuan tu: cac tin PROGRESS den don dap, tranh 2 POST cung ghi file tich luy.

@@ -26,7 +26,7 @@ test("avatar refresh is not gated by auto-sync", () => {
   assert.doesNotMatch(store, /AUTO_SYNC_ENABLED \|\| options\?\.manualSync\) && convs\.length/);
   assert.match(store, /ensureHelperExtensionActive/);
   assert.match(store, /__avatarTopScanAt/);
-  assert.match(store, /pageId, updates: toBatchAvatarUpdates/);
+  assert.match(store, /updates: toBatchAvatarUpdates\(batchThreads\)/);
 });
 
 test("new webhook customers can be matched by Graph thread map", () => {
@@ -50,4 +50,25 @@ test("Graph merge preserves decoded profile and thread link", () => {
   assert.match(store, /hasDirectProfile/);
   assert.match(store, /if \(fbThreadUrl && customer\.fbThreadUrl !== fbThreadUrl\)/);
   assert.doesNotMatch(store, /patch\.fbThreadUrl = fbThreadUrl \|\| null/);
+});
+
+test("inbox list shows avatar on load, not only after click", () => {
+  const store = read("src/stores/useCrmStore.ts");
+  // Quet danh sach co thu lai khi Extension nap cham, khong thu 1 lan roi bo.
+  assert.match(store, /scanTopConversationAvatars/);
+  assert.match(store, /attempt < 6/);
+  assert.match(store, /__avatarTopScanFailAt/);
+  // Poll/SSE nen cung kich hoat quet khi danh sach thieu anh that.
+  assert.match(store, /missingTopAvatar/);
+  assert.match(store, /!options\?\.isBackgroundPoll \|\| missingTopAvatar/);
+  // Server tra avatar theo customerId, client ap thang vao danh sach.
+  assert.match(store, /applyResolvedAvatars/);
+  assert.match(store, /data\?\.resolvedAvatars/);
+  const route = read("src/app/api/facebook/batch-save-profiles/route.ts");
+  assert.match(route, /resolvedAvatars/);
+  // Du lieu khach vua tai thang avatar cu/het han tren hoi thoai.
+  assert.match(store, /bestCustomerAvatar\(/);
+  // Avatar danh sach tai ngay, khong lazy cho click/cuon.
+  const avatar = read("src/components/conversations/CustomerAvatar.tsx");
+  assert.match(avatar, /loading="eager"/);
 });
