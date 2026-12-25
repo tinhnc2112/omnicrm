@@ -1268,8 +1268,18 @@ export async function mergeRawConversation(
     if (resolvedName && (!customer.avatar || customer.avatar.includes("ui-avatars.com"))) {
       patch.avatar = cleanAvatar;
     }
-    if (resolvedName && customer.fbProfileUrl !== fbProfileUrl) patch.fbProfileUrl = fbProfileUrl;
-    if ((customer.fbThreadUrl || null) !== (fbThreadUrl || null)) patch.fbThreadUrl = fbThreadUrl || null;
+    // Khong ghi de link truc tiep Extension da giai ma bang link tim kiem,
+    // va khong xoa fbThreadUrl khi Graph khong tra link lan nay — mat hai
+    // khoa nay la avatar khach moi khong khop duoc vao ho so.
+    const hasDirectProfile =
+      customer.fbGlobalUid ||
+      (customer.fbProfileUrl && !customer.fbProfileUrl.includes("search/people"));
+    if (resolvedName && !hasDirectProfile && customer.fbProfileUrl !== fbProfileUrl) {
+      patch.fbProfileUrl = fbProfileUrl;
+    }
+    if (fbThreadUrl && customer.fbThreadUrl !== fbThreadUrl) {
+      patch.fbThreadUrl = fbThreadUrl;
+    }
     if (Object.keys(patch).length > 0) {
       customer = await prisma.customer.update({ where: { id: customerId }, data: patch });
     }

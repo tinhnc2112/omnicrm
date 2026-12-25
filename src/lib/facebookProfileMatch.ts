@@ -7,8 +7,29 @@
  * deu lam sai UID/avatar cua khach that.
  */
 
-/** Avatar that: https va hostname la fbcdn.net hoac subdomain cua no. */
-export function isRealFbcdnAvatar(url: unknown): url is string {
+/**
+ * Avatar that: https, hostname fbcdn.net/subdomain, khong phai anh mac
+ * dinh va URL ky chua het han. URL fbcdn cua Facebook co tham so `oe`
+ * (hex epoch giay); qua han thi Meta tra 403 nen phai coi nhu chua co
+ * avatar de Extension quet lai va ghi de, thay vi giu URL chet vinh vien.
+ * Con duoi 6 gio cung lam moi som de anh khong chet giua phien lam viec.
+ */
+export function fbcdnAvatarExpiryMs(url: unknown): number | null {
+  if (typeof url !== "string") return null;
+  try {
+    const oe = new URL(url).searchParams.get("oe");
+    if (!oe || !/^[0-9a-fA-F]+$/.test(oe)) return null;
+    const seconds = Number.parseInt(oe, 16);
+    return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isRealFbcdnAvatar(
+  url: unknown,
+  nowMs: number = Date.now()
+): url is string {
   if (typeof url !== "string") return false;
   let parsed: URL;
   try {
@@ -21,6 +42,8 @@ export function isRealFbcdnAvatar(url: unknown): url is string {
   if (host !== "fbcdn.net" && !host.endsWith(".fbcdn.net")) return false;
   // Anh placeholder mac dinh cua Facebook khong phai avatar that.
   if (parsed.pathname.includes("84628273_176159830277856")) return false;
+  const expiryMs = fbcdnAvatarExpiryMs(url);
+  if (expiryMs !== null && expiryMs <= nowMs + 6 * 60 * 60 * 1000) return false;
   return true;
 }
 

@@ -442,6 +442,38 @@ export class MetaFacebookClient {
   }
 
   /**
+   * Doc nhe ban do thread -> PSID cua cac hoi thoai gan nhat, chi de
+   * khop avatar Extension cho khach moi qua webhook (chua co fbThreadUrl
+   * trong DB). Khong keo tin nhan, khong phai dong bo nen.
+   */
+  async getConversationThreadMap(
+    pageId: string,
+    pageAccessToken: string,
+    limit = 100
+  ): Promise<Array<{ threadId: string; psid: string; link: string }>> {
+    const data: any = await this.graphRequest(`${pageId}/conversations`, pageAccessToken, {
+      params: {
+        fields: "id,link,participants{id,name}",
+        limit: String(Math.min(Math.max(limit, 1), 100)),
+      },
+      timeoutMs: 15000,
+      fallbackError: "Không đọc được danh sách hội thoại từ Facebook",
+    });
+    const rows: Array<{ threadId: string; psid: string; link: string }> = [];
+    for (const raw of data.data || []) {
+      const link = typeof raw?.link === "string" ? raw.link : "";
+      const threadId = link.match(/\/inbox\/(\d+)(?:[/?#]|$)/)?.[1];
+      const participant = (raw?.participants?.data || []).find(
+        (p: any) => p?.id && String(p.id) !== String(pageId)
+      );
+      if (threadId && participant?.id) {
+        rows.push({ threadId, psid: String(participant.id), link });
+      }
+    }
+    return rows;
+  }
+
+  /**
    * 5c. Đọc MỘT tin nhắn theo ID (dùng khi embed trong conversations không
    * có text/dính kèm — vd thong bao template SPX: edge conversations khong
    * tra payload, phai doc truc tiep node message moi lay duoc

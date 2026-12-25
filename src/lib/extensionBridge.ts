@@ -37,18 +37,14 @@ export interface BatchProgress {
   nextBefore: number | null;
 }
 
+import { isRealFbcdnAvatar } from "./facebookProfileMatch";
+
 /**
- * Chi nhan URL anh that tu fbcdn. LOAI: URL graph (Meta chi tra bong xam
- * mac dinh) va anh dai dien mac dinh cua Facebook (ID 84628273_176159830277856).
+ * Chi nhan URL anh that tu fbcdn con han. LOAI: URL graph (Meta chi tra
+ * bong xam mac dinh), anh mac dinh va URL ky da het han (Meta tra 403).
  */
 export function isRealFbcdnAvatarUrl(url: unknown): url is string {
-  return (
-    typeof url === "string" &&
-    url.startsWith("https://") &&
-    url.includes("fbcdn.net") &&
-    !url.includes("graph.facebook.com") &&
-    !url.includes("84628273_176159830277856")
-  );
+  return isRealFbcdnAvatar(url);
 }
 
 /**
@@ -183,6 +179,22 @@ if (typeof window !== "undefined") {
 }
 
 export function isHelperExtensionActive(): boolean {
+  return isExtensionReady;
+}
+
+/**
+ * Content script co the nap sau khi app da chay: ping lai vai lan thay vi
+ * bo qua quet avatar chi vi lan kiem tra dau tien chua thay Extension.
+ */
+export async function ensureHelperExtensionActive(timeoutMs = 3000): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  const startedAt = Date.now();
+  while (!isExtensionReady && Date.now() - startedAt < timeoutMs) {
+    try {
+      window.postMessage({ type: "CHECK_EXTENSION_VERSION" }, "*");
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
   return isExtensionReady;
 }
 

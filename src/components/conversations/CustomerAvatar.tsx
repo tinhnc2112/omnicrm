@@ -5,6 +5,7 @@ import { ExternalLink } from "lucide-react";
 import { isPureNumericPsid, safeFacebookUrl } from "@/lib/facebookUrlHelper";
 import { useCrmStore } from "@/stores/useCrmStore";
 import { platformOfChannelId } from "@/components/ChannelIcon";
+import { isRealFbcdnAvatarUrl } from "@/lib/extensionBridge";
 
 interface CustomerAvatarProps {
   name: string;
@@ -70,19 +71,15 @@ export const CustomerAvatar = React.memo(function CustomerAvatar({
   const initials = useMemo(() => getInitials(cleanName), [cleanName]);
   const initialsSize = sizeClassName.includes("w-4") || sizeClassName.includes("w-5") ? "text-[7px]" : sizeClassName.includes("w-6") || sizeClassName.includes("w-7") ? "text-[10px]" : "text-xs";
 
-  // Kiểm tra xem avatar có phải là ảnh thực không: ảnh Facebook CDN
-  // (fbcdn / scontent) hoặc ảnh đại diện qua graph.facebook.com/picture
-  // (trình duyệt tự theo redirect sang fbcdn khi tải), hoặc ảnh Zalo CDN
-  // (zadn.vn). Loại trừ ảnh chữ cái tạm (ui-avatars) và ảnh bóng xám mặc định.
+  // Ảnh thật: fbcdn còn hạn hoặc Zalo CDN. URL graph chỉ trả bóng xám,
+  // URL fbcdn hết hạn Meta trả 403 — cả hai đều hiện chữ cái đầu có màu
+  // trong lúc chờ Extension quét lại, không hiện bóng xám/trống.
   const isRealPhoto = Boolean(
     avatar &&
-      (avatar.includes("fbcdn.net") ||
-        avatar.includes("scontent") ||
-        avatar.includes("graph.facebook.com") ||
-        avatar.includes("zadn.vn")) &&
-      !avatar.includes("ui-avatars.com") &&
-      !avatar.includes("84628273_176159830277856") // Loại bỏ ảnh bóng xám mặc định
+      (avatar.includes("zadn.vn") || isRealFbcdnAvatarUrl(avatar)) &&
+      !avatar.includes("ui-avatars.com")
   );
+  const initialsGradient = useMemo(() => getGradientForName(cleanName), [cleanName]);
 
   const [imageError, setImageError] = useState(false);
 
@@ -181,7 +178,7 @@ export const CustomerAvatar = React.memo(function CustomerAvatar({
           />
         ) : (
           <div
-            className={`w-full h-full bg-[#F5F5F7] flex items-center justify-center text-[#1877F2] font-medium ${initialsSize} select-none leading-none translate-y-[1px]`}
+            className={`w-full h-full bg-gradient-to-br ${initialsGradient} flex items-center justify-center text-white font-semibold ${initialsSize} select-none leading-none`}
           >
             {initials}
           </div>

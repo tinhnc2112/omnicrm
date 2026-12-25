@@ -3,6 +3,7 @@ import { getPrisma } from "@/lib/prisma";
 import { getFbWebhookConfig } from "@/lib/webhookConfig";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 import { validateFacebookProfileUrl } from "@/lib/securityUtils";
+import { isRealFbcdnAvatar } from "@/lib/facebookProfileMatch";
 
 // Giai ma profile Facebook cua khach (link truc tiep + UID toan cuc).
 // GĐ2: doc/ghi tu Neon (Prisma), khong doc file store nua.
@@ -32,14 +33,7 @@ export async function POST(req: Request) {
         : inputAvatarUrl && typeof (inputAvatarUrl as any).uri === "string"
           ? (inputAvatarUrl as any).uri
           : null;
-    const realAvatar =
-      typeof inputAvatarStr === "string" &&
-      inputAvatarStr.startsWith("https://") &&
-      inputAvatarStr.includes("fbcdn.net") &&
-      !inputAvatarStr.includes("graph.facebook.com") &&
-      !inputAvatarStr.includes("84628273_176159830277856")
-        ? inputAvatarStr
-        : null;
+    const realAvatar = isRealFbcdnAvatar(inputAvatarStr) ? inputAvatarStr : null;
 
     // 0. Neu Client da giai ma duoc qua Extension va gui len de luu vinh vien.
     // Chi nhan avatarUrl neu la URL anh that tu fbcdn; loai URL graph va anh mac dinh.

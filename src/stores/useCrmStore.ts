@@ -19,11 +19,11 @@ import { detectCarrier, extractPhonesFromText } from "@/lib/phoneHelpers";
 // parseVietnameseAddress + validateOrderForCarrier keo bang dia gioi JSON
 // (~425KB) nen chi dynamic-import khi that su can (gui tin co dia chi /
 // day don), khong nam trong bundle chung cua store.
-import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension, cancelBatchViaExtension, isHelperExtensionActive, isRealFbcdnAvatarUrl } from "@/lib/extensionBridge";
+import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension, cancelBatchViaExtension, ensureHelperExtensionActive,
+  isRealFbcdnAvatarUrl } from "@/lib/extensionBridge";
 import type { BatchProgress } from "@/lib/extensionBridge";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
 import { sanitizeInternalNote } from "@/lib/orderPayment";
-import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 import { resolvePartialSend } from "@/lib/messageSendPartialLogic";
 import type { DashboardMetrics, ReconciliationSummary } from "@/lib/reportMetrics";
 
@@ -443,8 +443,18 @@ function applyBatchAvatarUpdates(
   state: { conversations: Conversation[]; customers: Record<string, Customer> },
   batchThreads: any[]
 ): { conversations: Conversation[]; customers: Record<string, Customer> } {
+  const exactThread = (url: string | undefined, threadId: unknown) => {
+    const m = String(url || "").match(/\/inbox\/(\d+)(?:[/?#]|$)/);
+    return Boolean(m && String(threadId || "") === m[1]);
+  };
   const updatedConvs = state.conversations.map((c) => {
-    const match = (batchThreads || []).find((bt: any) => c.customerFbThreadUrl?.includes(`/inbox/${bt.threadId}`));
+    const cust = state.customers[c.customerId];
+    const match = (batchThreads || []).find(
+      (bt: any) =>
+        exactThread(c.customerFbThreadUrl, bt.threadId) ||
+        exactThread(cust?.fbThreadUrl, bt.threadId) ||
+        (cust?.fbGlobalUid && String(cust.fbGlobalUid) === String(bt.globalId || ""))
+    );
     if (!match) return c;
     const nextAvatar = isRealFbcdnAvatarUrl(match.avatarUrl) ? (match.avatarUrl as string) : undefined;
     return {
@@ -457,7 +467,10 @@ function applyBatchAvatarUpdates(
   for (const bt of batchThreads || []) {
     for (const cid in updatedCusts) {
       const cust = updatedCusts[cid];
-      if (cust.fbThreadUrl?.includes(`/inbox/${bt.threadId}`)) {
+      if (
+        exactThread(cust.fbThreadUrl, bt.threadId) ||
+        (cust.fbGlobalUid && String(cust.fbGlobalUid) === String(bt.globalId || ""))
+      ) {
         cust.fbGlobalUid = bt.globalId;
         cust.fbProfileUrl = `https://facebook.com/${bt.globalId}`;
         if (isRealFbcdnAvatarUrl(bt.avatarUrl) && !isRealFbcdnAvatarUrl(cust.avatar)) {
@@ -483,7 +496,7 @@ async function resolveAvatarsForFreshConversations(
     if ((globalThis as any).__avatarFreshInFlight) return;
     const st = useCrmStore.getState();
     if (st.avatarBackfill.status === "running") return;
-    if (!isHelperExtensionActive()) return;
+    if (!(await ensureHelperExtensionActive())) return;
     const now = Date.now();
     if (now - ((globalThis as any).__avatarFreshLastAt || 0) < 30000) return;
     const cooldown: Map<string, number> =
@@ -507,14 +520,14 @@ async function resolveAvatarsForFreshConversations(
       const pageId = st.facebookConnectedPage?.id || "1268198526371807";
       const batchThreads = await batchGetGlobalIdsViaExtension({
         pageId,
-        maxThreadCount: 10,
+        maxThreadCount: 20,
         timeoutMs: 10000,
       });
       if (Array.isArray(batchThreads) && batchThreads.length > 0) {
         fetch("/api/facebook/batch-save-profiles", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ updates: toBatchAvatarUpdates(batchThreads) }),
+          body: JSON.stringify({ pageId, updates: toBatchAvatarUpdates(batchThreads) }),
         }).catch(() => {});
         useCrmStore.setState((state) => applyBatchAvatarUpdates(state, batchThreads));
       }
@@ -1370,22 +1383,26 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             };
           });
 
-          // Hook avatar cho tin nhan moi: hoi thoai moi/cap nhat nhung chua
-          // co anh that -> hoi Extension lay avatar ngay (quét nho 10
-          // thread moi nhat). Chay ca khi poll nen 5s.
-          if ((AUTO_SYNC_ENABLED || options?.manualSync) && convs.length > 0) void resolveAvatarsForFreshConversations(mergedConversations, prevById);
+          // Avatar qua Extension khong phai dong bo Graph/SPX nen khong
+          // bi khoa boi AUTO_SYNC_ENABLED: tin realtime ve la quet nho
+          // ngay, mo Hop thu la quet 60 gan nhat de thay URL fbcdn het
+          // han. Ca hai deu co throttle/cooldown rieng.
+          if (convs.length > 0) void resolveAvatarsForFreshConversations(mergedConversations, prevById);
 
-          // Quét nền UID & Avatar từ Extension chỉ khi không phải background polling định kỳ
-          if ((AUTO_SYNC_ENABLED || options?.manualSync) && !options?.isBackgroundPoll) {
+          if (!options?.isBackgroundPoll) {
             setTimeout(async () => {
               try {
                 const pageId = result.pageInfo?.id || "1268198526371807";
                 // Backfill avatar toan bo chay TU DONG ngam (khong nut):
                 // neu chua xong thi chay tiep tu nextBefore da luu; xong
                 // roi thi dung han, cac lan sau chi quet 60 gan nhat.
+                if (!(await ensureHelperExtensionActive())) return;
+                const lastTopScanAt = Number((globalThis as any).__avatarTopScanAt || 0);
+                if (!options?.manualSync && Date.now() - lastTopScanAt < 15 * 60 * 1000) return;
+                (globalThis as any).__avatarTopScanAt = Date.now();
                 await get().refreshAvatarBackfillState();
                 const bf = get().avatarBackfill;
-                if (bf.status !== "done" && bf.status !== "running" && isHelperExtensionActive()) {
+                if (bf.status !== "done" && bf.status !== "running") {
                   // Trang dau cua backfill da quet 50 hoi thoai moi nhat
                   // nen khong can quet 60 rieng nua.
                   await get().startAvatarBackfill();
@@ -1403,10 +1420,10 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
                   fetch("/api/facebook/batch-save-profiles", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ updates: toBatchAvatarUpdates(batchThreads) }),
+                    body: JSON.stringify({ pageId, updates: toBatchAvatarUpdates(batchThreads) }),
                   }).catch(() => {});
 
-                  // Cap nhat ngay tren store (khong ghi de anh fbcdn that da co)
+                  // Cap nhat ngay tren store (chi ghi de khi anh cu thieu/het han)
                   set((state) => applyBatchAvatarUpdates(state, batchThreads));
                 }
               } catch (err) {
@@ -1645,7 +1662,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
     const st = get();
     if (st.avatarBackfill.status === "running") return;
     if (st.avatarBackfill.status === "done") return;
-    if (!isHelperExtensionActive()) {
+    if (!(await ensureHelperExtensionActive())) {
       set((s) => ({
         avatarBackfill: { ...s.avatarBackfill, status: "error", error: "Mở app trong Edge (đã cài Extension FB CRM) để quét avatar." },
       }));
@@ -1680,7 +1697,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         const res = await fetch("/api/facebook/batch-save-profiles", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ updates: toBatchAvatarUpdates(threads), backfill: true, scanned: scannedTotal, nextBefore, total: get().avatarBackfill.total || 0 }),
+          body: JSON.stringify({ pageId, updates: toBatchAvatarUpdates(threads), backfill: true, scanned: scannedTotal, nextBefore, total: get().avatarBackfill.total || 0 }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) return null;

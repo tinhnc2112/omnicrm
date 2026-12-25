@@ -3,6 +3,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { getPrisma } from "@/lib/prisma";
+import { metaClient } from "@/lib/metaFacebookClient";
+import { getFbWebhookConfig } from "@/lib/webhookConfig";
 import {
   exactThreadIdFromUrl,
   filterConflictingAssignments,
@@ -83,7 +85,7 @@ interface UpdateItem {
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { updates, backfill, scanned, nextBefore, done, total } = body ?? {};
+    const { updates, backfill, scanned, nextBefore, done, total, pageId } = body ?? {};
 
     if (done === true && backfill === true) {
       const prev = await loadProgress();
@@ -144,7 +146,7 @@ export async function POST(req: Request) {
       customerIds.length
         ? prisma.customer.findMany({
             where: { id: { in: customerIds } },
-            select: { id: true, avatar: true, fbProfileUrl: true, fbGlobalUid: true },
+            select: { id: true, avatar: true, fbProfileUrl: true, fbGlobalUid: true, fbThreadUrl: true },
           })
         : Promise.resolve([]),
     ]);
@@ -167,6 +169,7 @@ type KnownCustomer = {
       avatar: string | null;
       fbProfileUrl: string | null;
       fbGlobalUid: string | null;
+      fbThreadUrl?: string | null;
     };
     const knownCustomers = new Map<string, KnownCustomer>(
       (directCustomers as KnownCustomer[]).map((c): [string, KnownCustomer] => [c.id, c])
@@ -179,7 +182,7 @@ type KnownCustomer = {
     if (missingIds.length) {
       const extra = await prisma.customer.findMany({
         where: { id: { in: missingIds } },
-        select: { id: true, avatar: true, fbProfileUrl: true, fbGlobalUid: true },
+        select: { id: true, avatar: true, fbProfileUrl: true, fbGlobalUid: true, fbThreadUrl: true },
       });
       for (const c of extra) knownCustomers.set(c.id, c);
     }
@@ -193,11 +196,68 @@ type KnownCustomer = {
       uidOwners.map((c: any) => [c.fbGlobalUid as string, c.id as string])
     );
 
+    // Khach moi qua webhook chua co fbThreadUrl/fbGlobalUid trong DB nen
+    // Extension quet duoc anh van khong khop duoc vao ho so. Doi chieu
+    // thread -> PSID bang Graph (doc nhe, khong keo tin) roi khop dung
+    // customerId fb_cust_<psid>; chi lam khi con item chua khop duoc.
+    const threadUrlByCustomer = new Map<string, string>();
+    const hasUnmatched = items.some((item) => {
+      if (ownerByGlobalUid.has(item.globalId)) return false;
+      return !resolveBatchProfileTarget(
+        item,
+        new Set(knownCustomers.keys()),
+        customerIdsByThread
+      );
+    });
+    if (hasUnmatched && typeof pageId === "string" && /^\d{5,30}$/.test(pageId)) {
+      try {
+        const cfg = await getFbWebhookConfig();
+        const page = (cfg.connectedPages || []).find(
+          (p) => p.pageId === pageId && p.isActive && p.pageAccessToken
+        );
+        if (page) {
+          const threadMap = await metaClient.getConversationThreadMap(
+            page.pageId,
+            page.pageAccessToken,
+            100
+          );
+          const wantedThreads = new Set(threadIds);
+          const mapped = threadMap.filter((row) => wantedThreads.has(row.threadId));
+          const mappedCustomerIds = [...new Set(mapped.map((row) => `fb_cust_${row.psid}`))];
+          const missingMappedIds = mappedCustomerIds.filter((id) => !knownCustomers.has(id));
+          if (missingMappedIds.length) {
+            const extra = await prisma.customer.findMany({
+              where: { id: { in: missingMappedIds } },
+              select: { id: true, avatar: true, fbProfileUrl: true, fbGlobalUid: true, fbThreadUrl: true },
+            });
+            for (const c of extra) knownCustomers.set(c.id, c);
+          }
+          for (const row of mapped) {
+            const customerId = `fb_cust_${row.psid}`;
+            if (!knownCustomers.has(customerId)) continue;
+            if (!customerIdsByThread.has(row.threadId)) {
+              customerIdsByThread.set(row.threadId, new Set());
+            }
+            customerIdsByThread.get(row.threadId)!.add(customerId);
+            threadUrlByCustomer.set(
+              customerId,
+              row.link.startsWith("http") ? row.link : `https://www.facebook.com${row.link}`
+            );
+          }
+        }
+      } catch {
+        // Graph loi thi giu khop cu (thread/UID da luu), khong chan luu avatar.
+      }
+    }
+
     let updatedCount = 0;
     let probeWithAvatar = 0;
     const savedCustomers = new Set<string>();
     const skippedCustomers = new Set<string>();
-    const patches = new Map<string, { fbProfileUrl?: string; fbGlobalUid?: string; avatar?: string }>();
+    const patches = new Map<
+      string,
+      { fbProfileUrl?: string; fbGlobalUid?: string; avatar?: string; fbThreadUrl?: string }
+    >();
 
     const assignments: Array<{
       customerId: string;
@@ -208,12 +268,20 @@ type KnownCustomer = {
       const avatarStr = unboxAvatarUrl(item.avatarUrl);
       const realAvatar = isRealAvatar(avatarStr) ? avatarStr : null;
       if (realAvatar) probeWithAvatar++;
-      const target = resolveBatchProfileTarget(
-        item,
-        new Set(knownCustomers.keys()),
-        customerIdsByThread
-      );
+      const target =
+        resolveBatchProfileTarget(
+          item,
+          new Set(knownCustomers.keys()),
+          customerIdsByThread
+        ) || ownerByGlobalUid.get(item.globalId) || null;
       if (!target) continue;
+      if (!knownCustomers.has(target)) {
+        const owner = await prisma.customer.findUnique({
+          where: { id: target },
+          select: { id: true, avatar: true, fbProfileUrl: true, fbGlobalUid: true, fbThreadUrl: true },
+        });
+        if (owner) knownCustomers.set(owner.id, owner);
+      }
       assignments.push({ customerId: target, globalId: item.globalId, realAvatar });
     }
     for (const assignment of filterConflictingAssignments(assignments)) {
@@ -227,10 +295,13 @@ type KnownCustomer = {
       if (uidOwner && uidOwner !== cid) continue;
       updatedCount += convCountByCustomer.get(cid) || 1;
       const profileUrl = `https://facebook.com/${assignment.globalId}`;
-      const patch: { fbProfileUrl?: string; fbGlobalUid?: string; avatar?: string } =
-        patches.get(cid) || {};
+      const patch = patches.get(cid) || {};
       if (cust.fbProfileUrl !== profileUrl) patch.fbProfileUrl = profileUrl;
       if (cust.fbGlobalUid !== assignment.globalId) patch.fbGlobalUid = assignment.globalId;
+      const mappedThreadUrl = threadUrlByCustomer.get(cid);
+      if (mappedThreadUrl && cust.fbThreadUrl !== mappedThreadUrl) {
+        patch.fbThreadUrl = mappedThreadUrl;
+      }
       if (assignment.realAvatar && !isRealAvatar(cust.avatar)) {
         patch.avatar = assignment.realAvatar;
         savedCustomers.add(cid);
@@ -284,18 +355,22 @@ type KnownCustomer = {
 export async function GET() {
   try {
     const prisma = getPrisma();
-    const realAvatarWhere = {
-      avatar: { contains: "fbcdn.net" },
-      NOT: { avatar: { contains: "84628273_176159830277856" } },
-    };
-    const [backfill, totalConversations, conversationsWithAvatar, totalCustomers, customersWithAvatar] =
+    const [backfill, totalConversations, totalCustomers, customerAvatars, conversationAvatars] =
       await Promise.all([
         loadProgress(),
         prisma.conversation.count(),
-        prisma.conversation.count({ where: { customer: realAvatarWhere } }),
         prisma.customer.count(),
-        prisma.customer.count({ where: realAvatarWhere }),
+        prisma.customer.findMany({ select: { avatar: true } }),
+        prisma.conversation.findMany({
+          select: { customer: { select: { avatar: true } } },
+        }),
       ]);
+    const customersWithAvatar = customerAvatars.filter((c: any) =>
+      isRealFbcdnAvatar(c.avatar)
+    ).length;
+    const conversationsWithAvatar = conversationAvatars.filter((c: any) =>
+      isRealFbcdnAvatar(c.customer?.avatar)
+    ).length;
     return NextResponse.json({
       ok: true,
       backfill: Object.keys(backfill).length ? backfill : null,
