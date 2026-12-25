@@ -20,8 +20,35 @@ import {
 type LegacyRow = [string, string, string, string, string];
 type SplitRow = [string, string, string];
 
-const UNIQUE = (legacyMap as unknown as { unique: LegacyRow[] }).unique;
-const SPLIT = (legacyMap as unknown as { split: SplitRow[] }).split;
+// Legacy-map keys use hyphens in a few names ("phan rang-thap cham")
+// while entered addresses write spaces ("Phan Rang - Thap Cham").
+// Normalize keys once so both spellings match.
+const legacyKey = (v: string) => v.replace(/[-\u2013\u2014]+/g, " ").replace(/\s+/g, " ").trim();
+const UNIQUE: LegacyRow[] = (
+  legacyMap as unknown as { unique: LegacyRow[] }
+).unique.map((r) => [legacyKey(r[0]), legacyKey(r[1]), legacyKey(r[2]), r[3], r[4]]);
+const SPLIT: SplitRow[] = (
+  legacyMap as unknown as { split: SplitRow[] }
+).split.map((r) => [legacyKey(r[0]), legacyKey(r[1]), legacyKey(r[2])]);
+
+// Districts created by the interim 01/2025 rearrangement exist in the
+// address picker but not as keys in the legacy map, which still records
+// their wards under the predecessor district:
+// - Hue became a centrally-run city with Quan Phu Xuan + Quan Thuan Hoa;
+//   the map records every old Hue-city ward under "thuan hoa".
+// - Thi xa Chu was split out of Huyen Luc Ngan (Bac Giang); the map
+//   records its wards under "luc ngan".
+// Map the entered interim district back to the map key, scoped by
+// province (old or new name), so the exact ward lookup still decides.
+const INTERIM_DISTRICT_ALIASES: Record<string, string> = {
+  "hue|phu xuan": "thuan hoa",
+  "bac giang|chu": "luc ngan",
+  "bac ninh|chu": "luc ngan",
+};
+
+function legacyDistrictKey(provinceBare: string, districtBare: string): string {
+  return INTERIM_DISTRICT_ALIASES[`${provinceBare}|${districtBare}`] || districtBare;
+}
 
 const TYPE_WORDS = [
   "thanh pho",
@@ -35,7 +62,10 @@ const TYPE_WORDS = [
 ];
 
 export function bareAddressName(name: string): string {
-  let n = normalizeVietnamese(name || "").trim().replace(/\s+/g, " ");
+  let n = normalizeVietnamese(name || "")
+    .replace(/[-\u2013\u2014]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
   n = n.replace(/^tp\.?\s+/, "");
   for (const t of TYPE_WORDS) {
     if (n.startsWith(t + " ")) {
@@ -118,7 +148,7 @@ export function convertLegacyAddress(input: {
   if (!province || !ward) return null;
 
   const p = bareAddressName(province);
-  const d = bareAddressName(district);
+  const d = legacyDistrictKey(p, bareAddressName(district));
   const w = bareAddressName(ward);
 
   if (d) {
@@ -251,7 +281,7 @@ export function splitLegacyAddressCandidates(input: {
   const ward = (input.ward || "").trim();
   if (!province || !district || !ward) return null;
   const p = bareAddressName(province);
-  const d = bareAddressName(district);
+  const d = legacyDistrictKey(p, bareAddressName(district));
   const w = bareAddressName(ward);
   const splitRows = SPLIT.filter((r) => {
     if (r[1] !== d || r[2] !== w) return false;
@@ -295,7 +325,7 @@ export function legacyDistrictRouteCandidates(input: {
   const ward = (input.ward || "").trim();
   if (!province) return null;
   const p = bareAddressName(province);
-  const d = bareAddressName(district);
+  const d = legacyDistrictKey(p, bareAddressName(district));
   const w = bareAddressName(ward);
   const byTarget = new Map<string, ConvertedAddress>();
   for (const r of UNIQUE) {

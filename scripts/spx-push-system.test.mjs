@@ -133,6 +133,56 @@ test("stored truncated Cát Bà fields are repaired from entered detail", () => 
   assert.match(carrier.originalAddress, /Số 66 đường 1\/4, Thị trấn Cát Bà/);
 });
 
+test("interim 2025 districts (Hue Phu Xuan, Chu) and hyphenated Phan Rang convert", () => {
+  // Don 0158: Quan Phu Xuan exists in the picker but the legacy map
+  // records old Hue-city wards under Thuan Hoa.
+  assert.deepEqual(
+    convertLegacyAddress({
+      province: "TP. Huế",
+      district: "Quận Phú Xuân",
+      ward: "Phường Đông Ba",
+    }),
+    { province: "Thành phố Huế", ward: "Phường Phú Xuân", converted: true }
+  );
+  assert.deepEqual(
+    convertLegacyAddress({
+      province: "Thành phố Huế",
+      district: "Quận Thuận Hóa",
+      ward: "Phường Phú Hội",
+    }),
+    { province: "Thành phố Huế", ward: "Phường Thuận Hóa", converted: true }
+  );
+  // Thi xa Chu was split out of Luc Ngan; Phuong Son also exists in
+  // Luc Nam with a different target, so the district must decide.
+  assert.deepEqual(
+    convertLegacyAddress({
+      province: "Bắc Giang",
+      district: "Thị xã Chũ",
+      ward: "Phường Phượng Sơn",
+    }),
+    { province: "Tỉnh Bắc Ninh", ward: "Phường Phượng Sơn", converted: true }
+  );
+  // Entered with spaces, legacy-map key uses a hyphen.
+  assert.deepEqual(
+    convertLegacyAddress({
+      province: "Ninh Thuận",
+      district: "Thành phố Phan Rang - Tháp Chàm",
+      ward: "Phường Mỹ Hương",
+    }),
+    { province: "Tỉnh Khánh Hòa", ward: "Phường Phan Rang", converted: true }
+  );
+  // A ward that is not in the interim district still blocks.
+  assert.throws(
+    () =>
+      convertLegacyAddress({
+        province: "TP. Huế",
+        district: "Quận Phú Xuân",
+        ward: "Phường Không Có",
+      }),
+    AmbiguousLegacyAddressError
+  );
+});
+
 test("full entered detail wins over wrong split fields", () => {
   const entered =
     "Ấp Long Hòa A1, xã Long Thạnh, huyện Phụng Hiệp, tỉnh Hậu Giang";
