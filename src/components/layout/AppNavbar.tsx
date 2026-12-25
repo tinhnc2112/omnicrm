@@ -20,6 +20,11 @@ import { useCrmStore } from "@/stores/useCrmStore";
 import { useShallow } from "zustand/react/shallow";
 import dynamic from "next/dynamic";
 
+// Lan tai truoc du lieu don hang gan nhat (trang 1) de bam sang tab
+// Don hang hien ngay; trang Don hang van tu tai lai khi mo de du
+// lieu khong cu.
+let lastOrdersPrefetchAt = 0;
+
 const ConnectChannelModal = dynamic(
   () => import("@/components/modals/ConnectChannelModal").then((m) => m.ConnectChannelModal),
   { ssr: false }
@@ -29,8 +34,8 @@ import { ChannelSelect } from "@/components/layout/ChannelSelect";
 export function AppNavbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { channels, selectedChannelId, setSelectedChannelId, loadAllInitialData } = useCrmStore(
-    useShallow((s) => ({ channels: s.channels, selectedChannelId: s.selectedChannelId, setSelectedChannelId: s.setSelectedChannelId, loadAllInitialData: s.loadAllInitialData }))
+  const { channels, selectedChannelId, setSelectedChannelId, loadAllInitialData, fetchOrdersPage } = useCrmStore(
+    useShallow((s) => ({ channels: s.channels, selectedChannelId: s.selectedChannelId, setSelectedChannelId: s.setSelectedChannelId, loadAllInitialData: s.loadAllInitialData, fetchOrdersPage: s.fetchOrdersPage }))
   );
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
 
@@ -44,6 +49,18 @@ export function AppNavbar() {
         pathname.startsWith("/customers"),
     });
   }, [loadAllInitialData, pathname]);
+
+  // Tai truoc trang don hang dau tien luc ranh khi dang o tab khac,
+  // toi da 1 lan/phut, de chuyen sang Don hang khong phai cho API.
+  useEffect(() => {
+    if (pathname === "/login" || pathname.startsWith("/orders")) return;
+    if (Date.now() - lastOrdersPrefetchAt < 60_000) return;
+    const t = window.setTimeout(() => {
+      lastOrdersPrefetchAt = Date.now();
+      void fetchOrdersPage({ page: 1, pageSize: 50 });
+    }, 2500);
+    return () => window.clearTimeout(t);
+  }, [fetchOrdersPage, pathname]);
 
   async function handleLogout() {
     try {
@@ -124,7 +141,7 @@ export function AppNavbar() {
               <Link
                 key={item.href}
                 href={item.href}
-                prefetch={item.href === "/conversations" || item.href === "/orders"}
+                prefetch={true}
                 className={`h-9 px-3 rounded-full text-sm transition-all duration-200 active:scale-[0.98] flex items-center space-x-1.5 cursor-pointer border ${
                   isActive
                     ? "bg-[#F5F5F7] border-[#D2D2D7] text-[#1D1D1F] font-medium"

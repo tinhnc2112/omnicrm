@@ -875,8 +875,16 @@ export default function OrdersPage() {
     setOrdersPage(1);
   }, [effectiveStatus, debouncedSearchQuery, timeRange, startDate, endDate, ordersPageSize]);
 
+  const ordersFirstLoadRef = useRef(true);
   useEffect(() => {
-    // Debounce ngan de lan doi loc + reset trang khong ban 2 request.
+    // Lan dau mo tab: tai ngay, khong cho debounce (du lieu tai truoc
+    // hien san, ban nay lam moi nen). Doi loc sau do moi debounce
+    // ngan de doi loc + reset trang khong ban 2 request.
+    if (ordersFirstLoadRef.current) {
+      ordersFirstLoadRef.current = false;
+      void fetchOrdersPage(buildOrdersParams());
+      return;
+    }
     const t = window.setTimeout(() => {
       void fetchOrdersPage(buildOrdersParams());
     }, 120);

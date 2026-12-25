@@ -12,6 +12,13 @@ const nextConfig = {
   productionBrowserSourceMaps: false,
   experimental: {
     optimizePackageImports: ["lucide-react"],
+    // Giu cache router phia trinh duyet cho tab vua mo: chuyen qua lai
+    // giua cac tab khong tai lai vo trang moi lan bam (du lieu van
+    // tu lam moi qua store/API rieng cua tung trang).
+    staleTimes: {
+      dynamic: 30,
+      static: 180,
+    },
   },
   images: {
     formats: ["image/avif", "image/webp"],
