@@ -37,13 +37,22 @@ export function isValidVnPhone(phone: string): boolean {
 }
 
 export interface CarrierAddress {
+  // Hai mo hinh dia chi KHONG duoc tron:
+  // - old / addressVersion 0: dia chi cu 3 cap tinh -> quan/huyen ->
+  //   phuong/xa. SPX payload: state=tinh, city=huyen, district=xa.
+  // - new / addressVersion 2: dia chi moi sau sap nhap 2 cap tinh ->
+  //   phuong/xa, khong con quan/huyen. SPX payload: state=tinh,
+  //   city=xa/phuong, district rong (truong district o day giu ten
+  //   phuong/xa de cac ham cu doc, city de rong de khong tron cap).
+  era: "old" | "new";
+  addressVersion: 0 | 2;
   state: string; // tinh/thanh pho
-  city: string; // quan/huyen (SPX goi la city)
-  district: string; // phuong/xa (SPX goi la district)
+  city: string; // old: quan/huyen; new: rong
+  district: string; // phuong/xa
   detail: string; // so nha, duong
   // Dia chi goc anh/khach da dien, giu nguyen trong phan chi tiet gui
-  // SPX. Cac truong tach o tren chi dung noi bo lay ma tuyen; chung
-  // khong duoc ghi de/lam hong dia chi goc nay.
+  // SPX. Truong tuyen 2 cap chi dung noi bo lay ma tuyen khi SPX yeu
+  // cau; chung khong duoc ghi de/lam hong dia chi goc nay.
   originalAddress: string;
 }
 
@@ -303,15 +312,37 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
   const newProvinceCode = repaired.province
     ? newProvinceCodeFromDisplay(repaired.province)
     : null;
+  // Anh dien du 3 cap cu hop le (tinh -> huyen -> xa) thi giu dung mo
+  // hinh cu, ke ca khi ten xa cung ton tai o dia gioi moi 2 cap. Chi
+  // khi bo ba cu khong hop le (huyen cu con sot + xa moi, vd Ho Chi
+  // Minh + Tan Uyen + Binh Co) moi bo huyen de thanh dia chi moi 2 cap.
+  const oldTripleValid = !!(
+    repaired.province &&
+    repaired.district &&
+    repaired.ward &&
+    canonicalDistrictName(repaired.province, repaired.district) &&
+    canonicalWardName(repaired.province, repaired.ward) &&
+    wardBelongsToDistrict(repaired.province, repaired.district, repaired.ward)
+  );
+  if (oldTripleValid) {
+    return {
+      era: "old",
+      addressVersion: 0,
+      state: repaired.province,
+      city: repaired.district,
+      district: repaired.ward,
+      detail: detailStructured,
+      originalAddress: repaired.originalAddress,
+    };
+  }
   if (
     newProvinceCode &&
     repaired.ward &&
     findNewWard(newProvinceCode, repaired.ward)
   ) {
-    // Tỉnh + phường/xã đã theo địa giới mới thì bỏ huyện cũ còn sót trong
-    // dữ liệu (vd Hồ Chí Minh + Tân Uyên + Bình Cơ). Nếu giữ cả ba, payload
-    // SPX thành địa chỉ trộn cũ/mới và bị SPX trả location not found.
     return {
+      era: "new",
+      addressVersion: 2,
       state: repaired.province,
       city: "",
       district: repaired.ward,
@@ -321,6 +352,8 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
   }
   if (repaired.province && repaired.district && (detailStructured || repaired.ward)) {
     return {
+      era: "old",
+      addressVersion: 0,
       state: repaired.province,
       city: repaired.district,
       district: repaired.ward || "",
@@ -334,6 +367,8 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
   // same-province cross-checks before any waybill is created.
   if (repaired.province && repaired.ward && !repaired.district) {
     return {
+      era: "old",
+      addressVersion: 0,
       state: repaired.province,
       city: "",
       district: repaired.ward,
@@ -357,6 +392,8 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
     findNewWard(parsedNewProvinceCode, parsed.ward)
   ) {
     return {
+      era: "new",
+      addressVersion: 2,
       state: parsed.province,
       city: "",
       district: parsed.ward,
@@ -382,6 +419,8 @@ export function resolveCarrierAddress(order: any): CarrierAddress | null {
   if (!parsed.province) return null;
   if (!district || (!parsed.ward && !detail)) return null;
   return {
+    era: "old",
+    addressVersion: 0,
     state: parsed.province,
     city: district,
     district: parsed.ward || "",

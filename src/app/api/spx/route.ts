@@ -337,7 +337,15 @@ async function finalizeSpxCreate(order: any, claimValue: string, data: Record<st
       carrierTrackingCode: null,
       status: { in: [...ORDER_PUSHABLE_STATUSES] },
     },
-    data: { ...data, carrierStatus: null, syncedToCarrierAt: new Date() } as any,
+    // Van don SPX da tao that thi don phai sang Cho chuyen hang ngay
+    // trong cung lenh ghi nay, khong phu thuoc giao dien PATCH them
+    // (don 0159 day qua API xong van NEW cho toi khi PATCH rieng).
+    data: {
+      ...data,
+      status: (data as any).status || "WAITING_SHIPPER",
+      carrierStatus: null,
+      syncedToCarrierAt: new Date(),
+    } as any,
   });
   return updated.count === 1;
 }

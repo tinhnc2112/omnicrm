@@ -824,3 +824,12 @@ test("push journal records partial/mutual choices; VC label needs a real waybill
   assert.match(page, /const journeyLine1 = journeyTracking \|\| "";/);
   assert.doesNotMatch(page, /journeyTracking \|\| o\.carrierProvider/);
 });
+
+test("SPX create finalize moves order to WAITING_SHIPPER server-side (0159)", () => {
+  const route = read("src/app/api/spx/route.ts");
+  const finalize = route.slice(
+    route.indexOf("async function finalizeSpxCreate"),
+    route.indexOf("async function failSpxCreate")
+  );
+  assert.match(finalize, /status: \(data as any\)\.status \|\| "WAITING_SHIPPER"/);
+});

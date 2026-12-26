@@ -258,6 +258,8 @@ test("new Ho Chi Minh address ignores stale Tan Uyen district", () => {
       detailAddress: "Số 148/C, tổ 3, khu phố 1",
     }),
     {
+      era: "new",
+      addressVersion: 2,
       state: "Thành phố Hồ Chí Minh",
       city: "",
       district: "Phường Bình Cơ",
@@ -266,6 +268,40 @@ test("new Ho Chi Minh address ignores stale Tan Uyen district", () => {
         "Số 148/C, tổ 3, khu phố 1, Phường Bình Cơ, Thành phố Hồ Chí Minh",
     }
   );
+});
+
+test("valid old 3-level address stays old even if ward name exists in new 2-level map", () => {
+  // Xa Ngoc Hoi existed under Huyen Thanh Tri (old 3-level) and is also
+  // a new 2-level commune of Ha Noi. When the entered triple is a valid
+  // old address, the model must stay old/address_version 0; only the
+  // SPX routing fields may fall back to 2-level, detail stays entered.
+  const carrier = resolveCarrierAddress({
+    province: "TP. Hà Nội",
+    district: "Huyện Thanh Trì",
+    ward: "Xã Ngọc Hồi",
+    detailAddress: "Đội 9",
+    fullAddress: "Đội 9, Xã Ngọc Hồi, Huyện Thanh Trì, TP. Hà Nội",
+  });
+  assert.equal(carrier.era, "old");
+  assert.equal(carrier.addressVersion, 0);
+  assert.equal(carrier.city, "Huyện Thanh Trì");
+  assert.equal(carrier.district, "Xã Ngọc Hồi");
+  assert.equal(
+    carrier.originalAddress,
+    "Đội 9, Xã Ngọc Hồi, Huyện Thanh Trì, TP. Hà Nội"
+  );
+  // Order 0159 entered address itself is old 3-level.
+  const daiAng = resolveCarrierAddress({
+    province: "TP. Hà Nội",
+    district: "Huyện Thanh Trì",
+    ward: "Xã Đại áng",
+    detailAddress: "Đội 9",
+    fullAddress: "Đội 9, Xã Đại áng, Huyện Thanh Trì, TP. Hà Nội",
+  });
+  assert.equal(daiAng.era, "old");
+  assert.equal(daiAng.addressVersion, 0);
+  assert.equal(daiAng.city, "Huyện Thanh Trì");
+  assert.equal(daiAng.district, "Xã Đại áng");
 });
 
 test("SPX 120023 fallback keeps legacy detail and changes routing fields only", () => {
