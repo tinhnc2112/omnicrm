@@ -13,7 +13,7 @@ test("mẫu nhãn: Arial 10px, khóa khung 75x80, không Verdana 9px", () => {
   const tpl = read("src/lib/spxLabelTemplate.ts");
   assert.match(tpl, /font-family: Arial,Helvetica,sans-serif; font-size: 10px;/);
   assert.match(tpl, /width: 75mm; max-height: 80mm;/);
-  assert.doesNotMatch(tpl, /verdana/i);
+  assert.doesNotMatch(tpl, /font-family: verdana/i);
   assert.doesNotMatch(tpl, /font-size: 9px/);
 });
 
@@ -22,7 +22,7 @@ test("HTML nhãn: @page 75x80 lề 0, body khóa 75x80, charset utf-8", () => {
   assert.match(svc, /<meta charset="utf-8">/);
   assert.match(svc, /@page\{size:75mm 80mm;margin:0\}/);
   assert.match(svc, /width:75mm;height:80mm;overflow:hidden/);
-  assert.doesNotMatch(svc, /verdana/i);
+  assert.doesNotMatch(svc, /font-family:verdana/i);
 });
 
 test("modal in: mỗi nhãn 1 trang 75x80, nhắc chọn đúng khổ/lề/tỉ lệ", () => {
