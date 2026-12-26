@@ -15,11 +15,18 @@
 // - Giai đoạn thử nghiệm SPX chưa thu phí dịch vụ (FAQ trang dịch vụ);
 //   batch_check thật 15/12/2026 trả partial_delivery_service_fee = 0.
 //
-// Mặc định TẮT (giữ hành vi an toàn hiện tại): chỉ bật khi anh chọn rõ
-// trong modal đẩy đơn / chi tiết đơn. Lựa chọn ghi vào carrierNote bằng
-// marker (cùng mẫu đồng kiểm, không cần migration).
+// Anh chốt 26/12/2026: đẩy đơn mặc định BẬT giao một phần, giống đồng
+// kiểm. Anh vẫn tắt được từng đơn; vận đơn đã tạo không tự đổi dịch vụ.
+// Lựa chọn ghi vào carrierNote bằng marker (cùng mẫu đồng kiểm, không
+// cần migration).
 
-export const SPX_PARTIAL_DELIVERY_DEFAULT = false;
+export const SPX_PARTIAL_DELIVERY_DEFAULT = true;
+
+export const SPX_PARTIAL_DELIVERY_SINGLE_ITEM_NOTE =
+  "Đơn chỉ có 1 sản phẩm nên Giao một phần tự tắt; đơn vẫn đẩy bình thường.";
+
+export const SPX_PARTIAL_DELIVERY_UNSUPPORTED_NOTE =
+  "SPX không hỗ trợ Giao một phần cho đơn này nên app tự tắt dịch vụ và vẫn đẩy đơn bình thường.";
 
 const MARKER_RE = /\[SPX giao một phần: (BẬT|TẮT)[^\]]*\]/;
 
@@ -57,6 +64,78 @@ export function resolveSpxPartialDelivery(
   fallback: boolean = SPX_PARTIAL_DELIVERY_DEFAULT
 ): boolean {
   return choice ?? recorded ?? fallback;
+}
+
+export function spxPartialDeliveryTotalQuantity(
+  items: Array<{ quantity?: unknown }> | null | undefined
+): number {
+  return (items || []).reduce((sum, item) => {
+    const quantity = Number(item?.quantity);
+    return sum + (Number.isFinite(quantity) && quantity > 0 ? quantity : 0);
+  }, 0);
+}
+
+/** SPX chỉ nhận giao một phần khi bưu gửi có nhiều hơn 1 sản phẩm. */
+export function isSpxPartialDeliveryEligible(
+  items: Array<{ quantity?: unknown }> | null | undefined
+): boolean {
+  return spxPartialDeliveryTotalQuantity(items) > 1;
+}
+
+export function effectiveSpxPartialDelivery(
+  choice: boolean | undefined,
+  items: Array<{ quantity?: unknown }> | null | undefined
+): boolean {
+  return choice !== false && isSpxPartialDeliveryEligible(items);
+}
+
+export type SpxPartialDeliveryResolution = {
+  /** Lựa chọn anh/hệ thống muốn dùng trước khi xét điều kiện SPX. */
+  requested: boolean;
+  /** Giá trị thật gửi SPX sau khi xét số lượng sản phẩm. */
+  value: boolean;
+  eligible: boolean;
+  note?: string;
+};
+
+/**
+ * Resolve cho tính phí/tạo vận đơn mới. Mặc định bật, lựa chọn tắt rõ
+ * ràng hoặc lựa chọn đã ghi trên đơn được giữ; đơn 1 sản phẩm tự tắt
+ * kèm ghi chú thay vì để SPX từ chối cả lượt đẩy.
+ */
+export function resolveSpxPartialDeliveryForOrder(
+  choice: boolean | undefined,
+  recorded: boolean | undefined,
+  items: Array<{ quantity?: unknown }> | null | undefined,
+  fallback: boolean = SPX_PARTIAL_DELIVERY_DEFAULT
+): SpxPartialDeliveryResolution {
+  const requested = resolveSpxPartialDelivery(choice, recorded, fallback);
+  const eligible = isSpxPartialDeliveryEligible(items);
+  const value = requested && eligible;
+  return {
+    requested,
+    value,
+    eligible,
+    ...(requested && !eligible
+      ? { note: SPX_PARTIAL_DELIVERY_SINGLE_ITEM_NOTE }
+      : {}),
+  };
+}
+
+/**
+ * Chỉ nhận diện lỗi SPX nói rõ không hỗ trợ giao một phần. Lỗi mạng/
+ * kết quả chưa rõ không bao giờ được coi là từ chối chắc chắn để thử
+ * lại, vì vận đơn có thể đã được tạo.
+ */
+export function isSpxPartialDeliveryUnsupportedError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  if ((error as { uncertain?: unknown }).uncertain === true) return false;
+  const message = String((error as { message?: unknown }).message || error);
+  return /(allow[_ ]partial[_ ]delivery|partial[_ ]delivery|giao (?:hàng )?một phần|giao mot phan)/i.test(
+    message
+  ) && /(không hỗ trợ|khong ho tro|not support|unsupported|not eligible|không đủ điều kiện|khong du dieu kien|more than one product|nhiều hơn một sản phẩm|nhieu hon mot san pham|invalid|không hợp lệ|khong hop le|refus|từ chối|tu choi)/i.test(
+    message
+  );
 }
 
 /**

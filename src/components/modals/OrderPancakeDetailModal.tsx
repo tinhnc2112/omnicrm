@@ -195,9 +195,10 @@ export function OrderPancakeDetailModal({
   // Đồng kiểm SPX: đơn mới mặc định BẬT; đơn đã có vận đơn thì hiện đúng
   // lựa chọn đã ghi và khóa lại (không sửa vận đơn đang đi từ giao diện).
   const [spxMutualCheck, setSpxMutualCheck] = useState(true);
-  // Giao một phần SPX: mặc định TẮT; đơn đã có vận đơn hiện đúng lựa
-  // chọn đã ghi, sửa được trước khi bưu tá lấy hàng qua nút cập nhật.
-  const [spxPartialDelivery, setSpxPartialDelivery] = useState(false);
+  // Giao một phần SPX: đơn chưa có vận đơn mặc định BẬT (anh chốt
+  // 26/12/2026); đơn đã có vận đơn hiện đúng lựa chọn đã ghi, không tự
+  // đổi, sửa được trước khi bưu tá lấy hàng qua nút cập nhật.
+  const [spxPartialDelivery, setSpxPartialDelivery] = useState(true);
 
   const SPX_STATUS_TEXT: Record<number, string> = {
     1: "Đang chờ xử lý",
@@ -241,6 +242,15 @@ export function OrderPancakeDetailModal({
         return;
       }
     }
+    const partialDeliveryEligible =
+      (order.items || []).reduce(
+        (sum, item) => sum + (Number(item.quantity) > 0 ? Number(item.quantity) : 0),
+        0
+      ) > 1;
+    const partialDeliveryForAction =
+      action === "fee" || action === "create"
+        ? spxPartialDelivery && partialDeliveryEligible
+        : spxPartialDelivery;
     setSpxBusy(
       action === "fee"
         ? "tính phí"
@@ -265,7 +275,10 @@ export function OrderPancakeDetailModal({
           action,
           orderId: order.id,
           ...(action === "fee" || action === "create" || action === "update"
-            ? { allowMutualCheck: spxMutualCheck, allowPartialDelivery: spxPartialDelivery }
+            ? {
+                allowMutualCheck: spxMutualCheck,
+                allowPartialDelivery: partialDeliveryForAction,
+              }
             : {}),
           ...(action === "update-partial"
             ? { allowPartialDelivery: spxPartialDelivery }
@@ -289,9 +302,14 @@ export function OrderPancakeDetailModal({
           typeof j.data.mutualCheckFee === "number"
             ? ` Phí đồng kiểm SPX trả về: ${Number(j.data.mutualCheckFee).toLocaleString("vi-VN")}đ.`
             : "";
+        const actualPartialDelivery =
+          typeof j.data.allowPartialDelivery === "boolean"
+            ? j.data.allowPartialDelivery
+            : partialDeliveryForAction;
+        setSpxPartialDelivery(actualPartialDelivery);
         setSpxMessage({
           ok: true,
-          text: `Phí SPX ước tính: ${Number(fee || 0).toLocaleString("vi-VN")}đ (chưa tạo vận đơn)${voucherNote}. Đồng kiểm sẽ gửi yêu cầu: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT"}. Giao một phần: ${spxPartialDelivery ? "BẬT — khách nhận một phần, phần còn lại hoàn về" : "TẮT"}.${mutualFeeNote}${typeof j.data.partialDeliveryFee === "number" ? ` Phí giao một phần SPX trả về: ${Number(j.data.partialDeliveryFee).toLocaleString("vi-VN")}đ.` : ""}`,
+          text: `Phí SPX ước tính: ${Number(fee || 0).toLocaleString("vi-VN")}đ (chưa tạo vận đơn)${voucherNote}. Đồng kiểm sẽ gửi yêu cầu: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT"}. Giao một phần: ${actualPartialDelivery ? "BẬT — khách nhận một phần, phần còn lại hoàn về" : "TẮT"}.${j.data.partialDeliveryNote ? ` ${j.data.partialDeliveryNote}` : ""}${mutualFeeNote}${typeof j.data.partialDeliveryFee === "number" ? ` Phí giao một phần SPX trả về: ${Number(j.data.partialDeliveryFee).toLocaleString("vi-VN")}đ.` : ""}`,
         });
       } else if (action === "create") {
         const trackingNo = j.data.tracking_no || j.data.trackingNo || "";
@@ -308,9 +326,14 @@ export function OrderPancakeDetailModal({
           typeof j.data.mutualCheckFee === "number"
             ? ` Phí đồng kiểm SPX trả về: ${Number(j.data.mutualCheckFee).toLocaleString("vi-VN")}đ.`
             : "";
+        const actualPartialDelivery =
+          typeof j.data.allowPartialDelivery === "boolean"
+            ? j.data.allowPartialDelivery
+            : partialDeliveryForAction;
+        setSpxPartialDelivery(actualPartialDelivery);
         setSpxMessage({
           ok: true,
-          text: `Đã tạo vận đơn SPX: ${trackingNo}. Đồng kiểm đã gửi yêu cầu: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT — khách không xem hàng trước khi nhận"}. Giao một phần: ${spxPartialDelivery ? "BẬT — khách nhận một phần, phần còn lại hoàn về; bưu tá gọi xác nhận, anh điều chỉnh COD trong 5 phút" : "TẮT"}.${mutualFeeNoteCreate} Giờ lấy hàng mặc định 10:00 sáng hôm sau.${voucherNoteCreate}${j.data.verifyMismatch ? ` ${j.data.verifyMismatch}` : ""}`,
+          text: `Đã tạo vận đơn SPX: ${trackingNo}. Đồng kiểm đã gửi yêu cầu: ${spxMutualCheck ? "BẬT — cho khách xem hàng, không cho thử" : "TẮT — khách không xem hàng trước khi nhận"}. Giao một phần: ${actualPartialDelivery ? "BẬT — khách nhận một phần, phần còn lại hoàn về; bưu tá gọi xác nhận, anh điều chỉnh COD trong 5 phút" : "TẮT"}.${j.data.partialDeliveryNote ? ` ${j.data.partialDeliveryNote}` : ""}${mutualFeeNoteCreate} Giờ lấy hàng mặc định 10:00 sáng hôm sau.${voucherNoteCreate}${j.data.verifyMismatch ? ` ${j.data.verifyMismatch}` : ""}`,
         });
         await updateOrderInfo(order.id, {
           carrierProvider: "SPX",
@@ -323,7 +346,7 @@ export function OrderPancakeDetailModal({
           ...(typeof j.data.mutualCheckFee === "number"
             ? { spxMutualCheckFee: j.data.mutualCheckFee }
             : {}),
-          spxPartialDelivery,
+          spxPartialDelivery: actualPartialDelivery,
           ...(typeof j.data.partialDeliveryFee === "number"
             ? { spxPartialDeliveryFee: j.data.partialDeliveryFee }
             : {}),
@@ -525,7 +548,9 @@ export function OrderPancakeDetailModal({
     setSpxMutualCheck(
       order.spxMutualCheck ?? (order.carrierTrackingCode ? false : true)
     );
-    setSpxPartialDelivery(order.spxPartialDelivery ?? false);
+    setSpxPartialDelivery(
+      order.spxPartialDelivery ?? (order.carrierTrackingCode ? false : true)
+    );
     setSpxTimeline(null);
     setSpxMessage(null);
 
@@ -2919,18 +2944,52 @@ export function OrderPancakeDetailModal({
                   <label className="flex items-start gap-2 text-[13px] cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={spxPartialDelivery}
+                      checked={
+                        carrierTrackingCode
+                          ? spxPartialDelivery
+                          : spxPartialDelivery &&
+                            items.reduce(
+                              (sum, item) =>
+                                sum +
+                                (Number(item.quantity) > 0
+                                  ? Number(item.quantity)
+                                  : 0),
+                              0
+                            ) >
+                              1
+                      }
                       onChange={(e) => setSpxPartialDelivery(e.target.checked)}
-                      disabled={!!spxBusy}
+                      disabled={
+                        !!spxBusy ||
+                        (!carrierTrackingCode &&
+                          items.reduce(
+                            (sum, item) =>
+                              sum +
+                              (Number(item.quantity) > 0
+                                ? Number(item.quantity)
+                                : 0),
+                            0
+                          ) <=
+                            1)
+                      }
                       className="mt-0.5"
                     />
                     <span>
                       Giao một phần SPX — khách nhận một phần, phần còn lại hoàn về
                       {carrierTrackingCode
                         ? " (đổi lựa chọn rồi bấm Cập nhật giao một phần; chỉ sửa được trước khi bưu tá lấy hàng)"
-                        : " (mặc định tắt; chọn để bật khi tạo vận đơn)"}
+                        : items.reduce(
+                              (sum, item) =>
+                                sum +
+                                (Number(item.quantity) > 0
+                                  ? Number(item.quantity)
+                                  : 0),
+                              0
+                            ) <= 1
+                          ? " (đơn chỉ có 1 sản phẩm nên tự tắt; đơn vẫn đẩy bình thường)"
+                          : " (mặc định bật; bỏ chọn để tắt khi tạo vận đơn)"}
                       <span className="block text-xs text-muted-foreground">
-                        Chỉ đơn nhiều sản phẩm. Khách kiểm đếm, chọn phần
+                        Chỉ đơn nhiều hơn 1 sản phẩm. Khách kiểm đếm, chọn phần
                         muốn nhận, không mở seal/dùng thử. Bưu tá gọi anh
                         xác nhận, anh điều chỉnh COD trong vòng 5 phút sau
                         cuộc gọi. Phí giao một phần (nếu SPX tính) hiện đúng

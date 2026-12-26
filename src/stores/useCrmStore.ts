@@ -393,6 +393,7 @@ interface CrmStore {
       mutualCheckFee?: number;
       allowPartialDelivery?: boolean;
       partialDeliveryFee?: number;
+      partialDeliveryNote?: string;
       verifyMismatch?: string;
     }>;
     blocked: Array<{
@@ -3520,6 +3521,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       mutualCheckFee?: number;
       allowPartialDelivery?: boolean;
       partialDeliveryFee?: number;
+      partialDeliveryNote?: string;
       verifyMismatch?: string;
     }> = [];
     const trackingByOrderId = new Map<string, string>();
@@ -3530,6 +3532,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
         mutualCheckFee?: number;
         allowPartialDelivery?: boolean;
         partialDeliveryFee?: number;
+      partialDeliveryNote?: string;
         verifyMismatch?: string;
       }
     >();
@@ -3560,9 +3563,11 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
             body: JSON.stringify({
               action: "create",
               orderId: id,
-              // Đồng kiểm SPX: mặc định BẬT, chỉ tắt khi modal chọn tắt rõ.
+              // Đồng kiểm + Giao một phần SPX: mặc định BẬT, chỉ tắt
+              // khi modal chọn tắt rõ. Server tự tắt giao một phần cho
+              // đơn 1 sản phẩm/SPX không hỗ trợ và trả ghi chú rõ.
               allowMutualCheck: opts?.allowMutualCheck !== false,
-              allowPartialDelivery: opts?.allowPartialDelivery === true,
+              allowPartialDelivery: opts?.allowPartialDelivery !== false,
             }),
           });
           const j = await res.json().catch(() => null);
@@ -3580,9 +3585,12 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
               allowPartialDelivery:
                 typeof j.data?.allowPartialDelivery === "boolean"
                   ? j.data.allowPartialDelivery
-                  : opts?.allowPartialDelivery === true,
+                  : opts?.allowPartialDelivery !== false,
               ...(typeof j.data?.partialDeliveryFee === "number"
                 ? { partialDeliveryFee: j.data.partialDeliveryFee }
+                : {}),
+              ...(j.data?.partialDeliveryNote
+                ? { partialDeliveryNote: String(j.data.partialDeliveryNote) }
                 : {}),
               ...(j.data?.verifyMismatch
                 ? { verifyMismatch: String(j.data.verifyMismatch) }

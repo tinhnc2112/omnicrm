@@ -59,11 +59,16 @@ import {
   resolveSpxMutualCheck,
 } from "@/lib/spxMutualCheck";
 import {
+  SPX_PARTIAL_DELIVERY_UNSUPPORTED_NOTE,
   extractSpxPartialDeliveryFee,
+  isSpxPartialDeliveryEligible,
+  isSpxPartialDeliveryUnsupportedError,
   mergeSpxPartialDeliveryMarker,
   parseSpxPartialDeliveryChoice,
   parseSpxPartialDeliveryMarker,
   resolveSpxPartialDelivery,
+  resolveSpxPartialDeliveryForOrder,
+  type SpxPartialDeliveryResolution,
 } from "@/lib/spxPartialDelivery";
 import {
   appendSpxPushAttempt,
@@ -264,20 +269,40 @@ function mutualCheckForRequest(
   return { value: resolveSpxMutualCheck(parsed.value, recorded, fallback) };
 }
 
-/** Giao một phần: mặc định TẮT; lựa chọn gửi lên -> đã ghi trên đơn -> tắt. */
+/**
+ * Giao một phần theo ngữ cảnh:
+ * - Tính phí/tạo vận đơn mới: mặc định BẬT (anh chốt 26/12/2026),
+ *   anh tắt rõ ràng hoặc lựa chọn đã ghi trên đơn được giữ; đơn chỉ
+ *   1 sản phẩm tự tắt kèm ghi chú, không chặn đẩy.
+ * - Vận đơn đã tạo (đồng bộ COD/cập nhật dịch vụ): không tự đổi;
+ *   lựa chọn gửi lên -> đã ghi trên đơn -> tắt.
+ */
 function partialDeliveryForRequest(
   body: any,
-  order: any | null
-): { value: boolean } | NextResponse {
+  order: any | null,
+  mode: "create" | "existing"
+): SpxPartialDeliveryResolution | NextResponse {
   const parsed = parseSpxPartialDeliveryChoice(body);
   if (!parsed.ok) {
     return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
   }
   const recorded = parseSpxPartialDeliveryMarker(order?.carrierNote)?.allowPartialDelivery;
-  return { value: resolveSpxPartialDelivery(parsed.value, recorded, false) };
+  if (mode === "create") {
+    return resolveSpxPartialDeliveryForOrder(parsed.value, recorded, order?.items, true);
+  }
+  const requested = resolveSpxPartialDelivery(parsed.value, recorded, false);
+  return {
+    requested,
+    value: requested,
+    eligible: isSpxPartialDeliveryEligible(order?.items),
+  };
 }
 
-function partialDeliveryResponseFields(allowPartialDelivery: boolean, feeSource: any) {
+function partialDeliveryResponseFields(
+  allowPartialDelivery: boolean,
+  feeSource: any,
+  note?: string
+) {
   const partialDeliveryFee =
     typeof feeSource?.partialDeliveryFee === "number"
       ? feeSource.partialDeliveryFee
@@ -285,10 +310,42 @@ function partialDeliveryResponseFields(allowPartialDelivery: boolean, feeSource:
   return {
     allowPartialDelivery,
     allow_partial_delivery: allowPartialDelivery ? 1 : 0,
+    ...(note ? { partialDeliveryNote: note } : {}),
     ...(partialDeliveryFee !== undefined
       ? { partialDeliveryFee, partial_delivery_service_fee: partialDeliveryFee }
       : {}),
   };
+}
+
+/**
+ * SPX từ chối chắc chắn riêng dịch vụ giao một phần thì thử lại đúng
+ * một lần với dịch vụ tắt, để mặc định bật không làm hỏng lượt đẩy.
+ * Lỗi chưa rõ kết quả không thử lại vì vận đơn có thể đã được tạo.
+ */
+async function runWithPartialDeliveryFallback<T>(
+  partialDelivery: SpxPartialDeliveryResolution,
+  run: (allowPartialDelivery: boolean) => Promise<T>,
+  onFallback: (next: SpxPartialDeliveryResolution) => void
+): Promise<T> {
+  try {
+    return await run(partialDelivery.value);
+  } catch (e) {
+    if (
+      !partialDelivery.value ||
+      isSpxUncertainOutcome(e) ||
+      isSpxApiUncertainOutcome(e) ||
+      !isSpxPartialDeliveryUnsupportedError(e)
+    ) {
+      throw e;
+    }
+    const fallback: SpxPartialDeliveryResolution = {
+      ...partialDelivery,
+      value: false,
+      note: SPX_PARTIAL_DELIVERY_UNSUPPORTED_NOTE,
+    };
+    onFallback(fallback);
+    return run(false);
+  }
 }
 
 function mutualCheckResponseFields(allowMutualCheck: boolean, feeSource: any) {
@@ -526,7 +583,7 @@ async function handleSpxCookieAction(
   if (action === "fee") {
     const mutualCheck = mutualCheckForRequest(body, order, true);
     if (mutualCheck instanceof NextResponse) return mutualCheck;
-    const partialDelivery = partialDeliveryForRequest(body, order);
+    let partialDelivery = partialDeliveryForRequest(body, order, "create");
     if (partialDelivery instanceof NextResponse) return partialDelivery;
     // Ước tính phí qua portal (đường cookie) — CHẠY ĐÚNG luồng check có mã
     // giảm như khi tạo đơn thật nên phí trả về đã trừ mã (vd 11000 thay vì
@@ -538,8 +595,11 @@ async function handleSpxCookieAction(
     const pickupTime = nextPickupTimestamp();
     const { codAmount, isCod } = codForOrder(order);
     const items = await resolveOrderItemsWithWeight(order, products);
-    const checked = await spxCookieCheckFee(
-      {
+    const checked = await runWithPartialDeliveryFallback(
+      partialDelivery,
+      (allowPartialDelivery) =>
+        spxCookieCheckFee(
+          {
         orderCode: order.orderCode || order.code || order.id,
         customerName: order.customerName || "Khách Facebook",
         customerPhone: resolveCarrierPhone(order),
@@ -553,11 +613,15 @@ async function handleSpxCookieAction(
         totalWeightGrams: grams,
         codAmount,
         isCod,
-        allowMutualCheck: mutualCheck.value,
-        allowPartialDelivery: partialDelivery.value,
-      },
-      s,
-      pickupTime
+            allowMutualCheck: mutualCheck.value,
+            allowPartialDelivery,
+          },
+          s,
+          pickupTime
+        ),
+      (next) => {
+        partialDelivery = next;
+      }
     );
     const f = checked.fee || {};
     const estimated =
@@ -575,7 +639,7 @@ async function handleSpxCookieAction(
         ...mutualCheckResponseFields(mutualCheck.value, {
           mutual_check_service_fee: checked.mutualCheckFee,
         }),
-        ...partialDeliveryResponseFields(partialDelivery.value, checked),
+        ...partialDeliveryResponseFields(partialDelivery.value, checked, partialDelivery.note),
       },
     });
   }
@@ -583,7 +647,7 @@ async function handleSpxCookieAction(
   if (action === "create") {
     const mutualCheck = mutualCheckForRequest(body, order, true);
     if (mutualCheck instanceof NextResponse) return mutualCheck;
-    const partialDelivery = partialDeliveryForRequest(body, order);
+    let partialDelivery = partialDeliveryForRequest(body, order, "create");
     if (partialDelivery instanceof NextResponse) return partialDelivery;
     const decision = decideSpxCreate(order, Date.now());
     if (decision.action === "blocked") return spxConflict(decision.error);
@@ -629,8 +693,11 @@ async function handleSpxCookieAction(
     const pushSteps: Record<string, number> = {};
     let created: Awaited<ReturnType<typeof spxCookieCreateOrder>>;
     try {
-      created = await spxCookieCreateOrder(
-        {
+      created = await runWithPartialDeliveryFallback(
+        partialDelivery,
+        (allowPartialDelivery) =>
+          spxCookieCreateOrder(
+            {
           orderCode: order.orderCode || order.code || order.id,
           customerName: order.customerName || "Khách Facebook",
           customerPhone: resolveCarrierPhone(order),
@@ -644,13 +711,17 @@ async function handleSpxCookieAction(
           totalWeightGrams: grams,
           codAmount,
           isCod,
-          allowMutualCheck: mutualCheck.value,
-          allowPartialDelivery: partialDelivery.value,
-        },
-        s,
-        pickupTime,
-        (stepName, durationMs) => {
-          pushSteps[stepName] = (pushSteps[stepName] || 0) + durationMs;
+              allowMutualCheck: mutualCheck.value,
+              allowPartialDelivery,
+            },
+            s,
+            pickupTime,
+            (stepName, durationMs) => {
+              pushSteps[stepName] = (pushSteps[stepName] || 0) + durationMs;
+            }
+          ),
+        (next) => {
+          partialDelivery = next;
         }
       );
     } catch (e) {
@@ -750,7 +821,7 @@ async function handleSpxCookieAction(
         ...mutualCheckResponseFields(mutualCheck.value, {
           mutual_check_service_fee: created.mutualCheckFee,
         }),
-        ...partialDeliveryResponseFields(partialDelivery.value, created),
+        ...partialDeliveryResponseFields(partialDelivery.value, created, partialDelivery.note),
       },
     });
   }
@@ -886,7 +957,7 @@ async function handleSpxCookieAction(
     if (!trackingNo) {
       return NextResponse.json({ success: false, error: "Đơn chưa có mã vận đơn SPX" }, { status: 400 });
     }
-    const partialDelivery = partialDeliveryForRequest(body, order);
+    const partialDelivery = partialDeliveryForRequest(body, order, "existing");
     if (partialDelivery instanceof NextResponse) return partialDelivery;
     if (body.allowPartialDelivery === undefined && body.allow_partial_delivery === undefined) {
       return NextResponse.json(
@@ -1034,7 +1105,7 @@ export async function POST(req: NextRequest) {
     if (action === "fee") {
       const mutualCheck = mutualCheckForRequest(body, order, true);
       if (mutualCheck instanceof NextResponse) return mutualCheck;
-      const partialDelivery = partialDeliveryForRequest(body, order);
+      let partialDelivery = partialDeliveryForRequest(body, order, "create");
       if (partialDelivery instanceof NextResponse) return partialDelivery;
       const s = await senderOrThrow();
       const d = resolveDeliverAddress(order);
@@ -1056,14 +1127,14 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json({
         success: true,
-        data: { ...data, ...mutualCheckResponseFields(mutualCheck.value, data), ...partialDeliveryResponseFields(partialDelivery.value, data) },
+        data: { ...data, ...mutualCheckResponseFields(mutualCheck.value, data), ...partialDeliveryResponseFields(partialDelivery.value, data, partialDelivery.note) },
       });
     }
 
     if (action === "create") {
       const mutualCheck = mutualCheckForRequest(body, order, true);
       if (mutualCheck instanceof NextResponse) return mutualCheck;
-      const partialDelivery = partialDeliveryForRequest(body, order);
+      let partialDelivery = partialDeliveryForRequest(body, order, "create");
       if (partialDelivery instanceof NextResponse) return partialDelivery;
       const decision = decideSpxCreate(order, Date.now());
       if (decision.action === "blocked") return spxConflict(decision.error);
@@ -1121,7 +1192,10 @@ export async function POST(req: NextRequest) {
       if (claim instanceof NextResponse) return claim;
       let created: Awaited<ReturnType<typeof spxCreateOrder>>;
       try {
-        created = await spxCreateOrder({
+        created = await runWithPartialDeliveryFallback(
+          partialDelivery,
+          (allowPartialDelivery) =>
+            spxCreateOrder({
           orderCode: order.orderCode || order.code || order.id,
           customerName: order.customerName || "Khách Facebook",
           customerPhone: resolveCarrierPhone(order),
@@ -1135,9 +1209,13 @@ export async function POST(req: NextRequest) {
           totalWeightGrams: grams,
           codAmount,
           isCod,
-          allowMutualCheck: mutualCheck.value,
-          allowPartialDelivery: partialDelivery.value,
-        }, pickupTime);
+              allowMutualCheck: mutualCheck.value,
+              allowPartialDelivery,
+            }, pickupTime),
+          (next) => {
+            partialDelivery = next;
+          }
+        );
       } catch (e) {
         // Explicit SPX rejection = definite, no shipment created.
         // Timeout/network/missing confirmation = uncertain, keep the
@@ -1171,7 +1249,7 @@ export async function POST(req: NextRequest) {
       }
       return NextResponse.json({
         success: true,
-        data: { ...created, ...mutualCheckResponseFields(mutualCheck.value, created), ...partialDeliveryResponseFields(partialDelivery.value, created) },
+        data: { ...created, ...mutualCheckResponseFields(mutualCheck.value, created), ...partialDeliveryResponseFields(partialDelivery.value, created, partialDelivery.note) },
       });
     }
 
@@ -1247,7 +1325,7 @@ export async function POST(req: NextRequest) {
       // Client vẫn đổi được bằng cách gửi allowMutualCheck rõ ràng.
       const mutualCheck = mutualCheckForRequest(body, order, false);
       if (mutualCheck instanceof NextResponse) return mutualCheck;
-      const partialDelivery = partialDeliveryForRequest(body, order);
+      const partialDelivery = partialDeliveryForRequest(body, order, "existing");
       if (partialDelivery instanceof NextResponse) return partialDelivery;
       // Sửa đơn qua Update V2: phải gửi đủ toàn bộ thông tin đơn (trường nào thiếu
       // sẽ bị ghi đè thành 0), nên xây lại payload từ đơn FB CRM rồi áp thay đổi.

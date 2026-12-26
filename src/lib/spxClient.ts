@@ -10,6 +10,7 @@ import {
   findNewWard,
   newProvinceCodeFromDisplay,
 } from "./vietnamAddressGazetteerNew";
+import { effectiveSpxPartialDelivery } from "./spxPartialDelivery";
 
 // Client SPX Open API — CHỈ chạy phía server (dùng Secret Key + App Secret).
 // Tài liệu: SPX Open API, trang Create Order 1.2 (cập nhật 16/07/2026).
@@ -276,8 +277,9 @@ export interface SpxCreateInput {
   // khách xem ngoại quan/số lượng, không mở seal, không thử hàng.
   // Chỉ tắt khi truyền rõ false. allow_try_on luôn 0 (gia vị có seal).
   allowMutualCheck?: boolean;
-  // Giao một phần SPX (allow_partial_delivery): mặc định TẮT, chỉ bật
-  // khi anh chọn rõ. Khách nhận một phần, phần còn lại hoàn về shop.
+  // Giao một phần SPX (allow_partial_delivery): mặc định BẬT khi tạo
+  // vận đơn mới, chỉ tắt khi truyền rõ false; đơn tổng số lượng <= 1
+  // tự tắt vì SPX chỉ nhận bưu gửi nhiều hơn 1 sản phẩm.
   allowPartialDelivery?: boolean;
 }
 
@@ -474,7 +476,7 @@ export function buildSpxOrderPayload(
       pickup_time: pickupTime ?? nextPickupTimestamp(),
       allow_mutual_check: input.allowMutualCheck === false ? 0 : 1,
       allow_try_on: 0,
-      allow_partial_delivery: input.allowPartialDelivery === true ? 1 : 0,
+      allow_partial_delivery: effectiveSpxPartialDelivery(input.allowPartialDelivery, input.items) ? 1 : 0,
       rider_call_before_partial_delivery: 1,
     },
     deliver_info: {
@@ -732,6 +734,8 @@ export interface SpxUpdateV2Input {
   codCollection: number;
   codAmount: number;
   pickupTime: number;
+  // Vận đơn ĐÃ tạo: không mặc định bật; route truyền lựa chọn đã ghi
+  // hoặc lựa chọn anh đổi rõ ràng.
   allowPartialDelivery?: boolean;
   // Đồng kiểm của vận đơn ĐÃ tạo: route truyền lựa chọn đã ghi trên đơn
   // (đơn cũ chưa ghi thì giữ 0 như lúc tạo, không tự bật khi sửa COD).

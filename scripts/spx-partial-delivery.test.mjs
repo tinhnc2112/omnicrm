@@ -42,8 +42,12 @@ register(
 
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const {
+  SPX_PARTIAL_DELIVERY_DEFAULT,
   parseSpxPartialDeliveryChoice,
   resolveSpxPartialDelivery,
+  resolveSpxPartialDeliveryForOrder,
+  isSpxPartialDeliveryEligible,
+  isSpxPartialDeliveryUnsupportedError,
   extractSpxPartialDeliveryFee,
   mergeSpxPartialDeliveryMarker,
   parseSpxPartialDeliveryMarker,
@@ -84,34 +88,53 @@ const input = {
   isCod: true,
 };
 
-test("cookie payload: mặc định giao một phần TẮT, bật rõ ràng thì 1 + bưu tá gọi trước", () => {
-  const off = buildWebCreatePayload(input, sender, 1700000000);
-  assert.equal(off.fulfillment_info.allow_partial_delivery, 0);
-  assert.equal(buildVoucherOrderInfo(off).allow_partial_delivery, 0);
-  const on = buildWebCreatePayload(
-    { ...input, allowPartialDelivery: true },
+test("cookie payload: mặc định giao một phần BẬT, tắt rõ ràng thì 0 + bưu tá gọi trước", () => {
+  const on = buildWebCreatePayload(input, sender, 1700000000);
+  assert.equal(on.fulfillment_info.allow_partial_delivery, 1);
+  assert.equal(buildVoucherOrderInfo(on).allow_partial_delivery, 1);
+  const off = buildWebCreatePayload(
+    { ...input, allowPartialDelivery: false },
     sender,
     1700000000
   );
-  assert.equal(on.fulfillment_info.allow_partial_delivery, 1);
+  assert.equal(off.fulfillment_info.allow_partial_delivery, 0);
+  assert.equal(buildVoucherOrderInfo(off).allow_partial_delivery, 0);
   assert.equal(on.fulfillment_info.rider_call_before_partial_delivery, 1);
-  assert.equal(buildVoucherOrderInfo(on).allow_partial_delivery, 1);
+  // Đơn 1 sản phẩm tự tắt kể cả khi lựa chọn mặc định/chọn bật.
+  const single = {
+    ...input,
+    items: [{ ...input.items[0], quantity: 1 }],
+    allowPartialDelivery: true,
+  };
+  assert.equal(
+    buildWebCreatePayload(single, sender, 1700000000).fulfillment_info
+      .allow_partial_delivery,
+    0
+  );
   // Đồng kiểm vẫn mặc định bật, thử hàng luôn tắt.
   assert.equal(on.fulfillment_info.allow_mutual_check, 1);
   assert.equal(on.fulfillment_info.allow_try_on, 0);
 });
 
-test("official payload + update V2: mặc định tắt, bật rõ ràng thì 1", () => {
+test("official payload mặc định bật; update V2 vận đơn cũ không tự bật", () => {
   const config = { sender, payer: "SHOP" };
   assert.equal(
     buildSpxOrderPayload(input, config, 1700000000).fulfillment_info
       .allow_partial_delivery,
+    1
+  );
+  assert.equal(
+    buildSpxOrderPayload({ ...input, allowPartialDelivery: false }, config, 1700000000)
+      .fulfillment_info.allow_partial_delivery,
     0
   );
   assert.equal(
-    buildSpxOrderPayload({ ...input, allowPartialDelivery: true }, config, 1700000000)
-      .fulfillment_info.allow_partial_delivery,
-    1
+    buildSpxOrderPayload(
+      { ...input, items: [{ ...input.items[0], quantity: 1 }] },
+      config,
+      1700000000
+    ).fulfillment_info.allow_partial_delivery,
+    0
   );
   const base = {
     trackingNo: "SPXVN000000000000C",
@@ -141,7 +164,7 @@ test("official payload + update V2: mặc định tắt, bật rõ ràng thì 1"
   );
 });
 
-test("validate + resolve + phí: chỉ boolean, mặc định tắt, không bịa phí", () => {
+test("validate + resolve + phí: chỉ boolean, mặc định bật, đơn 1 sản phẩm tự tắt", () => {
   assert.deepEqual(parseSpxPartialDeliveryChoice({}), { ok: true, value: undefined });
   assert.deepEqual(parseSpxPartialDeliveryChoice({ allowPartialDelivery: true }), {
     ok: true,
@@ -155,9 +178,44 @@ test("validate + resolve + phí: chỉ boolean, mặc định tắt, không bị
     }).ok,
     false
   );
-  assert.equal(resolveSpxPartialDelivery(undefined, undefined), false);
-  assert.equal(resolveSpxPartialDelivery(undefined, true), true);
+  assert.equal(SPX_PARTIAL_DELIVERY_DEFAULT, true);
+  assert.equal(resolveSpxPartialDelivery(undefined, undefined), true);
+  assert.equal(resolveSpxPartialDelivery(undefined, false), false);
   assert.equal(resolveSpxPartialDelivery(false, true), false);
+  assert.equal(isSpxPartialDeliveryEligible([{ quantity: 1 }]), false);
+  assert.equal(isSpxPartialDeliveryEligible([{ quantity: 2 }]), true);
+  assert.equal(
+    isSpxPartialDeliveryEligible([{ quantity: 1 }, { quantity: 1 }]),
+    true
+  );
+  assert.deepEqual(
+    resolveSpxPartialDeliveryForOrder(undefined, undefined, input.items),
+    { requested: true, value: true, eligible: true }
+  );
+  const single = resolveSpxPartialDeliveryForOrder(undefined, undefined, [
+    { quantity: 1 },
+  ]);
+  assert.equal(single.requested, true);
+  assert.equal(single.value, false);
+  assert.match(single.note, /1 sản phẩm/);
+  assert.equal(
+    resolveSpxPartialDeliveryForOrder(false, undefined, input.items).value,
+    false
+  );
+  assert.equal(
+    isSpxPartialDeliveryUnsupportedError(
+      new Error("Partial delivery is not supported for this order")
+    ),
+    true
+  );
+  assert.equal(
+    isSpxPartialDeliveryUnsupportedError(
+      Object.assign(new Error("Partial delivery is not supported"), {
+        uncertain: true,
+      })
+    ),
+    false
+  );
   assert.equal(extractSpxPartialDeliveryFee({ partial_delivery_service_fee: 0 }), 0);
   assert.equal(
     extractSpxPartialDeliveryFee({ estimated_partial_delivery_service_fee: 2000 }),
@@ -256,10 +314,22 @@ test("UI/route contracts: modal đẩy đơn + chi tiết đơn có lựa chọn
   assert.match(orders, /Giao một phần SPX/);
   assert.match(orders, /Không cho giao một phần/);
   assert.match(orders, /allowPartialDelivery: spxPartialDelivery/);
+  assert.match(orders, /useState\(true\);[\s\S]*setSpxPartialDelivery\(true\)/);
+  assert.match(orders, /Cho giao một phần[\s\S]*\(mặc định\)/);
   const detail = read("src/components/modals/OrderPancakeDetailModal.tsx");
   assert.match(detail, /Giao một phần SPX — khách nhận một phần/);
   assert.match(detail, /Cập nhật giao một phần/);
+  assert.match(
+    detail,
+    /order\.spxPartialDelivery \?\? \(order\.carrierTrackingCode \? false : true\)/
+  );
+  assert.match(detail, /mặc định bật; bỏ chọn để tắt/);
+  const store = read("src/stores/useCrmStore.ts");
+  assert.match(store, /allowPartialDelivery: opts\?\.allowPartialDelivery !== false/);
   const route = read("src/app/api/spx/route.ts");
+  assert.match(route, /partialDeliveryForRequest\(body, order, "create"\)/);
+  assert.match(route, /partialDeliveryForRequest\(body, order, "existing"\)/);
+  assert.match(route, /runWithPartialDeliveryFallback/);
   assert.match(route, /update-partial/);
   assert.match(route, /spxCookieUpdatePartialDelivery/);
   assert.match(route, /spxIndicatesPartialReturn\(info\)/);

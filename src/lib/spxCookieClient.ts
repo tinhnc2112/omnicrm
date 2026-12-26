@@ -99,7 +99,10 @@
 
 import { SPX_ORDER_STATUS_TEXT } from "./spxClient";
 import { extractSpxMutualCheckFee } from "./spxMutualCheck";
-import { extractSpxPartialDeliveryFee } from "./spxPartialDelivery";
+import {
+  effectiveSpxPartialDelivery,
+  extractSpxPartialDeliveryFee,
+} from "./spxPartialDelivery";
 import type { SpxCreateInput } from "./spxClient";
 import type { SpxSenderInfo } from "./spxConfig";
 import {
@@ -1380,8 +1383,14 @@ export function buildWebCreatePayload(
       insurance_collection: 1,
       is_pickup_weight: 1,
       payment_role: 1,
-      // Giao một phần: mặc định TẮT, chỉ bật khi anh chọn rõ.
-      allow_partial_delivery: input.allowPartialDelivery === true ? 1 : 0,
+      // Giao một phần: mặc định BẬT khi tính phí/tạo vận đơn mới,
+      // chỉ tắt khi truyền rõ false; đơn 1 sản phẩm tự tắt.
+      allow_partial_delivery: effectiveSpxPartialDelivery(
+        input.allowPartialDelivery,
+        input.items
+      )
+        ? 1
+        : 0,
       allow_exchange: 0,
       rider_call_before_partial_delivery: 1,
       // Đồng kiểm: mặc định BẬT (khách xem hàng, không thử); chỉ tắt khi
@@ -1881,7 +1890,10 @@ export async function spxCookieCheckFee(
       : 0,
     allowMutualCheck: input.allowMutualCheck !== false,
     mutualCheckFee: extractSpxMutualCheckFee(fee),
-    allowPartialDelivery: input.allowPartialDelivery === true,
+    allowPartialDelivery: effectiveSpxPartialDelivery(
+      input.allowPartialDelivery,
+      input.items
+    ),
     partialDeliveryFee: extractSpxPartialDeliveryFee(fee),
   };
 }
@@ -2191,7 +2203,12 @@ export async function spxCookieCreateOrder(
       warnings.push("trạng thái Đồng kiểm SPX lưu khác lựa chọn trên đơn");
     }
     const readPartial = pick("allow_partial_delivery");
-    const expectedPartial = input.allowPartialDelivery === true ? 1 : 0;
+    const expectedPartial = effectiveSpxPartialDelivery(
+      input.allowPartialDelivery,
+      input.items
+    )
+      ? 1
+      : 0;
     if (readPartial !== undefined && Number(readPartial) !== expectedPartial) {
       warnings.push("trạng thái Giao một phần SPX lưu khác lựa chọn trên đơn");
     }
@@ -2226,7 +2243,10 @@ export async function spxCookieCreateOrder(
     allowMutualCheck: input.allowMutualCheck !== false,
     mutualCheckFee:
       extractSpxMutualCheckFee(finalFee) ?? extractSpxMutualCheckFee(created),
-    allowPartialDelivery: input.allowPartialDelivery === true,
+    allowPartialDelivery: effectiveSpxPartialDelivery(
+      input.allowPartialDelivery,
+      input.items
+    ),
     partialDeliveryFee:
       extractSpxPartialDeliveryFee(finalFee) ??
       extractSpxPartialDeliveryFee(created),
