@@ -106,7 +106,7 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
           .join("");
         setHtml(
           `<!DOCTYPE html><html><head><meta charset="utf-8">` +
-            `<style>@page{size:75mm 80mm;margin:0}html,body{margin:0;padding:0;background:#fff}body{width:75mm}.spx-label-page{break-inside:avoid;page-break-inside:avoid}</style>` +
+            `<style>@page{size:75mm 80mm;margin:0}html,body{margin:0;padding:0;background:#fff;width:75mm}*{ -webkit-print-color-adjust:exact;print-color-adjust:exact}.spx-label-page{width:75mm;height:80mm;overflow:hidden;break-inside:avoid;page-break-inside:avoid}</style>` +
             `</head><body>${joined}</body></html>`
         );
         setMetas(
@@ -171,7 +171,7 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
         st.id = "spx-label-page-style";
         doc.head.appendChild(st);
       }
-      st.textContent = `@page{size:75mm 80mm;margin:0}`;
+      st.textContent = `@page{size:75mm 80mm;margin:0}html,body{margin:0;padding:0;width:75mm}.spx-label-page{width:75mm;height:80mm;overflow:hidden;break-inside:avoid;page-break-inside:avoid}`;
     } catch {
       // Chen @page that bai thi giu @page mac dinh trong iframe.
     }
@@ -229,7 +229,7 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
               style={{ height: 480, width: 300 }}
             />
             <p className="text-xs text-muted-foreground">
-              Nhãn in khổ 75×80mm (máy in nhiệt)
+              Nhãn in khổ 75×80mm (máy in nhiệt) — trong hộp thoại in chọn đúng khổ 75×80, lề Không/None, tỉ lệ 100%, tắt đầu/cuối trang
               {metas.length > 1 ? ` — ${metas.length} nhãn, mỗi nhãn 1 trang` : ""}.
               Bấm “In nhãn” để mở hộp thoại in của trình duyệt.
             </p>
@@ -252,3 +252,4 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
     </Dialog>
   );
 }
+
