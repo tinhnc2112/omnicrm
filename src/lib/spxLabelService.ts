@@ -121,7 +121,7 @@ function buildProductTable(
     )
     .join("");
   return (
-    `<table style="width:100%;border-collapse:collapse;font-size:11px;font-family:verdana,arial,sans-serif;">` +
+    `<table style="width:100%;border-collapse:collapse;font-size:11px;font-family:Arial,Helvetica,sans-serif;">` +
     `<tr>` +
     `<th style="text-align:left;border-bottom:1px solid #000;padding:1px 4px 1px 0;">Sản phẩm</th>` +
     `<th style="text-align:center;border-bottom:1px solid #000;padding:1px 4px;">KL</th>` +
@@ -177,7 +177,7 @@ async function buildLabelHtml(template: string, input: LabelInput): Promise<stri
   const filled = fillSpxLabelTemplate(template, data);
   return (
     `<!DOCTYPE html><html><head><meta charset="utf-8">` +
-    `<style>@page{size:75mm 80mm;margin:0}html,body{margin:0;padding:0;background:#fff}body{width:75mm}</style>` +
+    `<style>@page{size:75mm 80mm;margin:0}html,body{margin:0;padding:0;background:#fff;width:75mm;height:80mm;overflow:hidden}*{ -webkit-print-color-adjust:exact;print-color-adjust:exact}</style>` +
     `</head><body>${filled}</body></html>`
   );
 }
@@ -357,3 +357,4 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
       }
   );
 }
+
