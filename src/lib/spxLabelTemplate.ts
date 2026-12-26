@@ -30,6 +30,15 @@
 
 import { sanitizeLabelHtml } from "./labelSanitize";
 
+// BAN V5 (26/12/2026, nhan 0159 in ra 2 tem + loi font): HTML nhan tu no
+// dung 1 trang 75x80 (PDF kiem chung 1 trang, font nhung du), loi nam o
+// cai dat in: Edge kiosk profile moi mac dinh kho A4 + le 1 inch + header/
+// footer, driver HPRT thu trang A4 xuong be ngang 75mm nen chu bi thu nho
+// vo font va chieu dai tran sang tem thu hai. Edge that cua anh cung dang
+// de kho 70x80 + ti le 85%. Sua: font Arial (Verdana rong, 9px tren may
+// nhiet 203dpi rat mo) tang len 10px, line-height 1.35 cho dau tieng Viet,
+// khoa khung nhan max-height 80mm. In that phai chon kho 75x80, le None,
+// ti le 100%, tat header/footer trong hop thoai in.
 export const SPX_LABEL_TEMPLATE_DEFAULT = `<style>
   .barcode-box img,
   .barcode-box svg,
@@ -41,7 +50,7 @@ export const SPX_LABEL_TEMPLATE_DEFAULT = `<style>
     display: block;
   }
 </style>
-<div style="font-family: verdana,arial,sans-serif; font-size: 9px; box-sizing: border-box; width: 75mm; padding: 1mm 2mm 2mm; overflow: hidden; break-inside: avoid; page-break-inside: avoid;">
+<div style="font-family: Arial,Helvetica,sans-serif; font-size: 10px; box-sizing: border-box; width: 75mm; max-height: 80mm; padding: 1mm 2mm 2mm; overflow: hidden; break-inside: avoid; page-break-inside: avoid;">
 <div style="display: flex; box-sizing: border-box; width: 100%;">
 <div style="box-sizing: border-box; width: 24%; padding-right: 2px; text-align: center;">
 <div style="display: flex; justify-content: center;">{TRACKING_QR}</div>
@@ -54,13 +63,13 @@ export const SPX_LABEL_TEMPLATE_DEFAULT = `<style>
 </div>
 </div>
 <div style="display: flex; margin-top: 2px;">
-<div style="flex: 1; padding-right: 4px;"><span style="font-size: 9px;"><strong style="line-height: 1.25;">Từ: </strong></span>
-<div><span style="font-size: 9px; line-height: 1.25;">{LABEL_SENDER_ADDRESS}</span></div>
-<div><span style="font-size: 9px; line-height: 1.25;">SĐT: {WAREHOUSE_PHONE_NUMBER_HIDE}</span></div>
+<div style="flex: 1; padding-right: 4px;"><span style="font-size: 10px;"><strong style="line-height: 1.35;">Từ: </strong></span>
+<div><span style="font-size: 10px; line-height: 1.35;">{LABEL_SENDER_ADDRESS}</span></div>
+<div><span style="font-size: 10px; line-height: 1.35;">SĐT: {WAREHOUSE_PHONE_NUMBER_HIDE}</span></div>
 </div>
-<div style="flex: 1; padding-left: 4px;"><span style="font-size: 9px;"><strong style="line-height: 1.25;">Đến: </strong></span>
-<div><span style="font-size: 9px; line-height: 1.25;">{SHIPPING_ADDRESS_HIDE}</span></div>
-<div><span style="font-size: 9px; line-height: 1.25;">SĐT: {BUYER_PHONE_NUMBER_HIDDEN}</span></div>
+<div style="flex: 1; padding-left: 4px;"><span style="font-size: 10px;"><strong style="line-height: 1.35;">Đến: </strong></span>
+<div><span style="font-size: 10px; line-height: 1.35;">{SHIPPING_ADDRESS_HIDE}</span></div>
+<div><span style="font-size: 10px; line-height: 1.35;">SĐT: {BUYER_PHONE_NUMBER_HIDDEN}</span></div>
 </div>
 </div>
 <div style="margin-top: 3px;">
@@ -159,3 +168,4 @@ export function maskVnPhone(phone: string): string {
   if (!/^\d{10}$/.test(p)) return phone || "";
   return p.slice(0, 2) + "******" + p.slice(-2);
 }
+
