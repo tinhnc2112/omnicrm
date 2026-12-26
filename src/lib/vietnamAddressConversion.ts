@@ -50,6 +50,49 @@ function legacyDistrictKey(provinceBare: string, districtBare: string): string {
   return INTERIM_DISTRICT_ALIASES[`${provinceBare}|${districtBare}`] || districtBare;
 }
 
+// The reduced legacy map records split wards only by their old key, so
+// splitLegacyAddressCandidates used to infer candidates from other
+// wards in the same old district. That inference is wrong when the old
+// district's unique rows are sparse: Dai Ang (Thanh Tri, Ha Noi) split
+// into Ngoc Hoi + Thuong Tin (Resolution 1656/NQ-UBTVQH15, clauses 55
+// and 57), but the district-derived list was Ngoc Hoi + Nam Phu, and
+// SPX fuzzy search maps the old district name itself to the new
+// commune "Xa Thanh Tri". Record proven split targets explicitly when
+// they are known; detail phrases below are the residential villages of
+// Dai Ang, all of which belong to Ngoc Hoi, plus "Doi 9" in Thon Dai
+// Ang. A bare split-ward address with no such detail still blocks.
+const SPLIT_TARGET_OVERRIDES: Record<
+  string,
+  {
+    targets: Array<{ province: string; ward: string }>;
+    detailRoutes: Array<{ phrases: string[]; province: string; ward: string }>;
+  }
+> = {
+  "ha noi|thanh tri|dai ang": {
+    targets: [
+      { province: "Thành phố Hà Nội", ward: "Xã Ngọc Hồi" },
+      { province: "Thành phố Hà Nội", ward: "Xã Thường Tín" },
+    ],
+    detailRoutes: [
+      {
+        phrases: [
+          "thon dai ang",
+          "thon nguyet ang",
+          "thon vinh thinh",
+          "thon vinh trung",
+          "doi 9",
+        ],
+        province: "Thành phố Hà Nội",
+        ward: "Xã Ngọc Hồi",
+      },
+    ],
+  },
+};
+
+function splitTargetOverride(provinceBare: string, districtBare: string, wardBare: string) {
+  return SPLIT_TARGET_OVERRIDES[`${provinceBare}|${districtBare}|${wardBare}`] || null;
+}
+
 const TYPE_WORDS = [
   "thanh pho",
   "tinh",
@@ -293,6 +336,10 @@ export function splitLegacyAddressCandidates(input: {
     );
   });
   if (splitRows.length === 0) return null;
+  const override = splitTargetOverride(p, d, w);
+  if (override) {
+    return override.targets.map((t) => ({ ...t, converted: true }));
+  }
   const oldProvinces = new Set(splitRows.map((r) => r[0]));
   const byTarget = new Map<string, ConvertedAddress>();
   for (const r of UNIQUE) {
@@ -306,6 +353,43 @@ export function splitLegacyAddressCandidates(input: {
   }
   const candidates = [...byTarget.values()];
   return candidates.length > 0 ? candidates : null;
+}
+
+/**
+ * Proven route for a split legacy ward when the entered detail itself
+ * identifies the residential part (village/team) that belongs to one
+ * split target. This is needed when SPX fuzzy search cannot be trusted
+ * for the split ward: for Dai Ang it returns the new commune named
+ * after the old district (Thanh Tri) instead of Ngoc Hoi/Thuong Tin.
+ * Returns null without explicit detail evidence; never guesses from
+ * the split ward name alone.
+ */
+export function splitLegacyAddressDetailRoute(input: {
+  province: string;
+  district?: string;
+  ward: string;
+  detail?: string;
+  originalAddress?: string;
+}): ConvertedAddress | null {
+  const province = (input.province || "").trim();
+  const district = (input.district || "").trim();
+  const ward = (input.ward || "").trim();
+  if (!province || !district || !ward) return null;
+  const p = bareAddressName(province);
+  const d = legacyDistrictKey(p, bareAddressName(district));
+  const w = bareAddressName(ward);
+  if (!SPLIT.some((r) => r[1] === d && r[2] === w && (r[0] === p || bareAddressName(province) === "ha noi"))) {
+    return null;
+  }
+  const override = splitTargetOverride(p, d, w);
+  if (!override) return null;
+  const evidence = [input.detail || "", input.originalAddress || ""].join(", ");
+  for (const route of override.detailRoutes) {
+    if (route.phrases.some((phrase) => tokenContainsAddressPhrase(evidence, phrase))) {
+      return { province: route.province, ward: route.ward, converted: true };
+    }
+  }
+  return null;
 }
 
 /**

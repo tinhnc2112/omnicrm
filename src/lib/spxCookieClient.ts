@@ -113,6 +113,7 @@ import {
   matchSplitLegacyAddressCandidate,
   sameAddressUnitName,
   splitLegacyAddressCandidates,
+  splitLegacyAddressDetailRoute,
   tokenContainsAddressPhrase,
   type ConvertedAddress,
 } from "./vietnamAddressConversion";
@@ -1549,6 +1550,20 @@ async function convertAddressForSpx(
       if (!(e instanceof AmbiguousLegacyAddressError)) throw e;
       // Split ward: fall through to full-address fuzzy below.
     }
+    // A split ward whose entered detail identifies its residential
+    // village/team has a proven route even when SPX fuzzy search maps
+    // the old district name to a same-named new commune (order 0159:
+    // Doi 9, Xa Dai Ang, Huyen Thanh Tri -> SPX returned Xa Thanh Tri,
+    // while Doi 9/Thon Dai Ang belongs to Xa Ngoc Hoi). The entered
+    // old address stays in the display fields; only routing uses this.
+    const detailRoute = splitLegacyAddressDetailRoute({
+      province: input.province,
+      district: input.district,
+      ward: input.ward,
+      detail: input.detail,
+      originalAddress: input.originalAddress,
+    });
+    if (detailRoute) return { ...detailRoute, addressUncertainTag: 0 };
   }
 
   const candidates = (input.ward && input.district

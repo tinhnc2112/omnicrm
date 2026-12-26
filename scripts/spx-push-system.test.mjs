@@ -48,6 +48,7 @@ const {
   convertLegacyAddress,
   AmbiguousLegacyAddressError,
   splitLegacyAddressCandidates,
+  splitLegacyAddressDetailRoute,
   legacyDistrictRouteCandidates,
   matchSplitLegacyAddressCandidate,
   sameAddressUnitName,
@@ -295,6 +296,40 @@ test("split ward candidates only accept same old district evidence", () => {
     ward: "Phường Quang Trung",
   });
   assert.ok(quangTrung?.some((c) => /Đống Đa/.test(c.ward)));
+
+  // Order 0159: Dai Ang split into Ngoc Hoi + Thuong Tin, but SPX fuzzy
+  // maps old Huyen Thanh Tri to new Xa Thanh Tri. Candidates must be the
+  // proven split targets (not district-derived Nam Phu), and Doi 9 /
+  // Thon Dai Ang detail proves the Ngoc Hoi route without guessing.
+  const daiAng = splitLegacyAddressCandidates({
+    province: "TP. Hà Nội",
+    district: "Huyện Thanh Trì",
+    ward: "Xã Đại áng",
+  });
+  assert.deepEqual(
+    daiAng.map((c) => c.ward).sort(),
+    ["Xã Ngọc Hồi", "Xã Thường Tín"]
+  );
+  assert.deepEqual(
+    splitLegacyAddressDetailRoute({
+      province: "TP. Hà Nội",
+      district: "Huyện Thanh Trì",
+      ward: "Xã Đại áng",
+      detail: "Đội 9",
+      originalAddress: "Đội 9, Xã Đại áng, Huyện Thanh Trì, TP. Hà Nội",
+    }),
+    { province: "Thành phố Hà Nội", ward: "Xã Ngọc Hồi", converted: true }
+  );
+  assert.equal(
+    splitLegacyAddressDetailRoute({
+      province: "TP. Hà Nội",
+      district: "Huyện Thanh Trì",
+      ward: "Xã Đại áng",
+      detail: "",
+      originalAddress: "Xã Đại áng, Huyện Thanh Trì, TP. Hà Nội",
+    }),
+    null
+  );
 
   const tanPhong = legacyDistrictRouteCandidates({
     province: "Tỉnh Tây Ninh",

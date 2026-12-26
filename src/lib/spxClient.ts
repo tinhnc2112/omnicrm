@@ -3,6 +3,7 @@ import { getSpxConfig, type SpxCarrierConfig, type SpxSenderInfo } from "./spxCo
 import {
   AmbiguousLegacyAddressError,
   convertLegacyAddress,
+  splitLegacyAddressDetailRoute,
   tokenContainsAddressPhrase,
 } from "./vietnamAddressConversion";
 import {
@@ -344,7 +345,14 @@ export function validateSpxItems(items: SpxCreateItem[]): void {
  * keep the entered old address; conversion is proof only.
  */
 export function validateSpxOfficialRouteAddress(
-  input: { state: string; city?: string; district?: string },
+  input: {
+    state: string;
+    city?: string;
+    district?: string;
+    detailAddress?: string;
+    detail?: string;
+    originalAddress?: string;
+  },
   role: "lấy hàng" | "nhận hàng"
 ): { state: string; city: string; district: string; addressVersion: 0 | 2 } {
   const state = (input.state || "").trim().replace(/^TP\.?\s+/i, "Thành phố ");
@@ -381,11 +389,21 @@ export function validateSpxOfficialRouteAddress(
     }
   } catch (e) {
     if (e instanceof AmbiguousLegacyAddressError) {
-      throw new Error(
-        `Địa chỉ ${role} "${[ward, districtName, province].filter(Boolean).join(", ")}" thuộc phường/xã cũ bị chia nên API chính thức SPX không tự chọn tuyến an toàn được. Nhập địa chỉ mới 2 cấp theo số nhà/đường rồi đẩy lại.`
-      );
+      const detailRoute = splitLegacyAddressDetailRoute({
+        province,
+        district: districtName,
+        ward,
+        detail: input.detail || input.detailAddress,
+        originalAddress: input.originalAddress,
+      });
+      if (!detailRoute) {
+        throw new Error(
+          `Địa chỉ ${role} "${[ward, districtName, province].filter(Boolean).join(", ")}" thuộc phường/xã cũ bị chia nên API chính thức SPX không tự chọn tuyến an toàn được. Nhập địa chỉ mới 2 cấp theo số nhà/đường rồi đẩy lại.`
+        );
+      }
+    } else {
+      throw e;
     }
-    throw e;
   }
   return normalizeSpxOfficialAddress({ state, city, district });
 }
@@ -422,6 +440,8 @@ export function buildSpxOrderPayload(
       state: input.deliverState,
       city: input.deliverCity,
       district: input.deliverDistrict,
+      detail: input.deliverDetail,
+      originalAddress: input.deliverOriginalAddress,
     },
     "nhận hàng"
   );
