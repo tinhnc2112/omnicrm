@@ -87,6 +87,30 @@ const SPLIT_TARGET_OVERRIDES: Record<
       },
     ],
   },
+  // Phuong Cong Hoa (Thanh pho Chi Linh, Hai Duong) was split by
+  // Resolution 1669/NQ-UBTVQH15: one part joined Sao Do/Van An/Chi
+  // Minh/Thai Hoc into Phuong Chu Van An (clause 34), the remainder
+  // joined Le Loi/Hung Dao into Phuong Tran Hung Dao (clause 36).
+  // District-derived candidates listed all six new Chi Linh wards, and
+  // SPX fuzzy search traps on the old names themselves: the full old
+  // address resolves to "Phuong Hai Duong" (old province name is now a
+  // ward) and the new-province variant to "Phuong Chi Linh" (old
+  // district name is now a ward) -- order 0169, 27/12/2026. Ngo 48
+  // Duong Con Son is proven Tran Hung Dao (business registration for
+  // So 6 Ngo 48 Duong Con Son lists Phuong Tran Hung Dao, Hai Phong).
+  "hai duong|chi linh|cong hoa": {
+    targets: [
+      { province: "Thành phố Hải Phòng", ward: "Phường Chu Văn An" },
+      { province: "Thành phố Hải Phòng", ward: "Phường Trần Hưng Đạo" },
+    ],
+    detailRoutes: [
+      {
+        phrases: ["ngo 48 duong con son"],
+        province: "Thành phố Hải Phòng",
+        ward: "Phường Trần Hưng Đạo",
+      },
+    ],
+  },
 };
 
 function splitTargetOverride(provinceBare: string, districtBare: string, wardBare: string) {

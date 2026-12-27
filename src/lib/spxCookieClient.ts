@@ -1688,24 +1688,97 @@ async function convertAddressForSpx(
 
   const a = evaluate(first);
   const b = evaluate(second);
+  if (
+    !("error" in a) &&
+    !("error" in b) &&
+    sameAddressUnitName(a.route.province, b.route.province) &&
+    sameAddressUnitName(a.route.ward, b.route.ward)
+  ) {
+    return {
+      ...a.route,
+      addressUncertainTag: Math.max(a.uncertain, b.uncertain),
+    };
+  }
+
+  // SPX fuzzy search traps on old province/district names that are now
+  // new ward names: order 0169 "Phuong Cong Hoa, Thanh pho Chi Linh,
+  // Hai Duong" resolves to "Phuong Hai Duong", and the new-province
+  // variant to "Phuong Chi Linh" (same class as Dai Ang -> Xa Thanh
+  // Tri, order 0159). Two disambiguating queries remove the trap names:
+  // street detail + new province, and street detail + old ward + bare
+  // old district. Accept only when both agree on one proven candidate
+  // route, the ward/district query still evidences the entered old
+  // ward, and the street detail survives in both results.
+  if (input.ward && input.district && input.detail) {
+    const candidateProvinces = [...new Set(candidates.map((c) => c.province))];
+    const bareDistrict = input.district
+      .replace(/^(thành phố|thị xã|quận|huyện|tp\.?)\s+/i, "")
+      .trim();
+    if (candidateProvinces.length === 1 && bareDistrict) {
+      const [detailData, wardData] = await Promise.all([
+        spxWebFuzzyAddress(cookie, `${input.detail}, ${candidateProvinces[0]}`),
+        spxWebFuzzyAddress(
+          cookie,
+          `${input.detail}, ${input.ward}, ${bareDistrict}`
+        ),
+      ]);
+      const routeOf = (data: any) =>
+        candidates.find(
+          (c) =>
+            sameAddressUnitName(c.province, String(data?.province || "")) &&
+            sameAddressUnitName(c.ward, String(data?.city || ""))
+        ) || null;
+      const detailRoute = routeOf(detailData);
+      const wardRoute = routeOf(wardData);
+      const detailTokens = normalizeVietnamese(input.detail)
+        .split(" ")
+        .filter((t) => /^\d+$/.test(t) || t.length >= 3);
+      const detailSurvives = (data: any) => {
+        const detailedNorm = normalizeVietnamese(
+          String(data?.detailed_address || "")
+        );
+        return (
+          !detailTokens.length ||
+          detailTokens.some((t) => ` ${detailedNorm} `.includes(` ${t} `))
+        );
+      };
+      if (
+        detailRoute &&
+        wardRoute &&
+        sameAddressUnitName(detailRoute.province, wardRoute.province) &&
+        sameAddressUnitName(detailRoute.ward, wardRoute.ward) &&
+        matchSplitLegacyAddressCandidate(
+          [wardRoute],
+          {
+            province: String(wardData?.province || ""),
+            ward: String(wardData?.city || ""),
+            detailedAddress: String(wardData?.detailed_address || ""),
+          },
+          input.ward
+        ) &&
+        detailSurvives(detailData) &&
+        detailSurvives(wardData)
+      ) {
+        return {
+          ...detailRoute,
+          addressUncertainTag: Math.max(
+            Number(detailData?.address_uncertain_tag || 0),
+            Number(wardData?.address_uncertain_tag || 0)
+          ),
+        };
+      }
+    }
+  }
+
   if ("error" in a || "error" in b) {
     const reason = "error" in a ? a.error : (b as { error: string }).error;
     throw new Error(
       `Địa chỉ ${input.role} "${enteredAdmin}" chưa xác định được tuyến an toàn: ${reason}. App đã chặn đẩy để tránh trùng tên xã sai tuyến; kiểm tra lại số nhà/đường, xã/phường, quận/huyện và tỉnh, hoặc nhập địa chỉ mới 2 cấp.`
     );
   }
-  if (
-    !sameAddressUnitName(a.route.province, b.route.province) ||
-    !sameAddressUnitName(a.route.ward, b.route.ward)
-  ) {
-    throw new Error(
-      `Địa chỉ ${input.role} "${enteredAdmin}" cho hai kết quả tuyến SPX khác nhau ("${a.route.ward}, ${a.route.province}" và "${b.route.ward}, ${b.route.province}"). App đã chặn đẩy để tránh sai tuyến; bổ sung số nhà/đường hoặc nhập địa chỉ mới 2 cấp.`
-    );
-  }
-  return {
-    ...a.route,
-    addressUncertainTag: Math.max(a.uncertain, b.uncertain),
-  };
+  throw new Error(
+    `Địa chỉ ${input.role} "${enteredAdmin}" cho hai kết quả tuyến SPX khác nhau ("${a.route.ward}, ${a.route.province}" và "${b.route.ward}, ${b.route.province}"). App đã chặn đẩy để tránh sai tuyến; bổ sung số nhà/đường hoặc nhập địa chỉ mới 2 cấp.`
+  );
 }
 
 async function resolveAndBuildPayload(

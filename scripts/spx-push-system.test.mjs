@@ -331,6 +331,48 @@ test("split ward candidates only accept same old district evidence", () => {
     null
   );
 
+  // Order 0169: Phuong Cong Hoa (Thanh pho Chi Linh, Hai Duong) split
+  // into Chu Van An + Tran Hung Dao (Resolution 1669 clauses 34/36).
+  // Candidates must be exactly those proven targets -- not all six new
+  // Chi Linh wards, and never the fuzzy traps Phuong Hai Duong (old
+  // province name) or Phuong Chi Linh (old district name). Ngo 48
+  // Duong Con Son detail proves the Tran Hung Dao route.
+  const congHoa = splitLegacyAddressCandidates({
+    province: "Hải Dương",
+    district: "Thành phố Chí Linh",
+    ward: "Phường Cộng Hoà",
+  });
+  assert.deepEqual(
+    congHoa.map((c) => c.ward).sort(),
+    ["Phường Chu Văn An", "Phường Trần Hưng Đạo"]
+  );
+  assert.ok(congHoa.every((c) => c.province === "Thành phố Hải Phòng"));
+  assert.deepEqual(
+    splitLegacyAddressDetailRoute({
+      province: "Hải Dương",
+      district: "Thành phố Chí Linh",
+      ward: "Phường Cộng Hoà",
+      detail: "Nhà số 8 ngõ 48 đường Côn Sơn",
+      originalAddress:
+        "Nhà số 8 ngõ 48 đường Côn Sơn, Phường Cộng Hoà, Thành phố Chí Linh, Hải Dương",
+    }),
+    {
+      province: "Thành phố Hải Phòng",
+      ward: "Phường Trần Hưng Đạo",
+      converted: true,
+    }
+  );
+  assert.equal(
+    splitLegacyAddressDetailRoute({
+      province: "Hải Dương",
+      district: "Thành phố Chí Linh",
+      ward: "Phường Cộng Hoà",
+      detail: "",
+      originalAddress: "Phường Cộng Hoà, Thành phố Chí Linh, Hải Dương",
+    }),
+    null
+  );
+
   const tanPhong = legacyDistrictRouteCandidates({
     province: "Tỉnh Tây Ninh",
     district: "Huyện Tân Biên",
@@ -644,6 +686,11 @@ test("source contracts: fuzzy full address, find-before-save, classified UI erro
   assert.match(cookie, /legacyDistrictRouteCandidates/);
   assert.match(cookie, /spxWebFuzzyAddress\(cookie, withContact\)/);
   assert.match(cookie, /spxWebFuzzyAddress\(cookie, addressOnly\)/);
+  // Disambiguating fallback when fuzzy traps on old province/district
+  // names that are now new ward names (0169: Hai Duong / Chi Linh).
+  assert.match(cookie, /candidateProvinces\.length === 1/);
+  assert.match(cookie, /\$\{input\.detail\}, \$\{candidateProvinces\[0\]\}/);
+  assert.match(cookie, /\$\{input\.detail\}, \$\{input\.ward\}, \$\{bareDistrict\}/);
   assert.match(cookie, /Find-before-save/);
   assert.match(cookie, /verifyMismatch/);
   const route = read("src/app/api/spx/route.ts");
