@@ -17,7 +17,24 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import type { Order } from "@/types";
+import type { Order, Warehouse } from "@/types";
+
+type SenderAddressMode = "shop" | "warehouse";
+const SENDER_ADDRESS_MODE_STORAGE_KEY = "omnicrm-spx-label-sender-address-mode";
+const DEFAULT_SHOP_LABEL_ADDRESS = "Thất Hùng, Kinh Môn, Hải Dương";
+
+function fullWarehouseAddress(warehouse?: Warehouse | null): string {
+  if (!warehouse) return "";
+  const parts = [
+    warehouse.address,
+    warehouse.ward,
+    warehouse.district,
+    warehouse.province,
+  ]
+    .map((part) => (part || "").trim())
+    .filter(Boolean);
+  return [...new Set(parts)].join(", ");
+}
 
 interface LabelMeta {
   orderId: string;
@@ -62,7 +79,72 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
   const [metas, setMetas] = useState<LabelMeta[]>([]);
   const [iframeReady, setIframeReady] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [senderAddressMode, setSenderAddressMode] =
+    useState<SenderAddressMode>("shop");
+  const [shopLabelAddress, setShopLabelAddress] = useState(
+    DEFAULT_SHOP_LABEL_ADDRESS
+  );
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(
+        SENDER_ADDRESS_MODE_STORAGE_KEY
+      );
+      if (saved === "warehouse" || saved === "shop") {
+        setSenderAddressMode(saved);
+      }
+    } catch {
+      // Không đọc được lựa chọn cũ thì giữ mặc định địa chỉ shop.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (list.length === 0) return;
+    let cancelled = false;
+    Promise.all([
+      fetch("/api/settings/spx-label-template")
+        .then((r) => r.json())
+        .catch(() => null),
+      fetch("/api/warehouses")
+        .then((r) => r.json())
+        .catch(() => null),
+    ]).then(([settings, warehouseResult]) => {
+      if (cancelled) return;
+      if (settings?.labelAddress) setShopLabelAddress(settings.labelAddress);
+      if (Array.isArray(warehouseResult?.data)) {
+        setWarehouses(warehouseResult.data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [list.length]);
+
+  const warehouseOptions = useMemo(() => {
+    const fallback =
+      warehouses.find((w) => w.isDefault) || warehouses[0] || null;
+    const seen = new Map<string, { name: string; address: string }>();
+    for (const order of printableList) {
+      const warehouse =
+        warehouses.find((w) => w.id === order.warehouseId) || fallback;
+      const address = fullWarehouseAddress(warehouse);
+      if (warehouse && address) {
+        seen.set(warehouse.id, { name: warehouse.name, address });
+      }
+    }
+    return [...seen.values()];
+  }, [printableList, warehouses]);
+
+  const chooseSenderAddressMode = (mode: SenderAddressMode) => {
+    setSenderAddressMode(mode);
+    try {
+      window.localStorage.setItem(SENDER_ADDRESS_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Lựa chọn vẫn áp dụng cho lượt in hiện tại nếu trình duyệt chặn lưu.
+    }
+  };
 
   useEffect(() => {
     if (list.length === 0) return;
@@ -78,14 +160,27 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
     setHtml("");
     setMetas([]);
     setIframeReady(false);
-    Promise.all(
-      printableList.map((o) =>
-        fetch(`/api/orders/${o.id}/spx-label`)
-          .then((r) => r.json())
-          .then((j) => ({ order: o, json: j }))
-          .catch((e) => ({ order: o, json: { success: false, error: e?.message || "Lỗi mạng." } }))
-      )
-    )
+    fetch("/api/orders/spx-labels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orderIds: printableList.map((o) => o.id),
+        senderAddressMode,
+      }),
+    })
+      .then((r) => r.json())
+      .then((json) => {
+        if (!json?.success || !Array.isArray(json.data)) {
+          throw new Error(json?.error || "Không tạo được nhãn vận đơn.");
+        }
+        return printableList.map((order, index) => ({
+          order,
+          json: json.data[index] || {
+            success: false,
+            error: "Không tạo được nhãn vận đơn.",
+          },
+        }));
+      })
       .then((results) => {
         if (cancelled) return;
         const ok = results.filter((r) => r.json?.success && r.json?.html);
@@ -140,7 +235,7 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
     return () => {
       cancelled = true;
     };
-  }, [printableList]);
+  }, [printableList, senderAddressMode]);
 
   const recordPrint = () => {
     metas.forEach((m) => {
@@ -201,10 +296,54 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
 
   return (
     <Dialog open={list.length > 0} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-[560px] max-h-[92vh] overflow-y-auto">
+      <DialogContent className="w-[calc(100vw-24px)] max-w-[560px] max-h-[92vh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle className="text-sm font-medium">{title}</DialogTitle>
         </DialogHeader>
+
+        <fieldset className="space-y-2 rounded-lg border border-border p-3">
+          <legend className="px-1 text-sm font-medium">
+            Địa chỉ shop in trên nhãn
+          </legend>
+          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2.5 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50">
+            <input
+              type="radio"
+              name="spx-label-sender-address"
+              value="shop"
+              checked={senderAddressMode === "shop"}
+              onChange={() => chooseSenderAddressMode("shop")}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">
+                Thất Hùng, Kinh Môn
+              </span>
+              <span className="block break-words text-xs text-muted-foreground">
+                {shopLabelAddress}
+              </span>
+            </span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2.5 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50">
+            <input
+              type="radio"
+              name="spx-label-sender-address"
+              value="warehouse"
+              checked={senderAddressMode === "warehouse"}
+              onChange={() => chooseSenderAddressMode("warehouse")}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">Địa chỉ kho</span>
+              <span className="block break-words text-xs text-muted-foreground">
+                {warehouseOptions.length > 0
+                  ? warehouseOptions
+                      .map((w) => `${w.name}: ${w.address}`)
+                      .join(" · ")
+                  : "Đang tải địa chỉ kho của đơn..."}
+              </span>
+            </span>
+          </label>
+        </fieldset>
 
         {loading && (
           <p className="text-sm text-muted-foreground py-8 text-center">
@@ -225,7 +364,7 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
               title="Xem trước nhãn vận đơn SPX"
               srcDoc={html}
               onLoad={() => setIframeReady(true)}
-              className="border border-border rounded-lg bg-white block mx-auto"
+              className="border border-border rounded-lg bg-white block mx-auto max-w-full"
               style={{ height: 480, width: 300 }}
             />
             <p className="text-xs text-muted-foreground">

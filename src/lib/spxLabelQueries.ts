@@ -31,6 +31,37 @@ export function spxLabelBlockReason(order: {
   return null;
 }
 
+export type SpxLabelSenderAddressMode = "shop" | "warehouse";
+
+export function normalizeSpxLabelSenderAddressMode(
+  value: unknown
+): SpxLabelSenderAddressMode {
+  return value === "warehouse" ? "warehouse" : "shop";
+}
+
+export function warehouseLabelAddress(
+  warehouse:
+    | {
+        detailAddress?: string | null;
+        address?: string | null;
+        ward?: string | null;
+        district?: string | null;
+        province?: string | null;
+      }
+    | null
+    | undefined
+): string {
+  const parts = [
+    warehouse?.detailAddress || warehouse?.address,
+    warehouse?.ward,
+    warehouse?.district,
+    warehouse?.province,
+  ]
+    .map((part) => (part || "").trim())
+    .filter(Boolean);
+  return [...new Set(parts)].join(", ");
+}
+
 export interface LabelOrderRow {
   id: string;
   code: string;

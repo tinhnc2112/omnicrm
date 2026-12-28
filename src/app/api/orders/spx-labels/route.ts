@@ -6,7 +6,11 @@
 // POST { action: "record-print", orderIds } -> tang so lan in moi don
 //   1 lan, ghi 1 lan; tra { success, printCounts: { [orderId]: n } }.
 import { NextRequest, NextResponse } from "next/server";
-import { buildSpxLabels, recordPrintCounts } from "@/lib/spxLabelService";
+import {
+  buildSpxLabels,
+  normalizeSpxLabelSenderAddressMode,
+  recordPrintCounts,
+} from "@/lib/spxLabelService";
 
 const MAX_LABELS = 100;
 
@@ -41,7 +45,10 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const data = await buildSpxLabels(orderIds);
+    const data = await buildSpxLabels(
+      orderIds,
+      normalizeSpxLabelSenderAddressMode(body?.senderAddressMode)
+    );
     return NextResponse.json({
       success: true,
       data: data.map(({ status: _status, ...rest }) => rest),

@@ -10,6 +10,7 @@
 import QRCode from "qrcode";
 import {
   getOrdersForLabels,
+  getWarehouses,
   type LabelOrderRow,
   type LabelProductRow,
 } from "./dataStorage";
@@ -23,8 +24,18 @@ import {
   escapeHtml,
   type SpxLabelData,
 } from "./spxLabelTemplate";
-import { spxLabelBlockReason } from "./spxLabelQueries";
-export { spxLabelBlockReason } from "./spxLabelQueries";
+import {
+  normalizeSpxLabelSenderAddressMode,
+  spxLabelBlockReason,
+  warehouseLabelAddress,
+  type SpxLabelSenderAddressMode,
+} from "./spxLabelQueries";
+export {
+  normalizeSpxLabelSenderAddressMode,
+  spxLabelBlockReason,
+  warehouseLabelAddress,
+  type SpxLabelSenderAddressMode,
+} from "./spxLabelQueries";
 import {
   getLabelPrintCounts,
   loadSpxLabelSenderAddress,
@@ -37,6 +48,8 @@ import { code128Svg } from "./code128";
 export interface SpxLabelResult {
   orderId: string;
   success: boolean;
+  senderAddressMode?: SpxLabelSenderAddressMode;
+  senderAddress?: string;
   html?: string;
   trackingCode?: string;
   sortCode?: string;
@@ -196,8 +209,8 @@ async function loadLabelSender(): Promise<LabelSender> {
   return {
     senderName: config?.sender?.name || "",
     senderPhone: config?.sender?.phone || "",
-    // Chỉ địa chỉ cấu hình riêng cho nhãn; không dùng kho GV01 hay
-    // địa chỉ kho/lấy hàng trong cấu hình người gửi SPX.
+    // Mặc định là địa chỉ shop cấu hình riêng cho nhãn. Địa chỉ kho chỉ
+    // được dùng khi anh chủ động chọn trong modal in nhãn.
     senderAddress: labelAddress,
   };
 }
@@ -251,7 +264,13 @@ const SAMPLE = {
  * chi sinh 1 lan roi dung lai). Moi phan tu co success/error rieng de
  * in hang loat khong hong ca lo vi 1 don thieu ma van don.
  */
-export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult[]> {
+export async function buildSpxLabels(
+  orderIds: string[],
+  senderAddressModeInput: unknown = "shop"
+): Promise<SpxLabelResult[]> {
+  const senderAddressMode = normalizeSpxLabelSenderAddressMode(
+    senderAddressModeInput
+  );
   const uniqueIds = [...new Set(orderIds.filter(Boolean))];
   const [template, sender, counts, labelData] = await Promise.all([
     loadTemplate(),
@@ -262,17 +281,38 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
   const orderById = new Map(labelData.orders.map((o) => [o.id, o]));
   const productById = new Map(labelData.products.map((p) => [p.id, p]));
   const productBySku = new Map(labelData.products.map((p) => [p.sku, p]));
+  const needsDefaultWarehouse =
+    senderAddressMode === "warehouse" &&
+    (uniqueIds.includes("sample") ||
+      labelData.orders.some((o) => !warehouseLabelAddress(o.warehouse)));
+  const warehouses = needsDefaultWarehouse
+    ? await getWarehouses().catch(() => [])
+    : [];
+  const defaultWarehouse =
+    warehouses.find((w) => w.isDefault) || warehouses[0];
+  const senderForOrder = (order?: LabelOrderRow): LabelSender => ({
+    ...sender,
+    senderAddress:
+      senderAddressMode === "warehouse"
+        ? warehouseLabelAddress(order?.warehouse) ||
+          warehouseLabelAddress(defaultWarehouse) ||
+          sender.senderAddress
+        : sender.senderAddress,
+  });
 
   const results = await mapWithConcurrency(uniqueIds, 5, async (orderId) => {
     if (orderId === "sample") {
+      const sampleSender = senderForOrder();
       const html = await buildLabelHtml(template, {
         ...SAMPLE,
-        ...sender,
+        ...sampleSender,
         printCount: (counts[orderId] || 0) + 1,
       });
       return {
         orderId,
         success: true,
+        senderAddressMode,
+        senderAddress: sampleSender.senderAddress,
         html,
         trackingCode: SAMPLE.trackingCode,
         sortCode: SAMPLE.sortCode,
@@ -318,9 +358,10 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
     });
     const sortCode = await lookupSortCode(trackingCode);
     const printCount = (counts[orderId] || 0) + 1;
+    const orderSender = senderForOrder(order);
     const html = await buildLabelHtml(template, {
       trackingCode,
-      ...sender,
+      ...orderSender,
       receiverName: order.receiverName || order.customerName || "",
       receiverPhone: order.receiverPhone || order.customerPhone || "",
       receiverAddress:
@@ -339,6 +380,8 @@ export async function buildSpxLabels(orderIds: string[]): Promise<SpxLabelResult
     return {
       orderId,
       success: true,
+      senderAddressMode,
+      senderAddress: orderSender.senderAddress,
       html,
       trackingCode,
       sortCode,

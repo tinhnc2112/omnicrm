@@ -136,7 +136,9 @@ test("official and cookie payloads keep SPX pickup sender config", () => {
 test("active paths keep label and pickup addresses separate", () => {
   const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
   assert.match(read("src/lib/spxLabelService.ts"), /loadSpxLabelSenderAddress/);
-  assert.doesNotMatch(read("src/lib/spxLabelService.ts"), /order\.warehouse|resolveWarehouseSender/);
+  assert.match(read("src/lib/spxLabelService.ts"), /senderAddressMode === "warehouse"/);
+  assert.match(read("src/lib/spxLabelService.ts"), /warehouseLabelAddress\(order\?\.warehouse\)/);
+  assert.doesNotMatch(read("src/lib/spxLabelService.ts"), /resolveWarehouseSender/);
   assert.match(read("src/app/api/spx/route.ts"), /config\?\.sender/);
   assert.doesNotMatch(read("src/app/api/spx/route.ts"), /resolveWarehouseSender|warehouseSenderError/);
   assert.match(read("src/lib/spxLabelStorage.ts"), /spx_label_sender_address/);
@@ -433,4 +435,46 @@ test("label prints HANH as HA only; SPX item name stays full", () => {
   );
   assert.doesNotMatch(route, /labelProductDisplayName/);
   assert.match(route, /\$\{baseName\} \$\{weightGrams\}g/);
+});
+
+
+test("label sender address choice defaults shop and warehouse address is full", async () => {
+  const {
+    normalizeSpxLabelSenderAddressMode,
+    warehouseLabelAddress,
+  } = await import("../src/lib/spxLabelQueries.ts");
+  assert.equal(normalizeSpxLabelSenderAddressMode(undefined), "shop");
+  assert.equal(normalizeSpxLabelSenderAddressMode("invalid"), "shop");
+  assert.equal(normalizeSpxLabelSenderAddressMode("warehouse"), "warehouse");
+  assert.equal(
+    warehouseLabelAddress({
+      detailAddress: "An Thượng",
+      ward: "Xã Nam Chính",
+      district: "Huyện Nam Sách",
+      province: "Hải Dương",
+    }),
+    "An Thượng, Xã Nam Chính, Huyện Nam Sách, Hải Dương"
+  );
+  assert.equal(
+    warehouseLabelAddress({
+      address: "Đức Minh",
+      ward: "Đức Minh",
+      district: "Kinh Môn",
+      province: "Hải Dương",
+    }),
+    "Đức Minh, Kinh Môn, Hải Dương"
+  );
+
+  const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+  const modal = read("src/components/modals/SpxLabelPrintModal.tsx");
+  assert.match(modal, /Địa chỉ shop in trên nhãn/);
+  assert.match(modal, /Thất Hùng, Kinh Môn/);
+  assert.match(modal, /Địa chỉ kho/);
+  assert.match(modal, /senderAddressMode,/);
+  assert.match(modal, /omnicrm-spx-label-sender-address-mode/);
+  assert.match(read("src/app/api/orders/spx-labels/route.ts"), /body\?\.senderAddressMode/);
+  assert.match(
+    read("src/app/api/orders/[orderId]/spx-label/route.ts"),
+    /searchParams\.get\("senderAddressMode"\)/
+  );
 });

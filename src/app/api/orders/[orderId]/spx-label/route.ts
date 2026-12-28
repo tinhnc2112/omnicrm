@@ -5,12 +5,21 @@
 // POST { action: "record-print" }: tang so lan in cua don (goi sau khi in).
 // In nhieu don: POST /api/orders/spx-labels { orderIds } (1 lan doc DB).
 import { NextRequest, NextResponse } from "next/server";
-import { buildSpxLabels, recordPrintCounts } from "@/lib/spxLabelService";
+import {
+  buildSpxLabels,
+  normalizeSpxLabelSenderAddressMode,
+  recordPrintCounts,
+} from "@/lib/spxLabelService";
 
-export async function GET(_req: NextRequest, props: { params: Promise<{ orderId: string }> }) {
+export async function GET(req: NextRequest, props: { params: Promise<{ orderId: string }> }) {
   const params = await props.params;
   try {
-    const [result] = await buildSpxLabels([params.orderId]);
+    const [result] = await buildSpxLabels(
+      [params.orderId],
+      normalizeSpxLabelSenderAddressMode(
+        req.nextUrl.searchParams.get("senderAddressMode")
+      )
+    );
     if (!result.success) {
       return NextResponse.json(
         { success: false, error: result.error || "Không tạo được nhãn vận đơn." },
@@ -19,6 +28,8 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ orderId:
     }
     return NextResponse.json({
       success: true,
+      senderAddressMode: result.senderAddressMode,
+      senderAddress: result.senderAddress,
       html: result.html,
       trackingCode: result.trackingCode,
       sortCode: result.sortCode,
