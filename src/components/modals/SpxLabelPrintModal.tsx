@@ -301,11 +301,11 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
           <DialogTitle className="text-sm font-medium">{title}</DialogTitle>
         </DialogHeader>
 
-        <fieldset className="space-y-2 rounded-lg border border-border p-3">
+        <fieldset className="min-w-0 space-y-2 rounded-lg border border-border p-3">
           <legend className="px-1 text-sm font-medium">
             Địa chỉ shop in trên nhãn
           </legend>
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2.5 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50">
+          <label className="flex min-w-0 cursor-pointer items-start gap-2 rounded-md border border-border p-2.5 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50">
             <input
               type="radio"
               name="spx-label-sender-address"
@@ -323,7 +323,7 @@ export function SpxLabelPrintModal({ order, orders, onClose }: SpxLabelPrintModa
               </span>
             </span>
           </label>
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border p-2.5 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50">
+          <label className="flex min-w-0 cursor-pointer items-start gap-2 rounded-md border border-border p-2.5 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50">
             <input
               type="radio"
               name="spx-label-sender-address"
