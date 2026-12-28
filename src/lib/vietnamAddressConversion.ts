@@ -111,10 +111,53 @@ const SPLIT_TARGET_OVERRIDES: Record<
       },
     ],
   },
+  // Phuong Phu My (Quan 7, Ho Chi Minh) was split by Resolution
+  // 1685/NQ-UBTVQH15: one part joined Phu Thuan into Phuong Phu Thuan
+  // (clause 19), the remainder joined Tan Phu (Quan 7) into Phuong Tan
+  // My (clause 20). District-derived candidates listed every new Quan 7
+  // ward, and SPX fuzzy search traps on the old ward name itself: a new
+  // "Phuong Phu My" now exists elsewhere in the merged Ho Chi Minh City,
+  // so the full old address resolves there instead of Phu Thuan/Tan My
+  // (order 0177, 28/12/2026). Chung cu Duc Khai / Era Town at 15B Duong
+  // Nguyen Luong Bang is proven Phuong Tan My (new address published as
+  // 15B Nguyen Luong Bang, Phuong Tan My, Thanh pho Ho Chi Minh).
+  "ho chi minh|7|phu my": {
+    targets: [
+      { province: "Thành phố Hồ Chí Minh", ward: "Phường Phú Thuận" },
+      { province: "Thành phố Hồ Chí Minh", ward: "Phường Tân Mỹ" },
+    ],
+    detailRoutes: [
+      {
+        phrases: [
+          "chung cu duc khai",
+          "era town",
+          "15b duong nguyen luong bang",
+          "15b nguyen luong bang",
+        ],
+        province: "Thành phố Hồ Chí Minh",
+        ward: "Phường Tân Mỹ",
+      },
+    ],
+  },
 };
 
 function splitTargetOverride(provinceBare: string, districtBare: string, wardBare: string) {
-  return SPLIT_TARGET_OVERRIDES[`${provinceBare}|${districtBare}|${wardBare}`] || null;
+  const exact = SPLIT_TARGET_OVERRIDES[`${provinceBare}|${districtBare}|${wardBare}`];
+  if (exact) return exact;
+  // Province may already be written with its new name while the
+  // district/ward pair is still legacy (e.g. Hai Phong + Chi Linh +
+  // Cong Hoa, keyed under old Hai Duong). Accept the override only
+  // when exactly one entry matches district+ward and one of its proven
+  // targets lies in the entered province.
+  const matches = Object.entries(SPLIT_TARGET_OVERRIDES).filter(([key, value]) => {
+    const parts = key.split("|");
+    return (
+      parts[1] === districtBare &&
+      parts[2] === wardBare &&
+      value.targets.some((t) => bareAddressName(t.province) === provinceBare)
+    );
+  });
+  return matches.length === 1 ? matches[0][1] : null;
 }
 
 const TYPE_WORDS = [
@@ -402,7 +445,17 @@ export function splitLegacyAddressDetailRoute(input: {
   const p = bareAddressName(province);
   const d = legacyDistrictKey(p, bareAddressName(district));
   const w = bareAddressName(ward);
-  if (!SPLIT.some((r) => r[1] === d && r[2] === w && (r[0] === p || bareAddressName(province) === "ha noi"))) {
+  if (
+    !SPLIT.some(
+      (r) =>
+        r[1] === d &&
+        r[2] === w &&
+        (r[0] === p ||
+          UNIQUE.some(
+            (u) => u[0] === r[0] && u[1] === d && bareAddressName(u[3]) === p
+          ))
+    )
+  ) {
     return null;
   }
   const override = splitTargetOverride(p, d, w);

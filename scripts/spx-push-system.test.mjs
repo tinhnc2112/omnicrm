@@ -373,6 +373,57 @@ test("split ward candidates only accept same old district evidence", () => {
     null
   );
 
+
+  // Order 0177: Phuong Phu My (Quan 7) split into Phu Thuan + Tan My
+  // (Resolution 1685 clauses 19/20). Candidates must be exactly those
+  // proven targets -- never the same-named new Phuong Phu My elsewhere
+  // in merged Ho Chi Minh City that SPX fuzzy search returns. Chung cu
+  // Duc Khai / 15B Nguyen Luong Bang detail proves the Tan My route;
+  // a bare split-ward address still blocks.
+  const phuMy = splitLegacyAddressCandidates({
+    province: "TP. Hồ Chí Minh",
+    district: "Quận 7",
+    ward: "Phường Phú Mỹ",
+  });
+  assert.deepEqual(
+    phuMy.map((c) => c.ward).sort(),
+    ["Phường Phú Thuận", "Phường Tân Mỹ"]
+  );
+  assert.deepEqual(
+    splitLegacyAddressDetailRoute({
+      province: "TP. Hồ Chí Minh",
+      district: "Quận 7",
+      ward: "Phường Phú Mỹ",
+      detail: "Lốc A1 Chung cư Đức Khải 15B đường Nguyễn Lương Bằng",
+      originalAddress:
+        "Lốc A1 Chung cư Đức Khải 15B đường Nguyễn Lương Bằng, TP. Hồ Chí Minh, Quận 7, Phường Phú Mỹ",
+    }),
+    {
+      province: "Thành phố Hồ Chí Minh",
+      ward: "Phường Tân Mỹ",
+      converted: true,
+    }
+  );
+  assert.equal(
+    splitLegacyAddressDetailRoute({
+      province: "TP. Hồ Chí Minh",
+      district: "Quận 7",
+      ward: "Phường Phú Mỹ",
+      detail: "",
+      originalAddress: "Phường Phú Mỹ, Quận 7, TP. Hồ Chí Minh",
+    }),
+    null
+  );
+  // Province written with its new name still finds the proven override.
+  assert.deepEqual(
+    splitLegacyAddressCandidates({
+      province: "Thành phố Hải Phòng",
+      district: "Thành phố Chí Linh",
+      ward: "Phường Cộng Hoà",
+    }).map((c) => c.ward).sort(),
+    ["Phường Chu Văn An", "Phường Trần Hưng Đạo"]
+  );
+
   const tanPhong = legacyDistrictRouteCandidates({
     province: "Tỉnh Tây Ninh",
     district: "Huyện Tân Biên",
