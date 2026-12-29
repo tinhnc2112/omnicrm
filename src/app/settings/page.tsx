@@ -40,6 +40,7 @@ import { CarrierConfigModal } from "@/components/modals/CarrierConfigModal";
 import { CarrierProvider, QuickReply, Tag } from "@/types";
 import { canonicalFacebookWebhookUrl } from "@/lib/facebookWebhookUrl";
 import { TAG_COLOR_OPTIONS, tagColorClasses } from "@/lib/tagColors";
+import FacebookOAuthConnect from "@/components/settings/FacebookOAuthConnect";
 
 export default function SettingsPage() {
   const { channels, tags, fetchTags, addTag, updateTag, deleteTag, quickReplies, fetchQuickReplies, addQuickReply, updateQuickReply, deleteQuickReply, isQuickReplyAutoSend, setIsQuickReplyAutoSend, isQuickReplySlashEnabled, setIsQuickReplySlashEnabled } = useCrmStore(
@@ -741,6 +742,7 @@ export default function SettingsPage() {
             {/* TAB: META FACEBOOK DIRECT */}
             {activeTab === "META_DIRECT" && (
               <div className="space-y-4">
+                <FacebookOAuthConnect />
                 <div className="p-4 rounded-[18px] bg-[#F5F5F7]/80 border border-[#D2D2D7]/80 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>

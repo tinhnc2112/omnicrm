@@ -4,6 +4,7 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 // Route GIU CONG KHAI (khong co cookie trinh duyet):
 // - /login: trang dang nhap
 // - /api/auth/*: cac route dang nhap (gui ma, xac minh, dang xuat, me)
+// - /api/facebook/oauth/callback: Meta chuyen huong sau Facebook Login; route tu kiem state mot lan luu phia may chu
 // - /api/webhooks/facebook: Meta goi den (GET xac minh + POST nhan tin)
 // - /api/zalo/incoming: sidecar Zalo goi den, tu xac thuc bang header x-zalo-sidecar-secret
 // - /api/cron/reconcile-auto-orders: Vercel Cron goi den, tu xac thuc bang
@@ -36,7 +37,7 @@ import { SESSION_COOKIE, verifySession } from "./lib/authToken";
 // authenticate CRON_SECRET itself (fail-closed in cronAuth); no data is
 // public without that secret. Upload downloads are token-gated in-route
 // (Meta fetches them without a browser cookie).
-const PUBLIC_EXACT = new Set(["/login", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh", "/api/public/landi-order"]);
+const PUBLIC_EXACT = new Set(["/login", "/api/facebook/oauth/callback", "/api/webhooks/facebook", "/api/zalo/incoming", "/api/cron/reconcile-auto-orders", "/api/cron/backfill-conversations", "/api/cron/resubscribe-webhook", "/api/cron/webhook-health", "/api/cron/find-customer", "/api/cron/spx-tracking-health", "/api/cron/spx-tracking-refresh", "/api/public/landi-order"]);
 const PUBLIC_PREFIX = ["/api/auth/"];
 
 // Route MIEN chong CSRF (co co che xac thuc rieng, khong qua cookie
