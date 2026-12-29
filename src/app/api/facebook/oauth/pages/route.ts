@@ -7,6 +7,8 @@ import {
   verifyFacebookPageToken,
 } from "@/lib/facebookOAuth";
 import { addOrUpdateConnectedPage, getAllConnectedPages, publicConnectedPages } from "@/lib/webhookConfig";
+import { getFbWebhookConfig } from "@/lib/webhookConfig";
+import { saveAdsUserToken } from "@/lib/facebookAdsConfig";
 import { metaClient } from "@/lib/metaFacebookClient";
 import { sanitizeMetaError } from "@/lib/facebookAdsLogic.js";
 
@@ -100,10 +102,38 @@ export async function POST(req: NextRequest) {
       connected.push({ pageId: page.pageId, pageName: page.pageName, webhookSubscribed });
     }
 
+    // Save the same long-lived user token for ads_read (best effort):
+    // it lets manual sync find ad accounts/campaigns/ads and their
+    // post IDs (incl. dark posts); comments are then read with the
+    // Page token. A token without ads_read never overwrites the
+    // stored ads config, and failure here never blocks Page connect.
+    let ads: any = null;
+    try {
+      const cfg = await getFbWebhookConfig().catch(() => null);
+      const adsResult = await saveAdsUserToken({
+        userToken: pending.userToken,
+        appId: "1166854845794207",
+        appSecret: (cfg as any)?.appSecret || process.env.FACEBOOK_APP_SECRET,
+        source: "oauth",
+      });
+      ads = adsResult.status;
+      if (adsResult.warning) warnings.push(adsResult.warning);
+      if (adsResult.saved && adsResult.accounts.length > 0) {
+        warnings.push(
+          `Đã lưu quyền quảng cáo (ads_read): ${adsResult.accounts.length} tài khoản quảng cáo. Bấm Đồng bộ ở Hộp thư để lấy bình luận quảng cáo; bình luận có số điện thoại sẽ tự tạo đơn chờ xử lý.`
+        );
+      }
+    } catch (error: any) {
+      warnings.push(
+        `Đã kết nối Page nhưng chưa lưu được quyền quảng cáo ads_read: ${sanitizeMetaError(error, [pending.userToken])}`
+      );
+    }
+
     await deleteFacebookOAuthPending(pendingId);
     return NextResponse.json({
       success: true,
       connected,
+      ads,
       warnings,
       connectedPages: await publicConnectedPages(),
       message: `Đã kết nối ${connected.length} Page bằng đăng nhập Facebook.`,
