@@ -34,13 +34,14 @@ register(
 
 const oauth = await import("../src/lib/facebookOAuth.ts");
 
-test("OAuth requests only approved Page permissions", () => {
+test("OAuth requests approved Page permissions plus ads_read for own ad accounts", () => {
   assert.deepEqual([...oauth.FACEBOOK_OAUTH_SCOPES], [
     "pages_show_list",
     "pages_manage_metadata",
     "pages_messaging",
     "pages_read_engagement",
     "business_management",
+    "ads_read",
   ]);
   const url = new URL(oauth.buildFacebookOAuthUrl("state-value", oauth.facebookOAuthRedirectUri()));
   assert.equal(url.searchParams.get("client_id"), "1166854845794207");
@@ -78,6 +79,9 @@ test("callback is state-gated and Page selection never returns tokens", () => {
   assert.match(pages, /verifyFacebookPageToken/);
   assert.doesNotMatch(pages, /accessToken:\s*page\.accessToken\s*[,}]/);
   assert.match(ui, /Kết nối Facebook/);
+  assert.match(pages, /saveAdsUserToken/);
+  assert.match(pages, /source: "oauth"/);
+  assert.match(ui, /Đồng bộ bình luận quảng cáo/);
   assert.match(ui, /Chọn Page để kết nối/);
   assert.doesNotMatch(ui, /access_token|pageAccessToken/);
 });
