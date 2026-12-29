@@ -611,7 +611,7 @@ export class MetaFacebookClient {
 
   async getCommentById(commentId: string, pageAccessToken: string) {
     const fields =
-      "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent";
+      "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent,can_reply_privately";
     return this.graphGet(encodeURIComponent(commentId), pageAccessToken, { fields });
   }
 
@@ -740,11 +740,11 @@ export class MetaFacebookClient {
 
   /**
    * 7. Lấy bình luận của một bài viết
-   * GET https://graph.facebook.com/v21.0/{post_id}/comments?fields=id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent&order=reverse_chronological
+   * GET https://graph.facebook.com/v21.0/{post_id}/comments?fields=id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent,can_reply_privately&order=reverse_chronological
    * Cần quyền pages_read_user_content trên Page Access Token.
    */
   async getPostComments(postId: string, pageAccessToken: string, limit = 50, includeReplies = false) {
-    const fields = "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent";
+    const fields = "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent,can_reply_privately";
     // filter=stream tra ca binh luan tra loi (reply) long nhau; mac dinh chi
     // tra binh luan goc. Hop thu can ca reply cua Trang nen dung stream.
     const data = await this.graphRequest(
@@ -769,7 +769,7 @@ export class MetaFacebookClient {
    * con trang tiep — noi goi KHONG duoc niem phong total_count luc do.
    */
   async getAllPostCommentsDetailed(postId: string, pageAccessToken: string, max = 500) {
-    const fields = "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent";
+    const fields = "id,from{id,name,picture},message,created_time,like_count,comment_count,is_hidden,parent,can_reply_privately";
     const collected = await collectPaginated(
       (after: string | undefined) =>
         this.graphGet(`${encodeURIComponent(postId)}/comments`, pageAccessToken, {
@@ -858,6 +858,29 @@ export class MetaFacebookClient {
     if (!data?.id) {
       throw new MetaApiError(
         "Meta không trả về mã bình luận nên chưa rõ bình luận đã đăng hay chưa. Kiểm tra lại bài viết trước khi đăng lại để tránh trùng.",
+        undefined,
+        undefined,
+        { uncertain: true, code: "META_OUTCOME_UNKNOWN" }
+      );
+    }
+    return data;
+  }
+
+  /** Private reply: one Messenger message to the commenter, within 7 days. */
+  async privateReplyToComment(pageId: string, commentId: string, pageAccessToken: string, message: string) {
+    const data = await this.graphRequest(`${encodeURIComponent(pageId)}/messages`, pageAccessToken, {
+      method: "POST",
+      body: {
+        recipient: { comment_id: commentId },
+        messaging_type: "RESPONSE",
+        message: { text: message.trim() },
+      },
+      mutating: true,
+      fallbackError: "Không nhắn riêng được cho khách bình luận",
+    });
+    if (!data?.message_id) {
+      throw new MetaApiError(
+        "Meta không trả về mã tin nhắn riêng nên chưa rõ tin đã gửi hay chưa. Kiểm tra Messenger trước khi gửi lại để tránh trùng.",
         undefined,
         undefined,
         { uncertain: true, code: "META_OUTCOME_UNKNOWN" }

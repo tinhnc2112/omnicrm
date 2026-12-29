@@ -284,6 +284,8 @@ model Conversation {
   adOrPostThumbnail String?          // Anh thumbnail bai viet/video nguon
   adOrPostType    String?            // Loai nguon: video | photo | post
   sourceKind      String?            // message | comment | ad_comment | dark_post_comment
+  commenterExternalId String?        // Facebook commenter id when Meta provides it
+  commentRootId   String?            // Root comment for unknown-identity threads
   adNames         Json?              // Ten quang cao (neu nguon la ads)
   campaignNames   Json?              // Ten chien dich (neu nguon la ads)
   adAccountIds    Json?              // Ad account chua quang cao nguon
@@ -316,6 +318,9 @@ model Message {
   conversation     Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   senderType       SenderType
   senderName       String?
+  senderExternalId String?      // Facebook commenter/Page id for comment messages
+  commentParentId  String?      // Parent comment id (reply target chain)
+  commentRootId    String?      // Top-level comment id
   content          String       @db.Text
   attachments      Json?        // Danh sách ảnh/video [{ "url": "...", "type": "image" }]
   reactions        Json?        // [{ "emoji": "...", "count": n, "users": [...] }]

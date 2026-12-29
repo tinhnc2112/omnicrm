@@ -286,7 +286,7 @@ interface CrmStore {
   clearConversationDraft: (conversationId: string) => void;
   // Tra false khi khong nhan gui (binh luan/loai chua ho tro/file Zalo)
   // de UI giu nguyen draft, khong xoa nhu da gui.
-  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asHumanAgent?: boolean; replyTo?: MessageReplySnapshot }) => boolean;
+  sendMessage: (conversationId: string, content: string, attachments?: MessageAttachment[], options?: { asHumanAgent?: boolean; replyTo?: MessageReplySnapshot; commentReplyMode?: "public" | "private" }) => boolean;
   retrySendMessage: (conversationId: string, messageId: string) => void;
   toggleMessageReaction: (conversationId: string, messageId: string, emoji: string) => void;
 
@@ -996,6 +996,32 @@ async function deliverMessage(
       return;
     }
 
+    if (conversationId.startsWith("fb_comment_")) {
+      if (msg.attachments && msg.attachments.length > 0) {
+        markFailed("Chưa hỗ trợ gửi tệp khi trả lời bình luận nên chưa gửi gì cả. Bỏ tệp đính kèm rồi gửi lại.");
+        return;
+      }
+      const res = await fetch("/api/facebook/comments/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conversationId,
+          text: msg.content,
+          mode: msg.commentReplyMode || "public",
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | { success?: boolean; error?: string; uncertain?: boolean }
+        | null;
+      if (!res.ok || data?.success === false) {
+        const sendError = new Error(data?.error || "Không trả lời được bình luận qua Facebook") as Error & { uncertain?: boolean };
+        sendError.uncertain = data?.uncertain === true;
+        throw sendError;
+      }
+      markSent();
+      return;
+    }
+
     if (
       conversationId.startsWith("zalo_conv_") ||
       conversationId.startsWith("zalo_group_")
@@ -1031,18 +1057,7 @@ async function deliverMessage(
       return;
     }
 
-    // Hoi thoai binh luan/loai chua ho tro: bao loi ro, tuyet doi
-    // khong danh dau da gui khi chua gui gi ra ngoai.
-    const conv = get().conversations.find((c) => c.id === conversationId);
-    markFailed(
-      conv?.kind === "comment" ||
-        conv?.sourceKind === "comment" ||
-        conv?.sourceKind === "ad_comment" ||
-        conv?.sourceKind === "dark_post_comment" ||
-        conversationId.startsWith("fb_comment_")
-        ? "Trả lời bình luận chưa hỗ trợ trong Hộp thư — tin này chưa được gửi. Trả lời trực tiếp trên Facebook."
-        : "Loại hội thoại này chưa hỗ trợ gửi tin trong OmniCRM — tin này chưa được gửi."
-    );
+    markFailed("Loại hội thoại này chưa hỗ trợ gửi tin trong OmniCRM — tin này chưa được gửi.");
   } catch (e) {
     markFailed(
       e instanceof Error ? e.message : "Lỗi kết nối khi gửi tin",
@@ -2045,14 +2060,15 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       conversationId.startsWith("fb_comment_");
     const isSupportedConv =
       conversationId.startsWith("fb_conv_") ||
+      conversationId.startsWith("fb_comment_") ||
       conversationId.startsWith("zalo_conv_") ||
       conversationId.startsWith("zalo_group_");
-    if (isCommentConv || !isSupportedConv) {
-      set({
-        uiError: isCommentConv
-          ? "Trả lời bình luận chưa hỗ trợ trong Hộp thư — tin chưa được gửi. Trả lời trực tiếp trên Facebook."
-          : "Loại hội thoại này chưa hỗ trợ gửi tin trong OmniCRM — tin chưa được gửi.",
-      });
+    if (!isSupportedConv) {
+      set({ uiError: "Loại hội thoại này chưa hỗ trợ gửi tin trong OmniCRM — tin chưa được gửi." });
+      return false;
+    }
+    if (isCommentConv && attachments && attachments.length > 0) {
+      set({ uiError: "Chưa hỗ trợ gửi tệp khi trả lời bình luận. Bỏ tệp đính kèm rồi gửi lại." });
       return false;
     }
     if (
@@ -2117,6 +2133,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       sendStatus: "sending",
       replyTo: options?.replyTo,
       sendAsHumanAgent: options?.asHumanAgent === true ? true : undefined,
+      commentReplyMode: options?.commentReplyMode,
     };
 
     // Optimistic: hien ngay trong khung chat (khong cho poll/server).

@@ -418,3 +418,72 @@ export function groupFeedCommentEvents(events) {
   }
   return [...groups.values()];
 }
+
+/**
+ * Assign every comment to exactly one customer thread on one post.
+ * Known commenter identity wins (same customer, many top-level comments
+ * on the same post stay together). When Meta omits `from` (current Page
+ * token does), each top-level comment root is its own thread so two
+ * different customers are never merged just because identity is absent.
+ * Page replies inherit the root customer's thread.
+ */
+export function assignCommentThreads(comments, pageId) {
+  const rows = dedupeComments(comments || []);
+  const byId = new Map(rows.map((c) => [String(c.id), c]));
+  const rootOf = (comment) => {
+    let cur = comment;
+    const seen = new Set();
+    while (cur?.parent?.id && !seen.has(String(cur.id))) {
+      seen.add(String(cur.id));
+      const parent = byId.get(String(cur.parent.id));
+      if (!parent) return String(cur.parent.id);
+      cur = parent;
+    }
+    return String(cur.id);
+  };
+  const identityOf = (comment) => {
+    const id = String(comment?.from?.id || comment?._knownFromId || "");
+    return id && id !== String(pageId) ? id : "";
+  };
+  const isPage = (comment) =>
+    String(comment?.from?.id || comment?._knownFromId || "") === String(pageId) ||
+    comment?._knownSenderType === "AGENT";
+  const rootIdentity = new Map();
+  for (const comment of rows) {
+    const rootId = rootOf(comment);
+    const identity = identityOf(comment);
+    if (identity && !rootIdentity.has(rootId)) rootIdentity.set(rootId, identity);
+  }
+  return rows.map((comment) => {
+    const rootId = rootOf(comment);
+    const ownIdentity = identityOf(comment);
+    const page = isPage(comment);
+    const threadIdentity = page
+      ? rootIdentity.get(rootId) || ""
+      : ownIdentity || (comment.parent?.id ? rootIdentity.get(rootId) || "" : "");
+    const threadKey = threadIdentity
+      ? `user:${threadIdentity}`
+      : page && !comment.parent?.id
+        ? `page:${pageId}`
+        : `root:${rootId}`;
+    return {
+      ...comment,
+      _commentRootId: rootId,
+      _commentParentId: comment.parent?.id ? String(comment.parent.id) : null,
+      _commenterId: threadIdentity || null,
+      _threadKey: threadKey,
+      _isPageComment: page,
+    };
+  });
+}
+
+export function commentConversationId(pageId, postId, threadKey) {
+  return `fb_comment_${pageId}_${postId}_${String(threadKey).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+}
+
+export function commentCustomerId(pageId, threadKey) {
+  const key = String(threadKey || "");
+  if (key.startsWith("user:")) return `fb_commenter_${pageId}_${key.slice(5)}`;
+  if (key.startsWith("page:")) return `fb_comment_page_${pageId}`;
+  return `fb_comment_root_${key.replace(/^root:/, "")}`;
+}

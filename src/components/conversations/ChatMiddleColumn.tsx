@@ -318,6 +318,7 @@ export function ChatMiddleColumn({
   const [chatSearchQuery, setChatSearchQuery] = useState("");
   const [chatSearchIdx, setChatSearchIdx] = useState(0);
   const [ordersLoading, setOrdersLoading] = useState(false);
+  const [commentReplyMode, setCommentReplyMode] = useState<"public" | "private">("public");
   const ordersFetchedRef = useRef(false);
 
   // Doi hoi thoai: dong menu/modal/tim kiem cua khach truoc (draft tin
@@ -374,8 +375,8 @@ export function ChatMiddleColumn({
     );
   }, [quickReplies, cleanQuery]);
 
-  // Hoi thoai binh luan (1 hoi thoai / 1 bai viet) — khung chat hien khoi
-  // nguon bai viet/video va tat o gui tin (tra loi binh luan chua ho tro).
+  // Hoi thoai binh luan: mot khach tren mot bai viet, tra loi cong khai
+  // hoac nhan rieng ngay trong Hop thu.
   const isComment = activeConv?.kind === "comment";
   const isAdComment =
     activeConv?.sourceKind === "ad_comment" ||
@@ -1615,26 +1616,47 @@ export function ChatMiddleColumn({
         </div>
       )}
 
-      {/* 6. Messenger Input Bar — voi hoi thoai binh luan thi tat o gui
-          (tra loi binh luan dung API khac, chua lam) va hien huong dan
-          tra loi truc tiep tren Facebook. */}
       {isComment ? (
-        <div className="p-3 border-t border-[#D2D2D7] bg-white flex items-center gap-2.5">
-          <MessageSquare className="w-4 h-4 text-[#0071E3] shrink-0" />
-          <p className="text-sm text-[#515154] flex-1">
-            Trả lời bình luận chưa hỗ trợ trong Hộp thư — trả lời trực tiếp trên Facebook.
-          </p>
-          {activeConv.adInfo?.url && (
-            <a
-              href={safeFacebookUrl(activeConv.adInfo.url) || undefined}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 flex items-center gap-1 h-9 px-3.5 text-sm font-medium text-white bg-[#0071E3] hover:bg-[#0077ED] rounded-full cursor-pointer transition-all active:scale-[0.98]"
+        <div className="p-3 border-t border-[#D2D2D7] bg-white">
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            <button type="button" onClick={() => setCommentReplyMode("public")} className={`h-8 px-3 rounded-full text-sm font-medium cursor-pointer ${commentReplyMode === "public" ? "bg-[#0071E3] text-white" : "bg-[#F5F5F7] text-[#424245]"}`}>Trả lời công khai</button>
+            <button type="button" onClick={() => setCommentReplyMode("private")} className={`h-8 px-3 rounded-full text-sm font-medium cursor-pointer ${commentReplyMode === "private" ? "bg-[#0071E3] text-white" : "bg-[#F5F5F7] text-[#424245]"}`}>Nhắn riêng</button>
+            <span className="text-xs text-[#6E6E73]">{commentReplyMode === "private" ? "Meta chỉ cho 1 tin nhắn riêng trong 7 ngày từ bình luận." : "Trả lời dưới bình luận của khách này."}</span>
+            {activeConv.adInfo?.url && (
+              <a href={safeFacebookUrl(activeConv.adInfo.url) || undefined} target="_blank" rel="noopener noreferrer" className="ml-auto text-sm text-[#0071E3] inline-flex items-center gap-1">Xem bài <ExternalLink className="w-3.5 h-3.5" /></a>
+            )}
+          </div>
+          <div className="flex items-end gap-1.5">
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              value={inputContent}
+              onChange={handleInputChange}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  if (!inputContent.trim()) return;
+                  const accepted = sendMessage(activeConv.id, inputContent, [], { commentReplyMode });
+                  if (accepted) clearConversationDraft(activeConv.id);
+                }
+              }}
+              aria-label={commentReplyMode === "private" ? "Nhắn riêng cho khách bình luận" : "Trả lời bình luận"}
+              placeholder={commentReplyMode === "private" ? "Nhắn riêng cho khách này..." : "Trả lời bình luận của khách này..."}
+              className="flex-1 min-h-11 px-3.5 py-2.5 text-sm border border-[#D2D2D7] rounded-[18px] bg-[#F5F5F7] focus:bg-white focus:outline-hidden focus:border-zinc-400 text-[#1D1D1F] placeholder-zinc-400 resize-none leading-normal"
+            />
+            <button
+              type="button"
+              aria-label="Gửi trả lời bình luận"
+              disabled={!inputContent.trim()}
+              onClick={() => {
+                const accepted = sendMessage(activeConv.id, inputContent, [], { commentReplyMode });
+                if (accepted) clearConversationDraft(activeConv.id);
+              }}
+              className="w-11 h-11 md:w-10 md:h-10 bg-[#0071E3] hover:bg-[#0077ED] disabled:bg-[#D2D2D7] text-white rounded-full flex items-center justify-center cursor-pointer shrink-0 mb-0.5"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Trả lời trên Facebook
-            </a>
-          )}
+              <Send className="w-5 h-5 md:w-4 md:h-4" />
+            </button>
+          </div>
         </div>
       ) : (
       <div className="relative p-3 border-t border-[#D2D2D7] bg-white">

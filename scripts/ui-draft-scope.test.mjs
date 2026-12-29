@@ -64,9 +64,10 @@ test("POS never overwrites NEW order matched only by last 9 phone digits", () =>
   assert.match(store, /reuseCustomerId: targetCustomerId/);
 });
 
-test("comment/unsupported/Zalo-file sends are not fake-sent", () => {
-  assert.match(store, /isCommentConv \|\| !isSupportedConv/);
-  assert.match(store, /Trả lời bình luận chưa hỗ trợ trong Hộp thư — tin chưa được gửi/);
+test("comment replies use real API; unsupported/Zalo-file sends are not fake-sent", () => {
+  assert.match(store, /conversationId\.startsWith\("fb_comment_"\)/);
+  assert.match(store, /\/api\/facebook\/comments\/reply/);
+  assert.doesNotMatch(store, /Trả lời bình luận chưa hỗ trợ trong Hộp thư/);
   assert.match(store, /Chưa hỗ trợ gửi tệp qua Zalo trong OmniCRM nên chưa gửi gì cả/);
   assert.doesNotMatch(store, /Hoi thoai khac \(vd binh luan\): giu hanh vi cu/);
   assert.match(store, /tin này chưa được gửi/);

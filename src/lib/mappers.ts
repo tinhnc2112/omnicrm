@@ -162,7 +162,7 @@ export function toConversation(row: any): Conversation {
     hasPhone: !!row.hasPhone,
     hasOrder: !!row.hasOrder,
     tagIds,
-    // Hoi thoai binh luan co id tien to fb_comment_ (1 hoi thoai / 1 bai viet).
+    // Hoi thoai binh luan: 1 khach / 1 bai viet.
     kind: typeof row.id === "string" && row.id.startsWith("fb_comment_") ? "comment" : "message",
     sourceKind:
       row.sourceKind ||
@@ -187,6 +187,8 @@ export function toConversation(row: any): Conversation {
               : undefined,
           }
         : undefined,
+    commenterExternalId: row.commenterExternalId || undefined,
+    commentRootId: row.commentRootId || undefined,
     isAiActive: !!row.isAiAgentActive,
   };
 }
@@ -227,6 +229,9 @@ export function toMessage(row: any): Message {
     conversationId: row.conversationId,
     senderType: row.senderType || "CUSTOMER",
     senderName: row.senderName || "",
+    senderExternalId: row.senderExternalId || undefined,
+    commentParentId: row.commentParentId || undefined,
+    commentRootId: row.commentRootId || undefined,
     content,
     timestamp: formatHHMM(row.createdAt),
     // createdAt that (ISO) cho tooltip ngay gio o ChatMiddleColumn

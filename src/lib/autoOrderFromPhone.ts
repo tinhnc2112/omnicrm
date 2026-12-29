@@ -367,8 +367,7 @@ export async function resolvePhoneCustomer(
  * IDEMPOTENT: chay lai bao nhieu lan cung khong tao trung — moi khach
  * chi thu 1 lan moi luot quet, va hook tu chan neu khach da co don mo
  * (kiem tra theo ca customerId va SDT). Khong tao don cho tin cu hon
- * 48 gio. Binh luan (fb_comment_*) DUOC tao don — moi SDT rieng 1 don
- * (khach rieng theo SDT, khong dung khach bai viet chung).
+ * 48 gio. Binh luan (fb_comment_*) DUOC tao don dung khach cua hoi thoai da tach.
  *
  * Ham KHONG bao gio nem loi ra ngoai (tra ve ket qua rong khi loi) de
  * duong goi (poll/cron) khong bao gio hong vi quet lai.
@@ -539,9 +538,8 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
       }
     }
 
-    // 3. Duyet tin, moi khach chi thu 1 lan / luot quet.
-    //    Binh luan: 1 hoi thoai dung chung khach la bai viet nen chong
-    //    trung phai theo SDT (moi SDT 1 don), khong theo customerId.
+    // 3. Duyet tin, moi khach chi thu 1 lan / luot quet. Binh luan
+    //    chong trung theo SDT de cung mot khach khong sinh nhieu don.
     const handled = new Set<string>();
     for (const row of rows) {
       if (!row.content) continue;
@@ -556,19 +554,22 @@ export async function reconcileMissingAutoOrders(): Promise<ReconcileResult> {
       const dedupKey = isComment ? `phone:${phone}` : `cust:${conv.customerId}`;
       if (handled.has(dedupKey)) continue;
 
-      // Binh luan: khach rieng theo SDT (khong dung khach bai viet).
+      // Binh luan da tach theo tung khach: don gan dung khach cua hoi
+      // thoai. Chi du lieu cu con khach dai dien bai viet moi tra theo SDT.
       let targetCustomerId = conv.customerId;
       let targetCustomerName = custMap.get(conv.customerId)?.name || "";
       let creationSource: string | undefined;
       if (isComment) {
-        const resolved = await resolvePhoneCustomer(phones[0]);
-        if (!resolved) {
-          result.skipped++;
-          continue;
-        }
-        targetCustomerId = resolved.customerId;
-        targetCustomerName = resolved.customerName;
         creationSource = "auto_phone_comment";
+        if (conv.customerId.startsWith("fb_post_")) {
+          const resolved = await resolvePhoneCustomer(phones[0]);
+          if (!resolved) {
+            result.skipped++;
+            continue;
+          }
+          targetCustomerId = resolved.customerId;
+          targetCustomerName = resolved.customerName;
+        }
       }
       result.candidates++;
 

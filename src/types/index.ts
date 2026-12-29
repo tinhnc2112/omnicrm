@@ -106,6 +106,10 @@ export interface Message {
   sendError?: string;
   // Giu semantics Human Agent khi thu lai tin gui loi chac chan.
   sendAsHumanAgent?: boolean;
+  commentReplyMode?: "public" | "private";
+  senderExternalId?: string;
+  commentParentId?: string;
+  commentRootId?: string;
   // Ket qua gui chua ro (timeout/mat xac nhan): khong cho thu lai de
   // tranh gui trung; can doi chieu doan chat truoc.
   sendUncertain?: boolean;
@@ -163,9 +167,8 @@ export interface Conversation {
   hasPhone: boolean;
   hasOrder: boolean;
   tagIds: string[];
-  // Loai hoi thoai: "message" = Messenger, "comment" = binh luan tren bai
-  // viet (1 hoi thoai cho moi bai viet, vi Meta khong tra danh tinh nguoi
-  // binh luan). Xem realConversationsStore.syncCommentsFromMeta.
+  // Loai hoi thoai: "message" = Messenger, "comment" = mot khach binh
+  // luan tren mot bai viet (khong gop nhieu khach theo bai).
   kind?: "message" | "comment";
   // Nguon chi tiet: tin nhan / binh luan thuong / binh luan quang cao /
   // binh luan bai an (dark post). Dung cho badge + loc trong Hop thu.
@@ -182,6 +185,8 @@ export interface Conversation {
     campaignNames?: string[];
     adAccountIds?: string[];
   };
+  commenterExternalId?: string;
+  commentRootId?: string;
   isAiActive: boolean;
 }
 

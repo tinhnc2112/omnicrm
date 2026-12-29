@@ -12,7 +12,10 @@ import { getPrisma } from "./prisma";
 import { Prisma } from "@prisma/client";
 import { formatHHMM, formatLastMessageTime, toConversation, toCustomer, toMessage } from "./mappers";
 import {
+  assignCommentThreads,
   classifyPagePostSource,
+  commentConversationId,
+  commentCustomerId,
   commentSourceRank,
   dedupeAdStories,
   dedupeComments,
@@ -129,7 +132,7 @@ export async function getInitialConversations(limit = 100): Promise<Conversation
       orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
       take: limit,
     }),
-    // Gom them cac hoi thoai binh luan moi nhat (toi da 20): binh luan cuoi
+    // Gom them cac hoi thoai binh luan moi nhat (toi da 100, moi khach mot hoi thoai): binh luan cuoi
     // cung tren Trang la thang 11, nam o vi tri ~924 trong danh sach nen neu
     // chi lay top 100 thi loc "Binh luan" se trong tron du binh luan da co
     // trong kho. Gop vao roi sap lai theo lastMessageAt (giu dung thu tu
@@ -138,7 +141,7 @@ export async function getInitialConversations(limit = 100): Promise<Conversation
       where: { id: { startsWith: "fb_comment_" } },
       include: CONV_INCLUDE,
       orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
-      take: 20,
+      take: 100,
     }),
   ]);
   const seenIds = new Set(convs.map((c: any) => c.id));
@@ -3079,9 +3082,10 @@ async function hookPhoneOrder(
   conversationId: string,
   commentId: string,
   phone: string,
-  createdAt: Date
+  createdAt: Date,
+  customer?: { customerId: string; customerName: string }
 ): Promise<void> {
-  const resolved = await resolvePhoneCustomer(phone);
+  const resolved = customer || (await resolvePhoneCustomer(phone));
   if (!resolved) return;
   const autoRes = await maybeCreateOrderFromPhone({
     customerId: resolved.customerId,
@@ -3107,15 +3111,12 @@ async function mergePostComments(
   sourceMeta: CommentSourceMeta = { sourceKind: "comment" },
   fetchComplete = true
 ): Promise<number> {
-  const comments = dedupeComments(commentsInput);
   const postId = String(post.id);
-  const conversationId = `fb_comment_${postId}`;
-  const customerId = `fb_post_${postId}`;
+  const legacyConversationId = `fb_comment_${postId}`;
   const permalink = post.permalink_url || "";
   const excerpt = postExcerpt(post);
   const thumbnail = post.full_picture || "";
   const sourceType = postSourceType(post);
-  const displayName = excerpt ? postExcerpt(post, 60) : "Bài viết trên Trang";
   const sourceFields = {
     sourceKind: sourceMeta.sourceKind,
     adNames: sourceMeta.adNames?.length ? sourceMeta.adNames : Prisma.DbNull,
@@ -3131,209 +3132,362 @@ async function mergePostComments(
     },
     update: {},
   });
-  let customer = await prisma.customer.findUnique({ where: { id: customerId } });
-  if (!customer) {
-    customer = await prisma.customer.upsert({
-      where: { id: customerId },
-      create: {
-        id: customerId, name: displayName, phone: null, carrier: "Khác",
-        avatar: thumbnail || uiAvatar(displayName),
-        fbUserPsid: null, fbProfileUrl: permalink || null, fbThreadUrl: null,
-        province: "", district: "", ward: "", detailAddress: "", fullAddress: null,
-        totalOrders: 0, totalSpent: 0, returnRate: 0, isBlacklisted: false,
-      },
-      update: {},
-    });
-  } else if (thumbnail && (!customer.avatar || customer.avatar.includes("ui-avatars.com"))) {
-    customer = await prisma.customer.update({ where: { id: customerId }, data: { avatar: thumbnail } });
-  }
 
-  let existingConv = await prisma.conversation.findUnique({ where: { id: conversationId } });
-  let createdConvHere = false;
-  if (!existingConv) {
-    await prisma.conversation.upsert({
-      where: { id: conversationId },
-      create: {
-        id: conversationId, channelId: `fb_${page.pageId}`, customerId,
-        assignedToName: "Sale Trực Tuyến", status: "OPEN",
-        snippet: "Bình luận trên bài viết",
-        lastMessageAt: new Date(post.created_time || new Date().toISOString()),
-        unreadCount: 0, hasPhone: false, hasOrder: false, isAiAgentActive: false,
-        adOrPostId: postId, adOrPostUrl: permalink || null,
-        adOrPostTitle: excerpt || null, adOrPostThumbnail: thumbnail || null,
-        adOrPostType: sourceType, ...sourceFields,
-      },
-      update: {},
-    });
-    existingConv = await prisma.conversation.findUnique({ where: { id: conversationId } });
-    createdConvHere = true;
-  } else if (
-    existingConv.channelId !== `fb_${page.pageId}` &&
-    sourceMeta.sourceKind !== "comment"
-  ) {
-    // A post first seen through the wrong channel gets corrected to the
-    // Page the ad/story actually belongs to (never the reverse).
-    await prisma.conversation.update({
-      where: { id: conversationId },
-      data: { channelId: `fb_${page.pageId}` },
-    });
-    existingConv = { ...existingConv, channelId: `fb_${page.pageId}` };
-  }
-
-  const sorted = [...comments].sort(
-    (a, b) =>
-      new Date(a.created_time || 0).getTime() - new Date(b.created_time || 0).getTime() ||
-      (a.parent ? 1 : 0) - (b.parent ? 1 : 0)
-  );
-  let seq = await nextSeq(prisma, conversationId);
-  const commentIds = sorted.map((c: any) => String(c.id)).filter(Boolean);
-  const existingRows = await prisma.message.findMany({
-    where: { conversationId },
-    select: { id: true, content: true, senderType: true },
+  // Existing rows carry authoritative sender identity from webhook even
+  // when a later Graph fetch omits `from`. Feed that knowledge back into
+  // thread assignment so a Page reply never becomes a new "customer".
+  const inputIds = dedupeComments(commentsInput).map((c: any) => String(c.id));
+  const existingInputRows = inputIds.length
+    ? await prisma.message.findMany({
+        where: { id: { in: inputIds } },
+        select: {
+          id: true, conversationId: true, content: true, senderType: true,
+          senderName: true, senderExternalId: true, commentParentId: true,
+          commentRootId: true, createdAt: true, detectedPhones: true,
+        },
+      })
+    : [];
+  const existingById = new Map<string, any>(existingInputRows.map((m: any) => [m.id, m]));
+  const enrichedInput = dedupeComments(commentsInput).map((c: any) => {
+    const old = existingById.get(String(c.id));
+    if (!old) return c;
+    return {
+      ...c,
+      parent: c.parent || (old.commentParentId ? { id: old.commentParentId } : undefined),
+      _knownSenderType: old.senderType,
+      _knownFromId:
+        old.senderExternalId ||
+        (old.senderType === "AGENT" ? page.pageId : ""),
+      _knownFromName: old.senderName || "",
+    };
   });
-  const existingById = new Map<string, any>(existingRows.map((m: any) => [m.id, m]));
+
+  // On a complete fetch, comments that vanished from Graph are moved to
+  // their own customer thread and soft-marked deleted instead of being
+  // left behind in the legacy grouped conversation.
+  let allComments = enrichedInput;
+  const postConversations = await prisma.conversation.findMany({
+    where: {
+      OR: [{ id: legacyConversationId }, { adOrPostId: postId, id: { startsWith: "fb_comment_" } }],
+    },
+    include: { tags: true },
+  });
+  const legacyConv = postConversations.find((c: any) => c.id === legacyConversationId);
+  if (fetchComplete && postConversations.length) {
+    const seen = new Set(inputIds);
+    const staleRows = await prisma.message.findMany({
+      where: {
+        conversationId: { in: postConversations.map((c: any) => c.id) },
+        id: { notIn: inputIds.length ? inputIds : ["__none__"] },
+      },
+      select: {
+        id: true, conversationId: true, content: true, senderType: true,
+        senderName: true, senderExternalId: true, commentParentId: true,
+        commentRootId: true, createdAt: true, detectedPhones: true,
+      },
+    });
+    const staleComments = staleRows
+      .filter((m: any) => !String(m.id).startsWith("private_reply_") && !String(m.id).startsWith("spx_event_"))
+      .map((m: any) => ({
+        id: m.id,
+        message: String(m.content || "").replace(/^\[Bình luận đã (?:xóa|ẩn)\]\s*/, ""),
+        created_time: m.createdAt,
+        parent: m.commentParentId ? { id: m.commentParentId } : undefined,
+        _knownSenderType: m.senderType,
+        _knownFromId: m.senderExternalId || (m.senderType === "AGENT" ? page.pageId : ""),
+        _knownFromName: m.senderName || "",
+        _staleDeleted: true,
+      }));
+    for (const row of staleRows) existingById.set(row.id, row);
+    allComments = [...enrichedInput, ...staleComments];
+  }
+
+  const assigned = assignCommentThreads(allComments, page.pageId);
+  const groups = new Map<string, any[]>();
+  for (const comment of assigned) {
+    const list = groups.get(comment._threadKey) || [];
+    list.push(comment);
+    groups.set(comment._threadKey, list);
+  }
+
   let insertedNew = 0;
-  let changedExisting = 0;
-  const insertedCustomerCommentTimes: Date[] = [];
-  let latestCreated: Date | null = null;
-  let latestContent = "";
-  let firstPhone: string | null = null;
+  const touchedConversationIds = new Set<string>();
 
-  for (const c of sorted) {
-    const msgId = String(c.id);
-    const isFromPage = c.from?.id === page.pageId;
-    const msgText = String(c.message || "").trim();
-    if (!msgText) continue;
-    const createdAt = c.created_time ? new Date(c.created_time) : new Date();
-    const existing = existingById.get(msgId);
+  for (const [threadKey, groupComments] of groups) {
+    const sorted = [...groupComments].sort(
+      (a, b) =>
+        new Date(a.created_time || 0).getTime() - new Date(b.created_time || 0).getTime() ||
+        (a.parent ? 1 : 0) - (b.parent ? 1 : 0)
+    );
+    const customerComments = sorted.filter((c: any) => !c._isPageComment);
+    const identityComment = customerComments.find((c: any) => c.from?.id || c._knownFromId);
+    const commenterId = identityComment
+      ? String(identityComment.from?.id || identityComment._knownFromId)
+      : null;
+    const customerName =
+      identityComment?.from?.name ||
+      identityComment?._knownFromName ||
+      (threadKey.startsWith("page:") ? page.pageName : "Khách bình luận");
+    const avatar =
+      identityComment?.from?.picture?.data?.url ||
+      identityComment?.from?.picture?.url ||
+      uiAvatar(customerName);
+    const customerId = commentCustomerId(page.pageId, threadKey);
+    const conversationId = commentConversationId(page.pageId, postId, threadKey);
+    touchedConversationIds.add(conversationId);
 
-    if (c.is_hidden) {
-      // Hidden comments never create orders; an already-stored comment
-      // that becomes hidden is soft-marked, not deleted.
-      if (existing && !String(existing.content).startsWith("[Bình luận đã ẩn]")) {
-        await prisma.message.update({
-          where: { id: msgId },
-          data: { content: `[Bình luận đã ẩn] ${existing.content}` },
-        }).catch(() => {});
-        changedExisting++;
+    let customer = await prisma.customer.findUnique({ where: { id: customerId } });
+    if (!customer) {
+      customer = await prisma.customer.upsert({
+        where: { id: customerId },
+        create: {
+          id: customerId, name: customerName, phone: null, carrier: "Khác",
+          avatar, fbUserPsid: null, fbGlobalUid: commenterId,
+          fbProfileUrl: commenterId ? `https://www.facebook.com/${commenterId}` : null,
+          fbThreadUrl: null, province: "", district: "", ward: "",
+          detailAddress: "", fullAddress: null, totalOrders: 0,
+          totalSpent: 0, returnRate: 0, isBlacklisted: false,
+        },
+        update: {},
+      });
+    } else {
+      const patch: any = {};
+      if (
+        customerName &&
+        customerName !== "Khách bình luận" &&
+        (!customer.name || ["Khách bình luận", "Người dùng Facebook", "Khách Hàng Facebook"].includes(customer.name))
+      ) patch.name = customerName;
+      if (avatar && (!customer.avatar || customer.avatar.includes("ui-avatars.com"))) patch.avatar = avatar;
+      if (commenterId && !customer.fbGlobalUid) patch.fbGlobalUid = commenterId;
+      if (Object.keys(patch).length) {
+        customer = await prisma.customer.update({ where: { id: customerId }, data: patch });
       }
-      continue;
     }
 
-    const phones = !isFromPage ? extractPhonesFromText(msgText) : [];
-    if (!latestCreated || createdAt.getTime() > latestCreated.getTime()) {
-      latestCreated = createdAt;
-      latestContent = msgText;
-    }
-    if (!firstPhone && phones.length > 0) firstPhone = phones[0];
-
-    if (existing) {
-      // Edited comment: update text; a phone added by the edit still
-      // hooks auto-order (dedupe inside maybeCreateOrderFromPhone).
-      if (existing.content !== msgText) {
-        await prisma.message.update({
-          where: { id: msgId },
-          data: {
-            content: msgText,
-            isPhoneDetected: phones.length > 0,
-            detectedPhones: phones,
-          },
+    let existingConv = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: { tags: true },
+    });
+    const createdConvHere = !existingConv;
+    if (!existingConv) {
+      await prisma.conversation.upsert({
+        where: { id: conversationId },
+        create: {
+          id: conversationId, channelId: `fb_${page.pageId}`, customerId,
+          assignedToName: legacyConv?.assignedToName || "Sale Trực Tuyến",
+          status: legacyConv?.status || "OPEN",
+          snippet: "Bình luận trên bài viết",
+          lastMessageAt: new Date(sorted[0]?.created_time || post.created_time || Date.now()),
+          unreadCount: 0, hasPhone: false, hasOrder: false, isAiAgentActive: false,
+          staffReadAt: legacyConv?.staffReadAt || null,
+          adOrPostId: postId, adOrPostUrl: permalink || null,
+          adOrPostTitle: excerpt || null, adOrPostThumbnail: thumbnail || null,
+          adOrPostType: sourceType, commenterExternalId: commenterId,
+          commentRootId: sorted[0]?._commentRootId || null, ...sourceFields,
+        },
+        update: {},
+      });
+      existingConv = await prisma.conversation.findUnique({
+        where: { id: conversationId },
+        include: { tags: true },
+      });
+      // Preserve tags from the legacy grouped thread on every split thread.
+      for (const tag of legacyConv?.tags || []) {
+        await prisma.conversationTag.upsert({
+          where: { conversationId_tagId: { conversationId, tagId: tag.tagId } },
+          create: { conversationId, tagId: tag.tagId },
+          update: {},
         }).catch(() => {});
-        changedExisting++;
-        if (!isFromPage && phones.length > 0) {
-          await hookPhoneOrder(page, conversationId, msgId, phones[0], createdAt);
+      }
+    }
+
+    let seq = await nextSeq(prisma, conversationId);
+    let latestCreated: Date | null = null;
+    let latestContent = "";
+    let latestCustomerCreated: Date | null = null;
+    let latestCustomerContent = "";
+    let firstPhone: string | null = null;
+    const insertedCustomerTimes: Date[] = [];
+    let changed = createdConvHere;
+
+    for (const c of sorted) {
+      const msgId = String(c.id);
+      const isFromPage = Boolean(c._isPageComment);
+      const rawText = String(c.message || "").trim();
+      if (!rawText && !c.is_hidden && !c._staleDeleted) continue;
+      const createdAt = c.created_time ? new Date(c.created_time) : new Date();
+      const existing = existingById.get(msgId);
+      const senderExternalId = isFromPage
+        ? page.pageId
+        : String(c.from?.id || c._knownFromId || "") || null;
+      const knownName = c._knownFromName && !["Người dùng Facebook", "Khách Hàng Facebook"].includes(c._knownFromName)
+        ? c._knownFromName
+        : null;
+      const senderName = isFromPage
+        ? page.pageName
+        : c.from?.name || knownName || customerName;
+      const phones = !isFromPage ? extractPhonesFromText(rawText) : [];
+      if (!firstPhone && phones.length) firstPhone = phones[0];
+      if (!latestCreated || createdAt.getTime() >= latestCreated.getTime()) {
+        latestCreated = createdAt;
+        latestContent = rawText;
+      }
+      if (!isFromPage && rawText && (!latestCustomerCreated || createdAt.getTime() >= latestCustomerCreated.getTime())) {
+        latestCustomerCreated = createdAt;
+        latestCustomerContent = rawText;
+      }
+
+      if (c.is_hidden || c._staleDeleted) {
+        const marker = c.is_hidden ? "[Bình luận đã ẩn]" : "[Bình luận đã bị xóa]";
+        const content = rawText.startsWith(marker) ? rawText : `${marker} ${rawText}`.trim();
+        if (existing) {
+          await prisma.message.update({
+            where: { id: msgId },
+            data: {
+              conversationId, content, senderType: isFromPage ? "AGENT" : "CUSTOMER",
+              senderName, senderExternalId,
+              commentParentId: c._commentParentId, commentRootId: c._commentRootId,
+            },
+          }).catch(() => {});
+          changed = true;
         }
+        continue;
       }
-      continue;
+
+      if (existing) {
+        const patch: any = {
+          conversationId,
+          senderType: isFromPage ? "AGENT" : "CUSTOMER",
+          senderName, senderExternalId,
+          commentParentId: c._commentParentId, commentRootId: c._commentRootId,
+        };
+        if (existing.content !== rawText) {
+          patch.content = rawText;
+          patch.isPhoneDetected = phones.length > 0;
+          patch.detectedPhones = phones;
+        }
+        await prisma.message.update({ where: { id: msgId }, data: patch }).catch(() => {});
+        if (existing.conversationId !== conversationId || existing.content !== rawText) changed = true;
+        if (!isFromPage && phones.length && existing.content !== rawText) {
+          await hookPhoneOrder(page, conversationId, msgId, phones[0], createdAt, {
+            customerId, customerName: customer.name || customerName,
+          });
+        }
+        continue;
+      }
+
+      try {
+        await prisma.message.create({
+          data: {
+            id: msgId, conversationId,
+            senderType: isFromPage ? "AGENT" : "CUSTOMER",
+            senderName, senderExternalId,
+            commentParentId: c._commentParentId, commentRootId: c._commentRootId,
+            content: rawText, attachments: null, seq: seq++,
+            isPhoneDetected: phones.length > 0, detectedPhones: phones,
+            detectedAddress: null, externalMsgId: msgId, isRead: false, createdAt,
+          },
+        });
+      } catch (e: any) {
+        if (e?.code === "P2002") continue;
+        throw e;
+      }
+      existingById.set(msgId, { id: msgId, conversationId, content: rawText });
+      insertedNew++;
+      changed = true;
+      if (!isFromPage) insertedCustomerTimes.push(createdAt);
+      if (!isFromPage && phones.length) {
+        await hookPhoneOrder(page, conversationId, msgId, phones[0], createdAt, {
+          customerId, customerName: customer.name || customerName,
+        });
+      }
     }
 
-    try {
-      await prisma.message.create({
+    if (firstPhone && !customer.phone) {
+      customer = await prisma.customer.update({
+        where: { id: customerId },
+        data: { phone: firstPhone, carrier: detectCarrier(firstPhone) as TelecomCarrier },
+      });
+    }
+    const phoneForOrder = firstPhone || customer.phone || null;
+    const orderExists = await prisma.order.findFirst({
+      where: {
+        OR: [
+          { customerId },
+          ...(phoneForOrder ? [{ customerPhone: phoneForOrder }] : []),
+        ],
+      },
+      select: { id: true },
+    }).catch(() => null);
+
+    // Re-sequence after migration so ordering is stable inside the thread.
+    const threadRows = await prisma.message.findMany({
+      where: { conversationId },
+      orderBy: [{ createdAt: "asc" }, { seq: "asc" }, { id: "asc" }],
+      select: { id: true, seq: true },
+    });
+    for (let i = 0; i < threadRows.length; i++) {
+      if (threadRows[i].seq !== i) {
+        await prisma.message.update({ where: { id: threadRows[i].id }, data: { seq: i } }).catch(() => {});
+      }
+    }
+
+    const staffReadAt = existingConv.staffReadAt || legacyConv?.staffReadAt || null;
+    let unreadCount = existingConv.unreadCount || 0;
+    if (createdConvHere && legacyConv) {
+      unreadCount = staffReadAt
+        ? customerComments.filter(
+            (c: any) => new Date(c.created_time || 0).getTime() > new Date(staffReadAt).getTime()
+          ).length
+        : legacyConv.unreadCount > 0
+          ? customerComments.length
+          : 0;
+    } else if (insertedCustomerTimes.length) {
+      unreadCount = nextUnreadCount({
+        existingUnreadCount: existingConv.unreadCount,
+        staffReadAt,
+        previousLastMessageAt: existingConv.lastMessageAt,
+        insertedCustomerMessageTimes: insertedCustomerTimes,
+      });
+    }
+
+    if (changed || insertedCustomerTimes.length || commentSourceRank(sourceMeta.sourceKind) > commentSourceRank(existingConv.sourceKind)) {
+      await prisma.conversation.update({
+        where: { id: conversationId },
         data: {
-          id: msgId, conversationId,
-          senderType: isFromPage ? "AGENT" : "CUSTOMER",
-          senderName: c.from?.name || (isFromPage ? page.pageName : "Người dùng Facebook"),
-          content: msgText, attachments: null, seq: seq++,
-          isPhoneDetected: phones.length > 0, detectedPhones: phones,
-          detectedAddress: null, externalMsgId: msgId, isRead: false, createdAt,
+          customerId,
+          snippet: latestCustomerContent || latestContent || existingConv.snippet,
+          lastMessageAt: latestCreated || existingConv.lastMessageAt,
+          unreadCount,
+          staffReadAt,
+          hasPhone: Boolean(existingConv.hasPhone || firstPhone || customer.phone),
+          hasOrder: Boolean(existingConv.hasOrder || orderExists),
+          commenterExternalId: commenterId,
+          commentRootId: sorted[0]?._commentRootId || existingConv.commentRootId || null,
+          adOrPostId: postId, adOrPostUrl: permalink || null,
+          adOrPostTitle: excerpt || existingConv.adOrPostTitle || null,
+          adOrPostThumbnail: thumbnail || existingConv.adOrPostThumbnail || null,
+          adOrPostType: sourceType,
+          ...(commentSourceRank(existingConv.sourceKind) > commentSourceRank(sourceMeta.sourceKind)
+            ? {}
+            : {
+                ...sourceFields,
+                ...(sourceMeta.adNames?.length ? {} : { adNames: existingConv.adNames || Prisma.DbNull }),
+                ...(sourceMeta.campaignNames?.length ? {} : { campaignNames: existingConv.campaignNames || Prisma.DbNull }),
+                ...(sourceMeta.adAccountIds?.length ? {} : { adAccountIds: existingConv.adAccountIds || Prisma.DbNull }),
+              }),
         },
       });
-    } catch (e: any) {
-      if (e?.code === "P2002") continue;
-      throw e;
-    }
-    existingById.set(msgId, { id: msgId, content: msgText });
-    insertedNew++;
-    if (!isFromPage) insertedCustomerCommentTimes.push(createdAt);
-    if (!isFromPage && phones.length > 0) {
-      await hookPhoneOrder(page, conversationId, msgId, phones[0], createdAt);
     }
   }
 
-  // Deleted comments: only soft-mark when the fetch is known complete,
-  // so a truncated page can never masquerade as mass deletion.
-  if (fetchComplete && existingRows.length > 0) {
-    const seenIds = new Set(commentIds);
-    for (const row of existingRows) {
-      if (seenIds.has(row.id)) continue;
-      if (String(row.id).startsWith("spx_event_")) continue;
-      if (String(row.content).startsWith("[Bình luận đã bị xóa]")) continue;
-      await prisma.message.update({
-        where: { id: row.id },
-        data: { content: `[Bình luận đã bị xóa] ${row.content}` },
-      }).catch(() => {});
-      changedExisting++;
+  // Remove legacy/merged threads only after every message has moved.
+  for (const conv of postConversations) {
+    if (touchedConversationIds.has(conv.id)) continue;
+    const remaining = await prisma.message.count({ where: { conversationId: conv.id } });
+    if (remaining === 0) {
+      await prisma.conversation.delete({ where: { id: conv.id } }).catch(() => {});
     }
-  }
-
-  if (firstPhone && !customer.phone) {
-    customer = await prisma.customer.update({
-      where: { id: customerId },
-      data: { phone: firstPhone, carrier: detectCarrier(firstPhone) as TelecomCarrier },
-    });
-  }
-  if (insertedNew > 0 || createdConvHere || changedExisting > 0 || commentSourceRank(sourceMeta.sourceKind) > commentSourceRank(existingConv.sourceKind)) {
-    await prisma.conversation.update({
-      where: { id: conversationId },
-      data: {
-        ...(insertedNew > 0 || createdConvHere
-          ? {
-              snippet: latestContent || existingConv.snippet,
-              lastMessageAt: latestCreated || existingConv.lastMessageAt,
-              // Binh luan cu moi duoc backfill khong lam hoi thoai da
-              // doc thanh chua doc; chi binh luan khach moi hon moc da
-              // doc / tin cuoi da biet moi cong.
-              unreadCount: createdConvHere
-                ? insertedCustomerCommentTimes.length
-                : nextUnreadCount({
-                    existingUnreadCount: existingConv.unreadCount,
-                    staffReadAt: existingConv.staffReadAt,
-                    previousLastMessageAt: existingConv.lastMessageAt,
-                    insertedCustomerMessageTimes: insertedCustomerCommentTimes,
-                  }),
-              hasPhone: !!existingConv.hasPhone || !!firstPhone,
-            }
-          : {}),
-        adOrPostId: postId, adOrPostUrl: permalink || null,
-        adOrPostTitle: excerpt || existingConv.adOrPostTitle || null,
-        adOrPostThumbnail: thumbnail || existingConv.adOrPostThumbnail || null,
-        adOrPostType: sourceType,
-        // Never downgrade ad/dark source or erase ad metadata just
-        // because a later Page/webhook fetch has less classification.
-        ...(commentSourceRank(existingConv.sourceKind) > commentSourceRank(sourceMeta.sourceKind)
-          ? {}
-          : {
-              ...sourceFields,
-              ...(sourceMeta.adNames?.length ? {} : { adNames: existingConv.adNames || Prisma.DbNull }),
-              ...(sourceMeta.campaignNames?.length
-                ? {}
-                : { campaignNames: existingConv.campaignNames || Prisma.DbNull }),
-              ...(sourceMeta.adAccountIds?.length
-                ? {}
-                : { adAccountIds: existingConv.adAccountIds || Prisma.DbNull }),
-            }),
-      },
-    });
   }
   return insertedNew;
 }
@@ -3769,6 +3923,31 @@ export async function syncCommentsFromMeta(
           });
         }
 
+        // Dark post / bai quang cao cu co the khong con trong feed va
+        // ads_read khong thay tai khoan chay quang cao. Van phai tach
+        // hoi thoai gop cu theo fbPostId da luu, khong bo sot.
+        const existingCommentPosts = await prisma.conversation.findMany({
+          where: { channelId: `fb_${page.pageId}`, sourceKind: { in: ["comment", "ad_comment", "dark_post_comment"] }, adOrPostId: { not: null } },
+          select: { id: true, adOrPostId: true, adOrPostUrl: true, adOrPostTitle: true, adOrPostThumbnail: true, sourceKind: true, adNames: true, campaignNames: true, adAccountIds: true },
+        }).catch(() => []);
+        for (const conv of existingCommentPosts) {
+          if (!conv.adOrPostId || postMap.has(conv.adOrPostId)) continue;
+          addPost(
+            {
+              id: conv.adOrPostId,
+              message: conv.adOrPostTitle || "",
+              permalink_url: conv.adOrPostUrl || undefined,
+              full_picture: conv.adOrPostThumbnail || undefined,
+            },
+            {
+              sourceKind: (conv.sourceKind || "comment") as CommentSourceMeta["sourceKind"],
+              adNames: Array.isArray(conv.adNames) ? (conv.adNames as string[]) : undefined,
+              campaignNames: Array.isArray(conv.campaignNames) ? (conv.campaignNames as string[]) : undefined,
+              adAccountIds: Array.isArray(conv.adAccountIds) ? (conv.adAccountIds as string[]) : undefined,
+            }
+          );
+        }
+
         const entries = [...postMap.values()];
         pageResult.posts = entries.length;
         pageResult.adPosts = entries.filter(({ sourceMeta }) => sourceMeta.sourceKind !== "comment").length;
@@ -3778,6 +3957,11 @@ export async function syncCommentsFromMeta(
           ? await prisma.appConfig.findMany({ where: { key: { in: countKeys } } })
           : [];
         const storedCountByKey = new Map(storedCounts.map((r: any) => [r.key, r.value]));
+        const legacyGrouped = await prisma.conversation.findMany({
+          where: { id: { in: entries.map(({ post }) => `fb_comment_${post.id}`) } },
+          select: { id: true },
+        }).catch(() => []);
+        const legacyGroupedIds = new Set(legacyGrouped.map((r: any) => r.id));
 
         for (const { post, sourceMeta } of entries) {
           if (!pagePostBelongsToPage(post, page.pageId)) continue;
@@ -3788,7 +3972,8 @@ export async function syncCommentsFromMeta(
           if (
             typeof total === "number" &&
             storedValue !== undefined &&
-            Number(storedValue) === Number(total)
+            Number(storedValue) === Number(total) &&
+            !legacyGroupedIds.has(`fb_comment_${post.id}`)
           ) {
             if (sourceMeta.sourceKind !== "comment") {
               const conv = await prisma.conversation.findUnique({
@@ -3998,3 +4183,54 @@ export async function markAllConversationsAsRead(channelId?: string): Promise<{
   return { success: true, count };
 }
 
+
+export async function appendSentCommentReply(opts: {
+  conversationId: string;
+  pageId: string;
+  pageName: string;
+  targetCommentId: string;
+  rootCommentId?: string | null;
+  resultId: string;
+  text: string;
+  mode: "public" | "private";
+}) {
+  const prisma = getPrisma();
+  const now = new Date();
+  const messageId = opts.mode === "public" ? opts.resultId : `private_reply_${opts.resultId}`;
+  const existing = await prisma.message.findUnique({ where: { id: messageId } });
+  if (!existing) {
+    const seq = await nextSeq(prisma, opts.conversationId);
+    await prisma.message.create({
+      data: {
+        id: messageId,
+        conversationId: opts.conversationId,
+        senderType: "AGENT",
+        senderName: opts.pageName,
+        senderExternalId: opts.pageId,
+        commentParentId: opts.targetCommentId,
+        commentRootId: opts.rootCommentId || opts.targetCommentId,
+        content: opts.mode === "private" ? `[Nhắn riêng] ${opts.text}` : opts.text,
+        attachments: Prisma.DbNull,
+        seq,
+        isPhoneDetected: false,
+        detectedPhones: [],
+        detectedAddress: null,
+        externalMsgId: opts.mode === "public" ? opts.resultId : null,
+        isRead: true,
+        createdAt: now,
+      },
+    });
+  }
+  await prisma.conversation.update({
+    where: { id: opts.conversationId },
+    data: {
+      snippet: opts.mode === "private" ? `[Nhắn riêng] ${opts.text}` : opts.text,
+      lastMessageAt: now,
+      unreadCount: 0,
+      staffReadAt: now,
+      lastAgentMessageAt: now,
+      lastMessageSenderType: "AGENT",
+    },
+  });
+  return { messageId };
+}

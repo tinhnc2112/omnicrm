@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  assignCommentThreads,
   buildSubscribedFields,
+  commentConversationId,
+  commentCustomerId,
   classifyPagePostSource,
   commentSourceRank,
   groupFeedCommentEvents,
@@ -158,7 +161,7 @@ test("replies dedupe by comment id (phone reply processed once)", () => {
   assert.equal(deduped.length, 2);
   const store = read("src/lib/realConversationsStore.ts");
   assert.match(store, /dedupeComments\(commentsInput\)/);
-  assert.match(store, /hookPhoneOrder\(page, conversationId, msgId, phones\[0\]/);
+  assert.match(store, /hookPhoneOrder\(page, conversationId, msgId, phones\[0\], createdAt, \{/);
   // Auto-order itself dedupes by phone/open order.
   assert.match(read("src/lib/autoOrderFromPhone.ts"), /has-open-order/);
 });
@@ -277,4 +280,45 @@ test("settings hides ads_read block and shows canonical Worker callback", () => 
   const urlHelper = read("src/lib/facebookWebhookUrl.ts");
   assert.match(urlHelper, /giavikinhmon-fb-webhook\.tinhnc1\.workers\.dev/);
   assert.match(urlHelper, /isStaleBackendWebhookUrl/);
+});
+
+
+test("comments split by customer, never grouped by post", () => {
+  const assigned = assignCommentThreads([
+    { id: "c1", from: { id: "u1", name: "A" }, message: "giá" },
+    { id: "c2", from: { id: "u2", name: "B" }, message: "xin giá" },
+    { id: "c3", from: { id: "u1", name: "A" }, message: "thêm" },
+    { id: "r1", parent: { id: "c1" }, from: { id: "111" }, message: "dạ" },
+    { id: "c4", message: "unknown one" },
+    { id: "c5", message: "unknown two" },
+    { id: "r2", parent: { id: "c4" }, _knownSenderType: "AGENT", message: "reply" },
+  ], "111");
+  const key = Object.fromEntries(assigned.map((c) => [c.id, c._threadKey]));
+  assert.equal(key.c1, "user:u1");
+  assert.equal(key.c3, "user:u1");
+  assert.equal(key.r1, "user:u1");
+  assert.equal(key.c2, "user:u2");
+  assert.notEqual(key.c4, key.c5);
+  assert.equal(key.r2, key.c4);
+  assert.notEqual(
+    commentConversationId("111", "111_9", key.c1),
+    commentConversationId("111", "111_9", key.c2)
+  );
+  assert.equal(commentCustomerId("111", key.c1), "fb_commenter_111_u1");
+  const store = read("src/lib/realConversationsStore.ts");
+  assert.doesNotMatch(store, /const customerId = `fb_post_\$\{postId\}`/);
+  assert.match(store, /assignCommentThreads\(allComments, page\.pageId\)/);
+});
+
+test("comment reply API validates thread and supports public/private", () => {
+  const route = read("src/app/api/facebook/comments/reply/route.ts");
+  assert.match(route, /senderType: "CUSTOMER"/);
+  assert.match(route, /privateReplyToComment/);
+  assert.match(route, /replyToComment\(target\.id/);
+  assert.match(route, /PRIVATE_REPLY_EXPIRED/);
+  const client = read("src/lib/metaFacebookClient.ts");
+  assert.match(client, /recipient: \{ comment_id: commentId \}/);
+  const chat = read("src/components/conversations/ChatMiddleColumn.tsx");
+  assert.match(chat, /Trả lời công khai/);
+  assert.match(chat, /Nhắn riêng/);
 });
