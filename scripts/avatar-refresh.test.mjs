@@ -72,3 +72,15 @@ test("inbox list shows avatar on load, not only after click", () => {
   const avatar = read("src/components/conversations/CustomerAvatar.tsx");
   assert.match(avatar, /loading="eager"/);
 });
+
+test("missing top Messenger avatars retry quickly and outrank comment identity", () => {
+  const store = read("src/stores/useCrmStore.ts");
+  assert.match(store, /missingTopMessengerAvatar/);
+  assert.match(store, /hasMissingTop && now - Number\(g\.__avatarTopScanAt \|\| 0\) < 60 \* 1000/);
+  assert.match(store, /if \(missingTopMessengerAvatar\(useCrmStore\.getState\(\)\.conversations\)\)/);
+  assert.match(store, /isTopMessenger/);
+  assert.match(store, /cooldown\.get\(c\.id\) \|\| 0\) > 2 \* 60 \* 1000/);
+  assert.match(store, /__avatarTopScanInFlight \|\| g\.__avatarFreshInFlight \|\| missingTopMessengerAvatar/);
+  assert.match(store, /data\.groups\.slice\(0, 1\)/);
+  assert.match(store, /timeoutMs: 60000/);
+});
