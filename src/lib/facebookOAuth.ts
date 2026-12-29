@@ -9,6 +9,11 @@ export const FACEBOOK_OAUTH_SCOPES = [
   "pages_manage_metadata",
   "pages_messaging",
   "pages_read_engagement",
+  // Đọc nội dung người dùng tạo trên Trang, gồm tác giả bình luận
+  // (from{id,name,picture}) để Hộp thư hiện đúng tên/avatar khách.
+  // Chưa duyệt Advanced Access: chỉ dùng được với tài khoản có vai
+  // trò trong app/Trang của anh; người ngoài cần App Review.
+  "pages_read_user_content",
   "business_management",
   // ads_read is "ready for testing" (not yet App-Review approved): it
   // works for the app owner's own ad accounts so OmniCRM can find ad

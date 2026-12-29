@@ -3220,6 +3220,14 @@ async function mergePostComments(
         (a.parent ? 1 : 0) - (b.parent ? 1 : 0)
     );
     const customerComments = sorted.filter((c: any) => !c._isPageComment);
+    // Retention 7 ngay (anh chot 29/12/2026): nhom binh luan ma binh
+    // luan khach moi nhat da qua 7 ngay thi khong nap lai, tranh xoa
+    // xong dong bo keo ve lai. Khach/don da tao van giu nguyen.
+    const latestCustomerMs = customerComments.reduce(
+      (max: number, c: any) => Math.max(max, new Date(c.created_time || 0).getTime() || 0),
+      0
+    );
+    if (latestCustomerMs && latestCustomerMs < Date.now() - 7 * 24 * 60 * 60 * 1000) continue;
     const identityComment = customerComments.find((c: any) => c.from?.id || c._knownFromId);
     const commenterId = identityComment
       ? String(identityComment.from?.id || identityComment._knownFromId)

@@ -25,6 +25,12 @@ import {
   shouldSealCommentCount,
 } from "../src/lib/facebookAdsLogic.js";
 
+import {
+  commentAuthorMatchesConversation,
+  isPlaceholderAvatar,
+  normalizeCommentAuthor,
+} from "../src/lib/commentIdentityLogic.js";
+
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 test("act_ normalization and multiple account parsing", () => {
@@ -321,4 +327,42 @@ test("comment reply API validates thread and supports public/private", () => {
   const chat = read("src/components/conversations/ChatMiddleColumn.tsx");
   assert.match(chat, /Trả lời công khai/);
   assert.match(chat, /Nhắn riêng/);
+});
+
+test("comment identity backfill keeps name and real avatar, rejects mismatches", () => {
+  const author = normalizeCommentAuthor({
+    commentId: "122_456",
+    authorId: "100012345678",
+    name: "Nguyễn Văn A",
+    avatarUrl: "https://scontent.xx.fbcdn.net/avatar.jpg",
+    pageId: "111",
+    postId: "111_122",
+  });
+  assert.equal(author.name, "Nguyễn Văn A");
+  assert.match(author.avatarUrl, /fbcdn/);
+  assert.equal(isPlaceholderAvatar("https://ui-avatars.com/api/?name=Khach"), true);
+  const conversation = { id: "fb_comment_x", adOrPostId: "111_122", channel: { externalId: "111" } };
+  assert.equal(commentAuthorMatchesConversation(author, conversation, { id: "122_456", senderType: "CUSTOMER" }), true);
+  assert.equal(commentAuthorMatchesConversation(author, { ...conversation, adOrPostId: "111_999" }, { id: "122_456", senderType: "CUSTOMER" }), false);
+  assert.equal(normalizeCommentAuthor({ ...author, name: "Khách bình luận" }), null);
+  const bridge = read("src/lib/extensionBridge.ts");
+  assert.match(bridge, /CRAWL_COMMENT_AUTHORS/);
+  const settings = read("src/components/settings/FacebookOAuthConnect.tsx");
+  // Anh chot 29/12/2026: khong bay nut quet/dong bo binh luan trong
+  // Cai dat; ten/avatar chay tu dong nen, giao dien chi giu Ket noi.
+  assert.doesNotMatch(settings, /Quét tên & avatar bình luận|Đồng bộ bình luận quảng cáo|Bình luận quảng cáo/);
+  assert.match(settings, /Kết nối Facebook/);
+  const route = read("src/app/api/facebook/comments/identity/route.ts");
+  assert.match(route, /customerPatch\.avatar/);
+  assert.match(route, /senderName: author\.name/);
+});
+
+test("comment retention deletes only comment threads older than 7 days", () => {
+  const retention = read("src/lib/commentRetention.ts");
+  assert.match(retention, /COMMENT_RETENTION_DAYS = 7/);
+  assert.match(retention, /sourceKind: \{ in: COMMENT_SOURCE_KINDS \}/);
+  assert.match(retention, /lastMessageAt: \{ lt: cutoff \}/);
+  assert.doesNotMatch(retention, /customer\.delete|order\.delete/);
+  const store = read("src/lib/realConversationsStore.ts");
+  assert.match(store, /latestCustomerMs < Date\.now\(\) - 7 \* 24 \* 60 \* 60 \* 1000/);
 });

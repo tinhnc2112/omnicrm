@@ -19,7 +19,7 @@ import { detectCarrier, extractPhonesFromText } from "@/lib/phoneHelpers";
 // parseVietnameseAddress + validateOrderForCarrier keo bang dia gioi JSON
 // (~425KB) nen chi dynamic-import khi that su can (gui tin co dia chi /
 // day don), khong nam trong bundle chung cua store.
-import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension, cancelBatchViaExtension, ensureHelperExtensionActive,
+import { fetchProfileViaExtension, batchGetGlobalIdsViaExtension, cancelBatchViaExtension, crawlCommentAuthorsViaExtension, ensureHelperExtensionActive,
   isRealFbcdnAvatarUrl } from "@/lib/extensionBridge";
 import type { BatchProgress } from "@/lib/extensionBridge";
 import { isPureNumericPsid } from "@/lib/facebookUrlHelper";
@@ -678,6 +678,159 @@ async function resolveAvatarsForFreshConversations(
   } catch {
     // Ignore background avatar errors
   }
+}
+
+// Tự động khôi phục tên/avatar người bình luận: hàng đợi bền vững phía
+// server tự nhận mọi hội thoại thiếu danh tính (cũ, mới qua webhook,
+// đồng bộ). Vòng lặp nền trong app tự nhận nhóm tới hạn khi Extension
+// sẵn sàng, quét tuần tự có giãn cách, lỗi thì báo server hẹn thử lại
+// backoff. Anh không phải bấm quét; nút trong Cài đặt chỉ là dự phòng.
+export interface CommentIdentityQueueStatus {
+  queued: number;
+  due: number;
+  waiting: number;
+  running: number;
+  nextRetryAt: number | null;
+  lastSuccessAt: number | null;
+  totalRecovered: number;
+  extensionReady: boolean | null;
+  updatedAt: number;
+}
+
+const COMMENT_IDENTITY_TICK_MS = 45 * 1000;
+const COMMENT_IDENTITY_GROUP_GAP_MS = 20 * 1000;
+
+function setCommentIdentityStatus(patch: Partial<CommentIdentityQueueStatus>) {
+  const g = globalThis as any;
+  g.__commentIdentityStatus = {
+    queued: 0, due: 0, waiting: 0, running: 0, nextRetryAt: null,
+    lastSuccessAt: null, totalRecovered: 0, extensionReady: null,
+    ...(g.__commentIdentityStatus || {}),
+    ...patch,
+    updatedAt: Date.now(),
+  };
+  try {
+    window.dispatchEvent(new CustomEvent("omnicrm:comment-identity-status", {
+      detail: g.__commentIdentityStatus,
+    }));
+  } catch {}
+}
+
+export function getCommentIdentityStatus(): CommentIdentityQueueStatus | null {
+  return (globalThis as any).__commentIdentityStatus || null;
+}
+
+async function reportCommentIdentityFailure(group: any, error: string) {
+  await fetch("/api/facebook/comments/identity", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      failures: [{
+        conversationIds: group.conversationIds,
+        leaseToken: group.leaseToken,
+        error,
+      }],
+    }),
+  }).catch(() => null);
+}
+
+async function runCommentIdentityQueueOnce(): Promise<void> {
+  const g = globalThis as any;
+  if (g.__commentIdentityWorkerInFlight) return;
+  g.__commentIdentityWorkerInFlight = true;
+  try {
+    // Extension chưa sẵn sàng (chưa reload bản mới/Edge chưa mở): không
+    // nhận việc, không tính lỗi, tick sau tự thử lại.
+    if (!(await ensureHelperExtensionActive(5000))) {
+      setCommentIdentityStatus({ extensionReady: false });
+      return;
+    }
+    setCommentIdentityStatus({ extensionReady: true });
+    const res = await fetch("/api/facebook/comments/identity", { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) return;
+    if (data.stats) setCommentIdentityStatus(data.stats);
+    if (!Array.isArray(data.groups) || !data.groups.length) return;
+
+    let updated = 0;
+    for (const [index, group] of data.groups.entries()) {
+      if (index > 0) {
+        await new Promise((resolve) => setTimeout(resolve, COMMENT_IDENTITY_GROUP_GAP_MS));
+      }
+      let authors: any[] = [];
+      let crawlError = "";
+      try {
+        authors = await crawlCommentAuthorsViaExtension({
+          pageId: group.pageId,
+          postId: group.postId,
+          commentIds: group.commentIds,
+        });
+      } catch (e: any) {
+        crawlError = e?.message || "Extension quét tên/avatar bị lỗi/timeout";
+      }
+      if (!authors.length) {
+        await reportCommentIdentityFailure(
+          group,
+          crawlError || "Extension chưa tìm thấy tên/avatar cho nhóm bình luận này"
+        );
+        continue;
+      }
+      const saveRes = await fetch("/api/facebook/comments/identity", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ authors }),
+      }).catch(() => null);
+      const saved = saveRes ? await saveRes.json().catch(() => ({})) : {};
+      if (saveRes?.ok && saved.success) {
+        updated += saved.updatedConversations || 0;
+        // Hội thoại trong nhóm chưa được khôi phục đủ tên+avatar:
+        // hẹn thử lại giãn cách thay vì bỏ quên.
+        const recovered = Number(saved.completedJobs || 0);
+        if (recovered < group.conversationIds.length) {
+          await reportCommentIdentityFailure(
+            group,
+            "Đã quét nhưng chưa đủ tên/avatar cho toàn bộ khách trong bài"
+          );
+        }
+      } else {
+        await reportCommentIdentityFailure(group, saved?.error || "Lưu tên/avatar thất bại");
+      }
+    }
+    if (updated > 0) {
+      await useCrmStore.getState().fetchRealFacebookConversations({ forceFull: true, isBackgroundPoll: true });
+    }
+  } catch {
+    // Tick sau tự thử lại; trạng thái hàng đợi vẫn nằm phía server.
+  } finally {
+    g.__commentIdentityWorkerInFlight = false;
+  }
+}
+
+// Khởi động vòng lặp nền một lần cho mỗi tab: chạy ngay, lặp mỗi 45 giây,
+// và chạy ngay khi tab được nhìn lại. Lease phía server chống hai tab
+// quét trùng cùng một bài.
+export function startCommentIdentityWorker(): void {
+  const g = globalThis as any;
+  if (typeof window === "undefined" || g.__commentIdentityWorkerStarted) return;
+  g.__commentIdentityWorkerStarted = true;
+  void runCommentIdentityQueueOnce();
+  g.__commentIdentityWorkerTimer = setInterval(() => {
+    void runCommentIdentityQueueOnce();
+  }, COMMENT_IDENTITY_TICK_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void runCommentIdentityQueueOnce();
+  });
+}
+
+// Kích hoạt ngay khi có bình luận mới (webhook/poll/đồng bộ) thay vì chờ tick.
+function scanCommentIdentities(convs: Conversation[]): void {
+  const hasUnknown = (convs || []).some(
+    (c: any) =>
+      String(c.id || "").startsWith("fb_comment_") &&
+      (c.customerName === "Khách bình luận" || !isRealFbcdnAvatarUrl(c.customerAvatar))
+  );
+  startCommentIdentityWorker();
+  if (hasUnknown) void runCommentIdentityQueueOnce();
 }
 
 // Moc poll delta (ms epoch) — client gui len server qua ?since=.
@@ -1554,6 +1707,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
           // ngay, mo Hop thu la quet 60 gan nhat de thay URL fbcdn het
           // han. Ca hai deu co throttle/cooldown rieng.
           if (convs.length > 0) void resolveAvatarsForFreshConversations(mergedConversations, prevById);
+          if (convs.length > 0) void scanCommentIdentities(mergedConversations);
 
           // Quet avatar danh sach ngay khi tai (ke ca poll/SSE nen):
           // con hoi thoai gan nhat thieu anh that thi tu quet/thu lai,
@@ -1644,6 +1798,7 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
       if (data.success) {
         // Sau Dong bo: lay lai initial load day du (since=0).
         await get().fetchRealFacebookConversations({ forceFull: true, manualSync: true });
+        void runCommentIdentityQueueOnce();
         return {
           success: true,
           count: data.count,
@@ -2979,6 +3134,9 @@ export const useCrmStore = create<CrmStore>((set, get) => ({
   // 60s cho master data. Chua co endpoint bootstrap rieng o backend
   // Master data lay bang 1 request /api/bootstrap.
   loadAllInitialData: async (force = false, options) => {
+    // Hàng đợi tên/avatar bình luận tự chạy nền ngay khi app mở,
+    // không chờ anh vào Hộp thư hay bấm quét.
+    startCommentIdentityWorker();
     if (bootstrapInFlight && !force) return bootstrapInFlight;
     const now = Date.now();
     const masterFresh =

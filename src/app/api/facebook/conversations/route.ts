@@ -16,6 +16,7 @@ import { maybeReconcileMissingAutoOrders, reconcileMissingAutoOrders, RECONCILE_
 import { AUTO_SYNC_ENABLED } from "@/lib/autoSyncConfig";
 import { refreshSpxTrackingManual } from "@/lib/spxTrackingRefresh";
 import { clampLimit, phaseOutcome } from "@/lib/syncReliabilityLogic.js";
+import { maybeDeleteExpiredComments } from "@/lib/commentRetention";
 
 export const maxDuration = 300;
 
@@ -29,6 +30,8 @@ export const maxDuration = 300;
 //   khi bam mo hoi thoai chua tai tin.
 // GET chi doc: ?sync=true bi tu choi (dong bo chi qua POST ?phase=...).
 export async function GET(req: NextRequest) {
+  // Binh luan qua 7 ngay tu xoa nen (gian cach 6 gio/lan, giu khach/don).
+  after(() => maybeDeleteExpiredComments());
   try {
     if (new URL(req.url).searchParams.get("sync") === "true") {
       return NextResponse.json(

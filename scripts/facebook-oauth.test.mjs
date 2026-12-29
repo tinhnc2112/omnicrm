@@ -40,6 +40,7 @@ test("OAuth requests approved Page permissions plus ads_read for own ad accounts
     "pages_manage_metadata",
     "pages_messaging",
     "pages_read_engagement",
+    "pages_read_user_content",
     "business_management",
     "ads_read",
   ]);
@@ -49,7 +50,8 @@ test("OAuth requests approved Page permissions plus ads_read for own ad accounts
     url.searchParams.get("redirect_uri"),
     "https://omnicrm-omini6.vercel.app/api/facebook/oauth/callback"
   );
-  assert.doesNotMatch(url.searchParams.get("scope"), /pages_read_user_content|human_agent/);
+  assert.match(url.searchParams.get("scope"), /pages_read_user_content/);
+  assert.doesNotMatch(url.searchParams.get("scope"), /human_agent/);
 });
 
 test("return origin is allowlisted for Desktop and production only", () => {
@@ -81,7 +83,7 @@ test("callback is state-gated and Page selection never returns tokens", () => {
   assert.match(ui, /Kết nối Facebook/);
   assert.match(pages, /saveAdsUserToken/);
   assert.match(pages, /source: "oauth"/);
-  assert.match(ui, /Đồng bộ bình luận quảng cáo/);
+  assert.doesNotMatch(ui, /Đồng bộ bình luận quảng cáo|Quét tên & avatar/);
   assert.match(ui, /Chọn Page để kết nối/);
   assert.doesNotMatch(ui, /access_token|pageAccessToken/);
 });

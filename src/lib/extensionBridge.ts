@@ -68,6 +68,25 @@ const pendingRequests = new Map<
   }
 >();
 
+export interface CommentAuthorResult {
+  commentId: string;
+  authorId: string;
+  name: string;
+  avatarUrl?: string;
+  profileUrl?: string;
+  pageId: string;
+  postId: string;
+}
+
+const pendingCommentAuthorRequests = new Map<
+  string,
+  {
+    resolve: (res: CommentAuthorResult[]) => void;
+    reject: (err: any) => void;
+    timer: NodeJS.Timeout;
+  }
+>();
+
 const pendingBatchRequests = new Map<
   string,
   {
@@ -91,6 +110,26 @@ if (typeof window !== "undefined") {
 
     if (data.type === "EXTENSION_LOADED" || data.type === "EXTENSION_VERSION") {
       isExtensionReady = true;
+      return;
+    }
+
+    if (data.type === "CRAWL_COMMENT_AUTHORS_SUCCESS" && data.taskId) {
+      const pending = pendingCommentAuthorRequests.get(String(data.taskId));
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingCommentAuthorRequests.delete(String(data.taskId));
+        pending.resolve(Array.isArray(data.authors) ? data.authors : []);
+      }
+      return;
+    }
+
+    if (data.type === "CRAWL_COMMENT_AUTHORS_FAILURE" && data.taskId) {
+      const pending = pendingCommentAuthorRequests.get(String(data.taskId));
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingCommentAuthorRequests.delete(String(data.taskId));
+        pending.reject(new Error(data.error || "Extension không quét được tác giả bình luận"));
+      }
       return;
     }
 
@@ -308,6 +347,34 @@ export async function batchGetGlobalIdsViaExtension(params: {
 /**
  * Yeu cau Extension dung vong quet hang loat dang chay (kiem tra sau moi trang).
  */
+export async function crawlCommentAuthorsViaExtension(params: {
+  pageId: string;
+  postId: string;
+  commentIds: string[];
+  timeoutMs?: number;
+}): Promise<CommentAuthorResult[]> {
+  if (typeof window === "undefined") return [];
+  const timeoutMs = params.timeoutMs || 180000;
+  const taskId = `comment_authors_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  return new Promise<CommentAuthorResult[]>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingCommentAuthorRequests.delete(taskId);
+      reject(new Error("Extension quét tên/avatar bình luận quá lâu. Hãy Reload extension FB CRM & Pancake Profile Helper rồi thử lại."));
+    }, timeoutMs);
+    pendingCommentAuthorRequests.set(taskId, { resolve, reject, timer });
+    window.postMessage(
+      {
+        type: "CRAWL_COMMENT_AUTHORS",
+        pageId: String(params.pageId),
+        postId: String(params.postId),
+        commentIds: params.commentIds.map(String),
+        taskId,
+      },
+      "*"
+    );
+  });
+}
+
 export function cancelBatchViaExtension(pageId: string): void {
   if (typeof window === "undefined") return;
   try {
