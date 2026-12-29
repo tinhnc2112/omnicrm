@@ -570,6 +570,30 @@ function bestCustomerAvatar(...candidates: unknown[]): string {
   return "";
 }
 
+async function resolveMissingTopAvatarsViaFallback(): Promise<void> {
+  const missing = useCrmStore.getState().conversations
+    .filter((c: any) => String(c.id || "").startsWith("fb_conv_") && !isRealFbcdnAvatarUrl(c.customerAvatar))
+    .slice(0, 20);
+  const customerIds = [...new Set(missing.map((c: any) => c.customerId).filter(Boolean))];
+  if (!customerIds.length) return;
+  const res = await fetch("/api/facebook/avatar-fallback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ customerIds }),
+  }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (Array.isArray(data?.resolvedAvatars) && data.resolvedAvatars.length) {
+    useCrmStore.setState((state) => applyResolvedAvatars(state, data.resolvedAvatars));
+  }
+}
+
+function missingTopMessengerAvatar(convs: Conversation[]): boolean {
+  return (convs || [])
+    .filter((c: any) => String(c.id || "").startsWith("fb_conv_"))
+    .slice(0, 35)
+    .some((c: any) => !isRealFbcdnAvatarUrl(c.customerAvatar));
+}
+
 // Quet avatar 60 hoi thoai gan nhat ngay khi danh sach Hop thu tai,
 // khong cho click mo hoi thoai. Extension/content script co the nap cham
 // hon app: thu lai nhieu lan trong ~45 giay thay vi bo qua han (truoc day
@@ -584,8 +608,12 @@ async function scanTopConversationAvatars(
   const g = globalThis as any;
   if (g.__avatarTopScanInFlight) return;
   const now = Date.now();
-  if (!manualSync && now - Number(g.__avatarTopScanAt || 0) < 15 * 60 * 1000) return;
-  if (!manualSync && now - Number(g.__avatarTopScanFailAt || 0) < 5 * 60 * 1000) return;
+  const hasMissingTop = missingTopMessengerAvatar(useCrmStore.getState().conversations);
+  // Còn khách Messenger đầu danh sách thiếu avatar thật thì không nghỉ
+  // 15 phút như lượt làm mới URL thường: thử lại mỗi phút tới khi có ảnh.
+  if (!manualSync && !hasMissingTop && now - Number(g.__avatarTopScanAt || 0) < 15 * 60 * 1000) return;
+  if (!manualSync && hasMissingTop && now - Number(g.__avatarTopScanAt || 0) < 60 * 1000) return;
+  if (!manualSync && now - Number(g.__avatarTopScanFailAt || 0) < 60 * 1000) return;
   g.__avatarTopScanInFlight = true;
   try {
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -616,9 +644,24 @@ async function scanTopConversationAvatars(
       });
       if (Array.isArray(batchThreads) && batchThreads.length > 0) {
         await saveBatchAvatarsAndApply(pageId, batchThreads);
-        g.__avatarTopScanAt = Date.now();
+        // Extension trả thread chưa đủ nghĩa là khách đầu danh sách đã
+        // có avatar. Còn thiếu thì hẹn thử lại sau 1 phút, không khóa
+        // 15 phút khiến khách mới đứng chữ cái như regression 29/12.
+        if (missingTopMessengerAvatar(useCrmStore.getState().conversations)) {
+          await resolveMissingTopAvatarsViaFallback().catch(() => {});
+        }
+        if (missingTopMessengerAvatar(useCrmStore.getState().conversations)) {
+          g.__avatarTopScanFailAt = Date.now();
+        } else {
+          g.__avatarTopScanAt = Date.now();
+        }
         return;
       }
+    }
+    await resolveMissingTopAvatarsViaFallback().catch(() => {});
+    if (!missingTopMessengerAvatar(useCrmStore.getState().conversations)) {
+      g.__avatarTopScanAt = Date.now();
+      return;
     }
     g.__avatarTopScanFailAt = Date.now();
   } catch {
@@ -653,8 +696,9 @@ async function resolveAvatarsForFreshConversations(
         if (isRealFbcdnAvatarUrl(c.customerAvatar)) return false;
         const prev = prevById.get(c.id);
         const changed = !prev || prev.snippet !== c.snippet || prev.updatedAt !== c.updatedAt;
-        if (!changed) return false;
-        return now - (cooldown.get(c.id) || 0) > 10 * 60 * 1000;
+        const isTopMessenger = String(c.id || "").startsWith("fb_conv_") && convs.indexOf(c) < 35;
+        if (!changed && !isTopMessenger) return false;
+        return now - (cooldown.get(c.id) || 0) > 2 * 60 * 1000;
       })
       .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""))
       .slice(0, 5);
@@ -666,8 +710,8 @@ async function resolveAvatarsForFreshConversations(
       const pageId = st.facebookConnectedPage?.id || "1268198526371807";
       const batchThreads = await batchGetGlobalIdsViaExtension({
         pageId,
-        maxThreadCount: 20,
-        timeoutMs: 10000,
+        maxThreadCount: 60,
+        timeoutMs: 15000,
       });
       if (Array.isArray(batchThreads) && batchThreads.length > 0) {
         await saveBatchAvatarsAndApply(pageId, batchThreads);
@@ -697,7 +741,7 @@ export interface CommentIdentityQueueStatus {
   updatedAt: number;
 }
 
-const COMMENT_IDENTITY_TICK_MS = 45 * 1000;
+const COMMENT_IDENTITY_TICK_MS = 2 * 60 * 1000;
 const COMMENT_IDENTITY_GROUP_GAP_MS = 20 * 1000;
 
 function setCommentIdentityStatus(patch: Partial<CommentIdentityQueueStatus>) {
@@ -737,6 +781,10 @@ async function reportCommentIdentityFailure(group: any, error: string) {
 async function runCommentIdentityQueueOnce(): Promise<void> {
   const g = globalThis as any;
   if (g.__commentIdentityWorkerInFlight) return;
+  // Avatar Messenger là việc chính của Hộp thư: còn khách đầu danh
+  // sách thiếu ảnh hoặc lượt quét avatar đang chạy thì nhường Extension,
+  // không để hàng đợi bình luận chiếm phiên Facebook nhiều phút.
+  if (g.__avatarTopScanInFlight || g.__avatarFreshInFlight || missingTopMessengerAvatar(useCrmStore.getState().conversations)) return;
   g.__commentIdentityWorkerInFlight = true;
   try {
     // Extension chưa sẵn sàng (chưa reload bản mới/Edge chưa mở): không
@@ -753,7 +801,7 @@ async function runCommentIdentityQueueOnce(): Promise<void> {
     if (!Array.isArray(data.groups) || !data.groups.length) return;
 
     let updated = 0;
-    for (const [index, group] of data.groups.entries()) {
+    for (const [index, group] of data.groups.slice(0, 1).entries()) {
       if (index > 0) {
         await new Promise((resolve) => setTimeout(resolve, COMMENT_IDENTITY_GROUP_GAP_MS));
       }
@@ -764,6 +812,7 @@ async function runCommentIdentityQueueOnce(): Promise<void> {
           pageId: group.pageId,
           postId: group.postId,
           commentIds: group.commentIds,
+          timeoutMs: 60000,
         });
       } catch (e: any) {
         crawlError = e?.message || "Extension quét tên/avatar bị lỗi/timeout";
