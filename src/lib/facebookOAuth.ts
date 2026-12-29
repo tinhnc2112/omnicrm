@@ -10,6 +10,11 @@ export const FACEBOOK_OAUTH_SCOPES = [
   "pages_messaging",
   "pages_read_engagement",
   "business_management",
+  // ads_read is "ready for testing" (not yet App-Review approved): it
+  // works for the app owner's own ad accounts so OmniCRM can find ad
+  // posts/dark posts and read their comments with the Page token.
+  // Other people's ad accounts need the approved permission first.
+  "ads_read",
 ] as const;
 export const FACEBOOK_OAUTH_CALLBACK_PATH = "/api/facebook/oauth/callback";
 export const FACEBOOK_PRODUCTION_ORIGIN = "https://omnicrm-omini6.vercel.app";
