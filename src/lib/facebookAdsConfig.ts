@@ -238,7 +238,7 @@ export async function saveAdsUserToken(input: {
   accountIds?: string[] | string;
   appId?: string;
   appSecret?: string;
-  source: "exchange-token" | "settings";
+  source: "exchange-token" | "settings" | "oauth";
   fetchImpl?: typeof fetch;
 }): Promise<SaveAdsTokenResult> {
   const userToken = String(input.userToken || "").trim();
